@@ -1,0 +1,22 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'iron_horizon_godot_android'
+
+// Google Play Asset Delivery (PAD) modules (SPEC.md Section 2: <= 1,400 MB total)
+include ':pad_pbr_pack'        // install-time (<= 520 MB): 3D PBR .glb + Biomes
+include ':pad_audio_pack'      // install-time (<= 260 MB): Opus 48kHz AR+EN voice & SFX
+include ':pad_expansion_v11'   // on-demand    (<= 400 MB): Nexus v1.1 expansion hook

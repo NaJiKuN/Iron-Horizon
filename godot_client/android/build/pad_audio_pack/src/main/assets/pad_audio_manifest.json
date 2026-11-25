@@ -1,0 +1,7 @@
+{
+  "schema_version": 4,
+  "pack_name": "pad_audio_pack",
+  "delivery_type": "install-time",
+  "budget_cap_mb": 260,
+  "content_scope": "opus_48khz_ar_en_voice_music_sfx"
+}

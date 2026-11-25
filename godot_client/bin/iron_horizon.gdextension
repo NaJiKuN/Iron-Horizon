@@ -8,5 +8,5 @@ reloadable = true
 
 linux.debug.x86_64 = "res://bin/libiron_horizon_sim_bridge.linux.x86_64.so"
 linux.release.x86_64 = "res://bin/libiron_horizon_sim_bridge.linux.x86_64.so"
-android.debug.arm64 = "res://bin/libiron_horizon_sim_bridge.android.arm64.so"
-android.release.arm64 = "res://bin/libiron_horizon_sim_bridge.android.arm64.so"
+android.debug.arm64 = "res://bin/libiron_horizon_gdext.android.template_debug.arm64.so"
+android.release.arm64 = "res://bin/libiron_horizon_gdext.android.template_release.arm64.so"

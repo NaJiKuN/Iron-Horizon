@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- <= 30 chars, Play Policy compliant title -->
+    <string name="godot_project_name_string">Iron Horizon</string>
+</resources>

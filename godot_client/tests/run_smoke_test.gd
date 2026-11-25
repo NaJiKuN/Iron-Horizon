@@ -200,6 +200,75 @@ func _run_all_checks() -> void:
 	_assert_true(cov_collapsed <= 0.28, "HUD coverage collapsed exceeded 28%: " + str(cov_collapsed * 100.0) + "%")
 	_assert_true(cov_expanded <= 0.28, "HUD coverage expanded exceeded 28%: " + str(cov_expanded * 100.0) + "%")
 
+	# 7. M04 Adversarial PlatformServices Verification:
+	#    (a) Desktop fallback works with 0 errors without IronHorizonAndroidPlugin singleton
+	#    (b) 5s step-down / 15s step-up thermal hysteresis prevents rapid oscillation
+	#    (c) Android API 26-28 (-1 thermal status) falls back cleanly to p95 governor
+	var plat: PlatformServices = main_scene.get_node_or_null("PlatformServices") as PlatformServices
+	_assert_true(plat != null, "PlatformServices node missing from MainMatch")
+	var mock_token_received := ""
+	var mock_token_flag := false
+	if plat != null:
+		_assert_true(not plat.is_using_native_plugin(), "Expected Desktop fallback (no Android singleton)")
+		_assert_true(plat.get_thermal_source() == "p95_fallback", "Expected p95_fallback thermal source on Desktop")
+		var hints: Dictionary = plat.get_device_tier_hints()
+		_assert_true(int(hints.get("cpu_cores", 0)) >= 1, "PlatformServices device hints missing cpu_cores")
+
+		var token_state := {"token": "", "is_mock": false}
+		plat.integrity_token_ready.connect(func(tok: String, is_mock: bool):
+			token_state["token"] = tok
+			token_state["is_mock"] = is_mock
+		)
+		plat.request_integrity_token("ih_m04_test_nonce_1234567890")
+		mock_token_received = str(token_state["token"])
+		mock_token_flag = bool(token_state["is_mock"])
+		_assert_true(mock_token_flag and mock_token_received == "DEV_MOCK_NONCE:ih_m04_test_nonce_1234567890",
+			"Desktop Play Integrity fallback failed to emit tagged dev-only mock nonce")
+
+		# (b) Hysteresis anti-oscillation test: alternating 2s hot / 2s cool must NEVER flip tier!
+		plat.reset_governor_state()
+		for _cycle in range(4):
+			# 2.0s of 26ms frames (above 22.5ms threshold, but < 5.0s hold)
+			for _i in range(80):
+				plat.record_frame_delta(0.025)
+			# 2.0s of 14ms frames (cool recovery, resets down-timer)
+			for _i in range(145):
+				plat.record_frame_delta(0.014)
+		_assert_true(plat.current_quality_tier == PlatformServices.TIER_HIGH and plat.get_tier_change_count() == 0,
+			"Thermal hysteresis oscillated on transient <5s spikes! tier=" + str(plat.current_quality_tier) + " changes=" + str(plat.get_tier_change_count()))
+
+		# Sustained >5.0s hot frames (25ms each -> 210 frames = 5.25s) MUST step down TIER_HIGH -> TIER_BALANCED (0.85x)
+		for _i in range(210):
+			plat.record_frame_delta(0.025)
+		_assert_true(plat.current_quality_tier == PlatformServices.TIER_BALANCED and is_equal_approx(plat.current_render_scale, 0.85),
+			"Sustained >5s p95 pressure failed to step down to TIER_BALANCED (tier=" + str(plat.current_quality_tier) + ")")
+
+		# Sustained 10.0s cool frames (14ms each -> 715 frames = 10.01s, < 15.0s hold) MUST NOT step up yet!
+		for _i in range(715):
+			plat.record_frame_delta(0.014)
+		_assert_true(plat.current_quality_tier == PlatformServices.TIER_BALANCED,
+			"Thermal governor stepped up too early before 15s hysteresis hold!")
+
+		# Additional 6.0s cool frames (total > 15s cool) MUST step back up TIER_BALANCED -> TIER_HIGH (1.0x)
+		for _i in range(430):
+			plat.record_frame_delta(0.014)
+		_assert_true(plat.current_quality_tier == PlatformServices.TIER_HIGH and is_equal_approx(plat.current_render_scale, 1.0),
+			"Sustained >15s cool recovery failed to restore TIER_HIGH (tier=" + str(plat.current_quality_tier) + ")")
+
+		# (c) Simulated Android API 26-28 native plugin returning -1 for getCurrentThermalStatus()
+		var api26_stub := _Api26ThermalStub.new()
+		plat.inject_plugin_for_test(api26_stub)
+		plat.reset_governor_state()
+		_assert_true(plat.is_using_native_plugin(), "Expected test API 26 plugin to attach")
+		_assert_true(plat.get_thermal_source() == "p95_fallback",
+			"API 26-28 -1 thermal return did NOT fall back to p95_fallback (got=" + plat.get_thermal_source() + ")")
+		# Feed 5.25s of 25ms frames and confirm p95 fallback steps down even with native plugin present!
+		for _i in range(210):
+			plat.record_frame_delta(0.025)
+		_assert_true(plat.get_thermal_source() == "p95_fallback" and plat.current_quality_tier == PlatformServices.TIER_BALANCED,
+			"API 26-28 -1 fallback failed to drive p95 step-down to TIER_BALANCED")
+		plat.inject_plugin_for_test(null)
+
 	print("[M03_SMOKE_METRICS] tick=", bridge.get_current_tick(),
 		" world_hash=", bridge.get_world_hash_hex(),
 		" visible_entities=", bridge.get_visible_entity_count(),
@@ -211,11 +280,17 @@ func _run_all_checks() -> void:
 		" fow_uploads=", fow_uploads_after,
 		" hud_cov_collapsed_pct=", snappedf(cov_collapsed * 100.0, 0.01),
 		" hud_cov_expanded_pct=", snappedf(cov_expanded * 100.0, 0.01),
-		" radial_120dp_action=", radial_120dp_action)
+		" radial_120dp_action=", radial_120dp_action,
+		" m04_plat_fallback=ok")
 
 	main_scene.queue_free()
 	await process_frame
 	_finish()
+
+
+class _Api26ThermalStub extends RefCounted:
+	func getCurrentThermalStatus() -> int:
+		return -1
 
 
 func _finish() -> void:

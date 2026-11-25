@@ -1,0 +1,12 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+// Install-Time PAD Pack: 3D PBR .glb meshes (87 units, 45 structures, 4 biomes, VFX flipbooks)
+// Hard Budget Cap: <= 520 MB (SPEC.md Section 2)
+assetPack {
+    packName = "pad_pbr_pack"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

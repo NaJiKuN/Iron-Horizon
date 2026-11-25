@@ -49,10 +49,15 @@ target_compile_options(sim_bridge_gdext PRIVATE
 )
 
 if(ANDROID)
-    # Ready for M04 arm64-v8a 16KB ELF page alignment requirement.
-    set(IH_GDEXT_OUTPUT_NAME "iron_horizon_sim_bridge.android.arm64")
+    # M04 arm64-v8a 16KB ELF page alignment requirement (NDK r28b+, targetSdk 36).
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(IH_GDEXT_OUTPUT_NAME "iron_horizon_gdext.android.template_debug.arm64")
+    else()
+        set(IH_GDEXT_OUTPUT_NAME "iron_horizon_gdext.android.template_release.arm64")
+    endif()
     target_link_options(sim_bridge_gdext PRIVATE
         "-Wl,-z,max-page-size=16384"
+        "-Wl,-z,common-page-size=16384"
     )
 elseif(WIN32)
     set(IH_GDEXT_OUTPUT_NAME "iron_horizon_sim_bridge.windows.x86_64")

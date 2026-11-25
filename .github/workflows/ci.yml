@@ -1,4 +1,4 @@
-name: Iron Horizon M01 Core Sim CI
+name: Iron Horizon CI (Core Sim, Godot Desktop & Android arm64 16KB)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   x86_64-determinism-and-lint:
-    name: x86_64 Build, clang-tidy & Golden Hash
+    name: x86_64 Build, clang-tidy & Golden Hashes
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -20,26 +20,30 @@ jobs:
 
       - name: Preflight & Static Determinism Gates
         run: |
-          chmod +x scripts/preflight_env.sh
+          chmod +x scripts/preflight_env.sh scripts/build_android_pad.sh scripts/verify_android_artifacts.sh
           ./scripts/preflight_env.sh
           python3 tools/check_core_sim_determinism.py core_sim
-          python3 tools/validate_ruleset.py
+          python3 tools/validate_ruleset.py data/
 
-      - name: Configure & Build Release (x86_64)
+      - name: Configure & Build Release (x86_64 core_sim + tests)
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DIRON_HORIZON_BUILD_GDEXT=OFF
           cmake --build build -j
 
-      - name: Run clang-tidy on core_sim/
+      - name: Run clang-tidy -Werror on core_sim/
         run: |
-          find core_sim/src -name '*.cpp' -print0 | xargs -0 clang-tidy -p build
+          find core_sim/src -name '*.cpp' -print0 | xargs -0 -n1 -P4 clang-tidy -p build --warnings-as-errors='*' --quiet
 
-      - name: Run CTest & Capture Golden XXHash64
+      - name: Run CTest & Capture Golden XXHash64 (M01 + M02)
         run: |
           ctest --test-dir build --output-on-failure
-          ./build/core_sim_tests --gtest_filter=NavSimDeterminismTest.SnapshotSaveReloadBitIdentity \
+          ./build/core_sim_tests \
+            --gtest_filter="NavSimDeterminismTest.SnapshotSaveReloadBitIdentity:M02EconomyAndBattle.FullCombatSaveReload2000Ticks" \
             | tee x86_64_golden.log
-          grep "GOLDEN_WORLD_HASH=" x86_64_golden.log > x86_64_hash.txt
+          grep -E "^(GOLDEN_WORLD_HASH=|\[M02_GOLDEN_2000T\])" x86_64_golden.log > x86_64_hash.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -71,14 +75,105 @@ jobs:
             -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
             -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
             -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
-            -DIRON_HORIZON_FETCH_GTEST=ON
+            -DIRON_HORIZON_FETCH_GTEST=ON \
+            -DIRON_HORIZON_BUILD_GDEXT=OFF
           cmake --build build-arm64 -j
 
-      - name: Run arm64 CTest under QEMU & Compare Golden XXHash64
+      - name: Run arm64 CTest under QEMU & Compare Golden XXHash64 (arm64 == x86_64)
         run: |
-          qemu-aarch64-static -L /usr/aarch64-linux-gnu ./build-arm64/core_sim_tests
           qemu-aarch64-static -L /usr/aarch64-linux-gnu ./build-arm64/core_sim_tests \
-            --gtest_filter=NavSimDeterminismTest.SnapshotSaveReloadBitIdentity \
+            --gtest_filter="NavSimDeterminismTest.SnapshotSaveReloadBitIdentity:M02EconomyAndBattle.FullCombatSaveReload2000Ticks" \
             | tee arm64_golden.log
-          grep "GOLDEN_WORLD_HASH=" arm64_golden.log > arm64_hash.txt
+          grep -E "^(GOLDEN_WORLD_HASH=|\[M02_GOLDEN_2000T\])" arm64_golden.log > arm64_hash.txt
           diff -u x86_64_hash.txt arm64_hash.txt
+
+  godot-desktop-smoke:
+    name: Godot 4.4.1-stable GDExtension & Headless Smoke Gate
+    runs-on: ubuntu-24.04
+    needs: x86_64-determinism-and-lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Build Tools & Godot 4.4.1-stable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build clang g++ python3 unzip curl
+          curl -fSL -o /tmp/godot.zip \
+            https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo mv /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          godot --headless --version
+
+      - name: Build Desktop sim_bridge_gdext (godot-cpp 4.4.1-stable)
+        run: |
+          cmake -B build-gdext -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DIRON_HORIZON_BUILD_TESTS=OFF -DIRON_HORIZON_BUILD_GDEXT=ON
+          cmake --build build-gdext --target sim_bridge_gdext -j
+
+      - name: Run Godot 4.4.1 Headless Import, Quit & M03/M04 Smoke Suite
+        run: |
+          godot --headless --path godot_client --import
+          godot --headless --path godot_client --quit
+          godot --headless --path godot_client -s tests/run_smoke_test.gd
+
+  android-arm64-16kb:
+    name: Android arm64-v8a (16KB ELF), Kotlin Plugin (.aar) & PAD Gate
+    runs-on: ubuntu-24.04
+    needs: x86_64-determinism-and-lint
+    env:
+      ANDROID_NDK_VERSION: "28.1.13356709"
+      ANDROID_BUILD_TOOLS: "36.0.0"
+      ANDROID_PLATFORM: "android-36"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden-hash-x86_64
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Gradle, Ninja, QEMU & Godot 4.4.1-stable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build python3 unzip curl qemu-user-static
+          curl -fSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
+          sudo unzip -q /tmp/gradle.zip -d /opt/gradle
+          echo "/opt/gradle/gradle-9.3.1/bin" >> "$GITHUB_PATH"
+          curl -fSL -o /tmp/godot.zip \
+            https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo mv /tmp/godot/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+
+      - name: Install Android SDK 36, Build-Tools 36.0.0 & NDK r28b (28.1.13356709)
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Build Kotlin Plugin (.aar), Cross-Compile arm64 16KB .so & Verify Artifacts
+        run: |
+          chmod +x scripts/preflight_env.sh scripts/build_android_pad.sh scripts/verify_android_artifacts.sh
+          ./scripts/build_android_pad.sh --all --strict
+
+      - name: Cross-Compile Android arm64 core_sim_tests & Verify Bit-Identity vs x86_64
+        run: |
+          cmake -B build-android-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/android_arm64_16kb.cmake \
+            -DIRON_HORIZON_FETCH_GTEST=ON \
+            -DIRON_HORIZON_BUILD_TESTS=ON \
+            -DIRON_HORIZON_BUILD_GDEXT=OFF
+          cmake --build build-android-tests --target core_sim_tests -j
+          bash scripts/verify_android_artifacts.sh --so godot_client/bin/libiron_horizon_gdext.android.template_release.arm64.so --strict

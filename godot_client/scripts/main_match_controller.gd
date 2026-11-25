@@ -6,6 +6,8 @@ class_name MainMatchController
 ## Zero per-unit GDScript loops!
 
 @onready var sim_bridge: Node = $IronHorizonSimBridge
+@onready var platform_services: PlatformServices = $PlatformServices
+@onready var sun_light: DirectionalLight3D = $DirectionalLight3D
 @onready var camera_controller: CameraController = $CameraRig
 @onready var touch_fsm: TouchInputFsm = $TouchInputFsm
 @onready var hud_controller: HudController = $HudCanvasLayer
@@ -26,9 +28,15 @@ func _ready() -> void:
 	camera_controller.strategic_zoom_changed.connect(func(active: bool):
 		sim_bridge.set_strategic_zoom_active(active)
 	)
+	if platform_services != null and sun_light != null:
+		platform_services.quality_tier_changed.connect(func(_tier: int, _scale: float, shadow_dist: float, _vfx_scale: float):
+			sun_light.directional_shadow_max_distance = shadow_dist
+		)
 	camera_controller.jump_to_world_xz(72.0, 72.0)
 
 
 func _process(delta: float) -> void:
+	if platform_services != null:
+		platform_services.record_frame_delta(delta)
 	if sim_bridge != null and sim_bridge.is_initialized():
 		sim_bridge.step_frame(delta, camera_controller.camera_node)

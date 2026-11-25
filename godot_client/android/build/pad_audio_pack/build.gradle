@@ -1,0 +1,12 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+// Install-Time PAD Pack: Opus 48 kHz AR+EN TAC-COM/unit voices, 3 faction music suites, combat SFX
+// Hard Budget Cap: <= 260 MB (SPEC.md Section 2)
+assetPack {
+    packName = "pad_audio_pack"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

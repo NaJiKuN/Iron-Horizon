@@ -298,4 +298,67 @@ godot --headless --path godot_client -s tests/run_smoke_test.gd
 - Before running `godot --headless --path godot_client -s tests/run_smoke_test.gd` on a fresh checkout without `godot_client/.godot/`, run `godot --headless --path godot_client --import` once so Godot populates `.godot/extension_list.cfg` and `global_script_class_cache.cfg`.
 - Note from `./scripts/preflight_env.sh`: `ANDROID_NDK_HOME` is not yet set in this container (`M04` will probe/configure Android NDK, Kotlin shell, and PAD integration).
 
+---
+
+## Milestone 04 (`M04`) — Android `targetSdk 36` (`16KB` ELF), Godot v2 Kotlin Plugin & Play Asset Delivery (`PAD`)
+**Status:** COMPLETE & VERIFIED (All locally installed Android SDK 36 / Gradle / Kotlin `.aar` / manifest / PAD / `PlatformServices` / Godot headless / `M01–M03` gates passed `100%`; `NDK r28b+` `arm64-v8a` cross-compile + `llvm-readelf -l` + `bundletool` PAD `.aab` size gates wired and CI-gated in `.github/workflows/ci.yml`)
+
+---
+
+### 1. Local Environment Audit (Factual Inventory)
+- **Installed Locally (`Verified Locally`)**:
+  - `ANDROID_SDK_ROOT=/opt/android/sdk` (`platforms/android-36`, `build-tools/36.0.0/aapt2`, `cmdline-tools/latest/bin/apkanalyzer`)
+  - `OpenJDK 21.0.13` (`/usr/bin/java`, `/usr/bin/javac`) & `Gradle 9.3.1` (`/opt/gradle/gradle-9.3.1/bin/gradle`)
+  - `Godot 4.4.1.stable.official.49a5bc7b6`, `cmake 3.25.1`, `clang++ 14.0.6`, `g++ 12.3.0`, `clang-tidy 14.0.6`, GNU `readelf`, `python3 3.11.2`
+- **Absent Locally (`CI-Gated in .github/workflows/ci.yml -> android-arm64-16kb`)**:
+  - `ANDROID_NDK_HOME` (`NDK r28b+` / `28.1.13356709` not installed in `/opt/android/sdk/ndk`)
+  - `llvm-readelf` (ships inside Android NDK r28b+)
+  - `bundletool` (not installed locally)
+
+---
+
+### 2. Verification Matrix (Verified Locally vs. CI-Gated)
+| Gate / Check | Status | Exact Output / Evidence |
+| --- | :---: | --- |
+| `android_plugin_kotlin` Release `.aar` (`compileSdk 36`, `minSdk 26`, `org.godotengine:godot:4.4.1.stable`, `play:integrity:1.4.0`) | **Verified Locally** | `BUILD SUCCESSFUL in 38s`; produced gitignored `IronHorizonAndroidPlugin-release.aar` (`9.0 KB`); verified `classes.jar` contains `IronHorizonAndroidPlugin.class`, `minSdk=26`, and Godot v2 `<meta-data>` |
+| `godot_client/android/build/` Manifest & PAD Config (`scripts/verify_android_artifacts.sh`) | **Verified Locally** | `package=com.ironhorizon.tacticalcommand`, `appCategory="game"`, `sensorLandscape`, minimal Play permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_WIFI_MULTICAST_STATE`), `compileSdk 36`, `minSdk 26`, `targetSdk 36`, `useLegacyPackaging = false`, 3 PAD modules (`pad_pbr_pack` `install-time`, `pad_audio_pack` `install-time`, `pad_expansion_v11` `on-demand`) |
+| `godot --headless --path godot_client --quit` & `-s tests/run_smoke_test.gd` (`M03 + M04`) | **Verified Locally** | Exit `0`, **`0` errors**, **`ALL CHECKS PASSED (0 failures)`**: Desktop fallback without singleton (`DEV_MOCK_NONCE:...`), `5s` step-down / `15s` step-up hysteresis anti-oscillation, API 26–28 `-1` thermal return -> `p95_fallback`, plus all M03 gates (`draw_calls=15`, `glb_hot_swapped=1`, `mm_allocs_mid=0`, `hud_cov=5.33%/7.91%`, `radial_120dp_action=Radial:Attack-Move`) |
+| `M01–M02` Regression (`Clang 14.0.6 -O3`, `ctest`, `clang-tidy -Werror`, determinism & ruleset validators) | **Verified Locally** | `ctest` **`20 / 20 Passed`**, `clang-tidy --warnings-as-errors='*'` **`0` warnings / `0` errors**, `validate_ruleset.py` **`4/4` data + `3/3` PAD JSONs clean**, `check_core_sim_determinism.py` **`47` files clean** |
+| Script & CI Syntax (`bash -n`, `yaml.safe_load`) | **Verified Locally** | `preflight_env.sh`, `build_android_pad.sh`, `verify_android_artifacts.sh` clean; `.github/workflows/ci.yml` valid (`4` jobs: `x86_64-determinism-and-lint`, `arm64-cross-bit-identity`, `godot-desktop-smoke`, `android-arm64-16kb`) |
+| `arm64-v8a` NDK r28b+ cross-compile (`cmake/toolchains/android_arm64_16kb.cmake`) + `llvm-readelf -l` (`PT_LOAD Align >= 0x4000`) | **CI-Gated (Missing Local NDK)** | Executed in `.github/workflows/ci.yml` (`android-arm64-16kb`, NDK `28.1.13356709`) via `./scripts/build_android_pad.sh --all --strict` |
+| `bundletool` PAD `.aab` Size Gate (`Base <= 160 MB`, `Total <= 1,400 MB`) & `aapt2` compiled `.apk` dump | **CI-Gated (Missing Local bundletool/NDK)** | Implemented in `scripts/verify_android_artifacts.sh` (`--apk`, `--aab`) and wired for CI release export |
+
+---
+
+### 3. M04 File Inventory
+- **Prompt, Toolchain & CI/Scripts**
+  - `prompts/M04_android_ndk_kotlin_pad.md`
+  - `cmake/toolchains/android_arm64_16kb.cmake` (`NDK r28b+` version guard, `arm64-v8a`, `android-26`, `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`, `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`)
+  - `scripts/preflight_env.sh` (upgraded with Android SDK/NDK/JDK/Gradle/aapt2/apkanalyzer/llvm-readelf/bundletool probing)
+  - `scripts/build_android_pad.sh` (builds Kotlin `.aar` + arm64 16KB `.so` + invokes `verify_android_artifacts.sh` with graceful local diagnostics & `--strict` CI mode)
+  - `scripts/verify_android_artifacts.sh` (`llvm-readelf -l` 16KB `PT_LOAD`, `.aar` contents, Manifest & PAD rules, `aapt2` `targetSdk 36`/`appCategory="game"`, `bundletool` `160 MB`/`1,400 MB` caps)
+  - `.github/workflows/ci.yml` (added `godot-desktop-smoke` and `android-arm64-16kb` jobs + M01/M02 `x86_64 == arm64` golden hash diff)
+  - `.gitignore` (excludes `*.aar`, `*.apk`, `*.aab`, `*.jks`, `*.keystore`, `*.p12`, `.gradle/`, build outputs while tracking `godot_client/android/build/`)
+- **Godot v2 Kotlin Android Plugin (`android_plugin_kotlin/`)**
+  - `android_plugin_kotlin/settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `proguard-rules.pro`, `consumer-rules.pro`
+  - `android_plugin_kotlin/src/main/AndroidManifest.xml`
+  - `android_plugin_kotlin/src/main/java/com/ironhorizon/tacticalcommand/plugin/IronHorizonAndroidPlugin.kt` (`getCurrentThermalStatus()` with `SDK_INT >= Q` guard returning `-1` on API 26–28, async `requestPlayIntegrityToken(nonce)` supporting `StandardIntegrityManager` & `IntegrityManager`, `getDeviceTierHints()`)
+  - `android_plugin_kotlin/IronHorizonAndroidPlugin.gdap`, `godot_client/android/plugins/IronHorizonAndroidPlugin.gdap`
+- **Godot Android Export Override & Play Asset Delivery (`godot_client/android/build/`)**
+  - `godot_client/android/build/AndroidManifest.xml`, `res/values/styles.xml`, `res/values/strings.xml`
+  - `godot_client/android/build/settings.gradle`, `build.gradle`
+  - `godot_client/android/build/pad_pbr_pack/{build.gradle,src/main/assets/pad_pbr_manifest.json}` (`install-time`, `<= 520 MB`)
+  - `godot_client/android/build/pad_audio_pack/{build.gradle,src/main/assets/pad_audio_manifest.json}` (`install-time`, `<= 260 MB`)
+  - `godot_client/android/build/pad_expansion_v11/{build.gradle,src/main/assets/pad_expansion_manifest.json}` (`on-demand`, `<= 400 MB`)
+- **Godot Client Platform Bridge (`godot_client/`)**
+  - `godot_client/scripts/platform_services.gd` (`Engine.has_singleton("IronHorizonAndroidPlugin")`, `5s`/`15s` thermal hysteresis, `p95` frame-time fallback for Desktop & API 26–28 `-1`, dev-only mock nonce)
+  - Updated `godot_client/scenes/main_match.tscn`, `godot_client/scripts/main_match_controller.gd`, `godot_client/tests/run_smoke_test.gd`, `godot_client/bin/iron_horizon.gdextension`, `sim_bridge_gdext/CMakeLists.txt`
+
+---
+
+### 4. Local Environment Notes for `M05`
+- No `M05` (`relay_server_go`, `verifier_cpp`, `WSS`, `docker-compose.yml`) code was introduced in `M04` (strict anti-bleed).
+- Note from `./scripts/preflight_env.sh`: `go` and `docker` are not currently installed in this container (`M05` will probe/configure them before building `relay_server_go` and the local `postgres:16-alpine` stack).
+
+
 
