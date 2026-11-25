@@ -1,0 +1,393 @@
+{
+  "schema_version": 4,
+  "manifest_id": "iron_horizon_vertical_slice_assets",
+  "bucket_capacities": {
+    "infantry": 256,
+    "light_mbt": 128,
+    "heavy_air_ship": 64,
+    "building": 64
+  },
+  "team_palette_okabe_ito_rgb255": [
+    [0, 114, 178],
+    [213, 94, 0],
+    [0, 158, 115],
+    [204, 121, 167]
+  ],
+  "archetypes": [
+    {
+      "id": "atc_sentinel_squad",
+      "archetype_bucket_id": 1,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_rifle",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_sentinel_squad.glb",
+      "audio_select_path": "res://assets/audio/atc_infantry_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_infantry_move.ogg"
+    },
+    {
+      "id": "atc_lancer_missile_squad",
+      "archetype_bucket_id": 2,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_atgm",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_lancer_missile_squad.glb",
+      "audio_select_path": "res://assets/audio/atc_atgm_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_atgm_move.ogg"
+    },
+    {
+      "id": "atc_field_sapper",
+      "archetype_bucket_id": 3,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_engineer",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_field_sapper.glb",
+      "audio_select_path": "res://assets/audio/atc_eng_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_eng_move.ogg"
+    },
+    {
+      "id": "atc_specter_agent",
+      "archetype_bucket_id": 4,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_stealth",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_specter_agent.glb",
+      "audio_select_path": "res://assets/audio/atc_stealth_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_stealth_move.ogg"
+    },
+    {
+      "id": "atc_hound_ew_rover",
+      "archetype_bucket_id": 5,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "light_rover",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_hound_ew_rover.glb",
+      "audio_select_path": "res://assets/audio/atc_rover_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_rover_move.ogg"
+    },
+    {
+      "id": "atc_vanguard_mbt",
+      "archetype_bucket_id": 6,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "mbt_tracked",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_vanguard_mbt.glb",
+      "turret_glb_path": "",
+      "audio_select_path": "res://assets/audio/atc_mbt_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_mbt_move.ogg"
+    },
+    {
+      "id": "atc_mule_harvester",
+      "archetype_bucket_id": 7,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "harvester",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_mule_harvester.glb",
+      "audio_select_path": "res://assets/audio/atc_harv_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_harv_move.ogg"
+    },
+    {
+      "id": "atc_talon_strike_jet",
+      "archetype_bucket_id": 8,
+      "bucket_class": "heavy_air_ship",
+      "greybox_profile": "strike_jet",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_talon_strike_jet.glb",
+      "audio_select_path": "res://assets/audio/atc_jet_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_jet_move.ogg"
+    },
+    {
+      "id": "atc_command_mcr",
+      "archetype_bucket_id": 9,
+      "bucket_class": "heavy_air_ship",
+      "greybox_profile": "mcr_vehicle",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_command_mcr.glb",
+      "audio_select_path": "res://assets/audio/atc_mcr_select.ogg",
+      "audio_move_path": "res://assets/audio/atc_mcr_move.ogg"
+    },
+    {
+      "id": "atc_command_hq",
+      "archetype_bucket_id": 100,
+      "bucket_class": "building",
+      "greybox_profile": "building_hq",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_command_hq.glb",
+      "audio_select_path": "res://assets/audio/atc_hq_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_power_plant",
+      "archetype_bucket_id": 101,
+      "bucket_class": "building",
+      "greybox_profile": "building_power",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_power_plant.glb",
+      "audio_select_path": "res://assets/audio/atc_power_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_supply_refinery",
+      "archetype_bucket_id": 102,
+      "bucket_class": "building",
+      "greybox_profile": "building_refinery",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_supply_refinery.glb",
+      "audio_select_path": "res://assets/audio/atc_refinery_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_infantry_barracks",
+      "archetype_bucket_id": 103,
+      "bucket_class": "building",
+      "greybox_profile": "building_barracks",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_infantry_barracks.glb",
+      "audio_select_path": "res://assets/audio/atc_barracks_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_war_factory",
+      "archetype_bucket_id": 104,
+      "bucket_class": "building",
+      "greybox_profile": "building_war_factory",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_war_factory.glb",
+      "audio_select_path": "res://assets/audio/atc_wf_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_tactical_airfield",
+      "archetype_bucket_id": 105,
+      "bucket_class": "building",
+      "greybox_profile": "building_airfield",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_tactical_airfield.glb",
+      "audio_select_path": "res://assets/audio/atc_airfield_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_point_defense_ciws",
+      "archetype_bucket_id": 106,
+      "bucket_class": "building",
+      "greybox_profile": "turret_ciws",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_point_defense_ciws.glb",
+      "audio_select_path": "res://assets/audio/atc_turret_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "atc_sam_emcon_site",
+      "archetype_bucket_id": 107,
+      "bucket_class": "building",
+      "greybox_profile": "turret_sam",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/atc_sam_emcon_site.glb",
+      "audio_select_path": "res://assets/audio/atc_sam_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_shock_guards",
+      "archetype_bucket_id": 21,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_rifle",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_shock_guards.glb",
+      "audio_select_path": "res://assets/audio/vid_infantry_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_infantry_move.ogg"
+    },
+    {
+      "id": "vid_anvil_heavy_at",
+      "archetype_bucket_id": 22,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_atgm",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_anvil_heavy_at.glb",
+      "audio_select_path": "res://assets/audio/vid_atgm_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_atgm_move.ogg"
+    },
+    {
+      "id": "vid_iron_pioneer",
+      "archetype_bucket_id": 23,
+      "bucket_class": "infantry",
+      "greybox_profile": "infantry_engineer",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_iron_pioneer.glb",
+      "audio_select_path": "res://assets/audio/vid_eng_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_eng_move.ogg"
+    },
+    {
+      "id": "vid_wolfhound_recon",
+      "archetype_bucket_id": 24,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "light_rover",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_wolfhound_recon.glb",
+      "audio_select_path": "res://assets/audio/vid_rover_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_rover_move.ogg"
+    },
+    {
+      "id": "vid_ursus_mbt",
+      "archetype_bucket_id": 25,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "mbt_tracked",
+      "has_turret": true,
+      "scale_bps": 10500,
+      "glb_path": "res://assets/models/vid_ursus_mbt.glb",
+      "audio_select_path": "res://assets/audio/vid_mbt_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_mbt_move.ogg"
+    },
+    {
+      "id": "vid_inferno_thermo_mlrs",
+      "archetype_bucket_id": 26,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "artillery_mlrs",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_inferno_thermo_mlrs.glb",
+      "audio_select_path": "res://assets/audio/vid_mlrs_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_mlrs_move.ogg"
+    },
+    {
+      "id": "vid_titan_ore_crawler",
+      "archetype_bucket_id": 27,
+      "bucket_class": "light_mbt",
+      "greybox_profile": "harvester",
+      "has_turret": false,
+      "scale_bps": 10500,
+      "glb_path": "res://assets/models/vid_titan_ore_crawler.glb",
+      "audio_select_path": "res://assets/audio/vid_harv_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_harv_move.ogg"
+    },
+    {
+      "id": "vid_condor_tactical_jet",
+      "archetype_bucket_id": 28,
+      "bucket_class": "heavy_air_ship",
+      "greybox_profile": "strike_jet",
+      "has_turret": false,
+      "scale_bps": 10500,
+      "glb_path": "res://assets/models/vid_condor_tactical_jet.glb",
+      "audio_select_path": "res://assets/audio/vid_jet_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_jet_move.ogg"
+    },
+    {
+      "id": "vid_command_mcr",
+      "archetype_bucket_id": 29,
+      "bucket_class": "heavy_air_ship",
+      "greybox_profile": "mcr_vehicle",
+      "has_turret": false,
+      "scale_bps": 10500,
+      "glb_path": "res://assets/models/vid_command_mcr.glb",
+      "audio_select_path": "res://assets/audio/vid_mcr_select.ogg",
+      "audio_move_path": "res://assets/audio/vid_mcr_move.ogg"
+    },
+    {
+      "id": "vid_command_hq",
+      "archetype_bucket_id": 200,
+      "bucket_class": "building",
+      "greybox_profile": "building_hq",
+      "has_turret": false,
+      "scale_bps": 10500,
+      "glb_path": "res://assets/models/vid_command_hq.glb",
+      "audio_select_path": "res://assets/audio/vid_hq_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_power_plant",
+      "archetype_bucket_id": 201,
+      "bucket_class": "building",
+      "greybox_profile": "building_power",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_power_plant.glb",
+      "audio_select_path": "res://assets/audio/vid_power_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_supply_refinery",
+      "archetype_bucket_id": 202,
+      "bucket_class": "building",
+      "greybox_profile": "building_refinery",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_supply_refinery.glb",
+      "audio_select_path": "res://assets/audio/vid_refinery_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_infantry_barracks",
+      "archetype_bucket_id": 203,
+      "bucket_class": "building",
+      "greybox_profile": "building_barracks",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_infantry_barracks.glb",
+      "audio_select_path": "res://assets/audio/vid_barracks_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_war_factory",
+      "archetype_bucket_id": 204,
+      "bucket_class": "building",
+      "greybox_profile": "building_war_factory",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_war_factory.glb",
+      "audio_select_path": "res://assets/audio/vid_wf_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_tactical_airfield",
+      "archetype_bucket_id": 205,
+      "bucket_class": "building",
+      "greybox_profile": "building_airfield",
+      "has_turret": false,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_tactical_airfield.glb",
+      "audio_select_path": "res://assets/audio/vid_airfield_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_point_defense_ciws",
+      "archetype_bucket_id": 206,
+      "bucket_class": "building",
+      "greybox_profile": "turret_ciws",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_point_defense_ciws.glb",
+      "audio_select_path": "res://assets/audio/vid_turret_select.ogg",
+      "audio_move_path": ""
+    },
+    {
+      "id": "vid_sam_emcon_site",
+      "archetype_bucket_id": 207,
+      "bucket_class": "building",
+      "greybox_profile": "turret_sam",
+      "has_turret": true,
+      "scale_bps": 10000,
+      "glb_path": "res://assets/models/vid_sam_emcon_site.glb",
+      "audio_select_path": "res://assets/audio/vid_sam_select.ogg",
+      "audio_move_path": ""
+    }
+  ]
+}

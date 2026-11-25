@@ -7,9 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(IRON_HORIZON_BUILD_TESTS "Build core_sim_tests GoogleTest suite" ON)
 option(IRON_HORIZON_FETCH_GTEST "Force FetchContent for GoogleTest instead of find_package" OFF)
+option(IRON_HORIZON_BUILD_GDEXT "Build Godot 4.4.1-stable GDExtension (sim_bridge_gdext)" ON)
 
 # --- Audited Vendored Third-Party C Libraries (excluded from core_sim C++ clang-tidy checks) ---
 add_library(ih_lz4 STATIC
@@ -68,6 +70,12 @@ target_compile_options(core_sim PRIVATE
     -fno-exceptions
 )
 
+set_target_properties(ih_lz4 ih_xxhash core_sim PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
 if(IRON_HORIZON_BUILD_TESTS)
     enable_testing()
 
@@ -119,3 +127,8 @@ if(IRON_HORIZON_BUILD_TESTS)
         DISCOVERY_MODE PRE_TEST
     )
 endif()
+
+if(IRON_HORIZON_BUILD_GDEXT)
+    add_subdirectory(sim_bridge_gdext)
+endif()
+

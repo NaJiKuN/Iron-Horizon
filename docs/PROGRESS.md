@@ -195,3 +195,107 @@ Scenario: Live `ATC` vs `VID` vertical-slice combat (`2,000` ticks continuous vs
 - `core_sim` (`libcore_sim.a`) exposes a zero-allocation `ExtractRenderState(player_id, RenderStateView&)` bridge and `SimWorld` lockstep command ingestion ready for GDExtension wrapping in `M03`.
 - No Godot/GDExtension code was introduced in `M02` (strict anti-bleed); `M03` will probe/configure Godot 4.4.1 / `godot-cpp` separately.
 
+---
+
+## Milestone 03 (`M03`) — Godot 4.4.1-stable Vulkan Mobile Desktop Vertical Slice & GDExtension Bridge
+**Status:** COMPLETE & VERIFIED (Official `Godot 4.4.1-stable` + official `godot-cpp` tag `godot-4.4.1-stable`, zero-warning C++20 `sim_bridge_gdext`, 0-error headless project load & adversarial smoke test, and 100% `M01–M02` regression pass)
+
+---
+
+### 1. Local Godot & GDExtension Toolchain
+- **Godot Engine:** `4.4.1.stable.official.49a5bc7b6` (`/usr/local/bin/godot` -> `$HOME/.local/bin/godot`)
+- **godot-cpp:** Official upstream `https://github.com/godotengine/godot-cpp.git` pinned via CMake `FetchContent` to tag **`godot-4.4.1-stable`** (`GIT_SHALLOW TRUE`, built inside gitignored `build/_deps/`)
+- **Compiled Shared Library (gitignored artifact):** `godot_client/bin/libiron_horizon_sim_bridge.linux.x86_64.so` (`2.3 MB`, Release `-O3`, hidden visibility on `core_sim`/`ih_lz4`/`ih_xxhash`, `-Wall -Wextra -Werror`)
+- **Renderer Target:** `rendering/renderer/rendering_method="mobile"` (Vulkan Mobile)
+
+---
+
+### 2. Exact Build, Test & Verification Commands
+```bash
+# 1. Preflight environment verification (confirms Godot 4.4.1-stable + C++20 toolchain)
+./scripts/preflight_env.sh
+
+# 2. Release CMake configure & build (core_sim + core_sim_tests + sim_bridge_gdext via godot-cpp 4.4.1-stable)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DIRON_HORIZON_BUILD_GDEXT=ON
+cmake --build build -j$(nproc)
+
+# 3. Clang 14.0.6 Release regression build, full 20/20 ctest & clang-tidy -Werror over core_sim/
+cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DIRON_HORIZON_BUILD_GDEXT=OFF
+cmake --build build-clang -j$(nproc)
+ctest --test-dir build-clang --output-on-failure
+find core_sim/src -name '*.cpp' -print0 | xargs -0 -n1 -P4 clang-tidy -p build-clang --warnings-as-errors='*' --quiet
+rm -rf build-clang
+
+# 4. Pure-integer ruleset & determinism static gates
+python3 tools/validate_ruleset.py data/
+python3 tools/check_core_sim_determinism.py core_sim
+
+# 5. Godot 4.4.1-stable headless import, clean project load & full adversarial M03 smoke test
+godot --headless --path godot_client --import
+godot --headless --path godot_client --quit
+godot --headless --path godot_client -s tests/run_smoke_test.gd
+```
+
+---
+
+### 3. Verified M03 Acceptance Metrics & M01–M02 Regression Results
+| Metric / Gate | Verified Result | Budget / Requirement |
+| --- | --- | --- |
+| `godot --headless --path godot_client --quit` | Exit `0`, **`0` errors / `0` warnings** | Loads `IronHorizonSimBridge` GDExtension & project cleanly |
+| `godot --headless --path godot_client -s tests/run_smoke_test.gd` | Exit `0`, **`ALL CHECKS PASSED (0 failures)`** | Full ATC vs VID command flow, FoW, TouchFSM, HUD & `.glb` hot-swap |
+| `M03_SMOKE_METRICS` (`tick` / `world_hash`) | `tick=68`, `world_hash=0x64d68929465fd11b` | Deterministic 20 Hz lockstep progression |
+| `visible_draw_calls` | **`15`** (`visible_entities=14`) | **`<= 220`** mid-tier Vulkan Mobile budget |
+| `glb_hot_swapped` / `greybox_meshes` | **`1`** real `.glb` (`atc_vanguard_mbt.glb`) + **`33`** procedural greybox meshes | `>= 1` real `.glb` hot-swapped via `AssetManifest` |
+| `mm_allocs_init` / `mm_allocs_mid` | `47` init / **`0` mid-match** | Strict **`0`** mid-match `multimesh_allocate_data` calls |
+| Double-buffered 5 Hz FoW + 60 FPS `fow_lerp` | `fow_uploads=19`, smooth partial `fow_lerp` verified | Smooth 60 FPS temporal FoW blend without stalls |
+| `TouchFSM` 120dp Radial Drag Isolation | Committed **`Radial:Attack-Move`**, `formation_commit_count=0` | Radial release at `120dp` NEVER triggers `DrawFormation` |
+| Isolated `Form` Hold-Pill + Swipe | Committed `DrawFormation` (`formation_commit_count=1`) | Isolated formation gesture only via `Form` hold-pill |
+| HUD Viewport Coverage (Collapsed / Expanded) | **`5.33%`** / **`7.91%`** (`>= 92.09%` open viewport) | **`<= 28%`** (`>= 72%` open viewport) |
+| Decoupled RTL Language & HUD Handedness | Verified (`is_rtl_language=true`, `is_left_handed_hud=false`) | Independently configurable toggles |
+| Architecture Audit (`ImmediateMesh`, `PhysicsServer3D`, per-unit `Node3D` / GDScript loops) | **`0`** instances across `sim_bridge_gdext/` & `godot_client/` | Strict `RenderingServer` MultiMesh instancing only |
+| `M01–M02` `ctest` Regression (Clang 14.0.6 `-O3`) | **`20 / 20 Passed`** (`M01=1.0548 ms/t`, `M02=0.6136 ms/t`) | Bit-identical golden hashes (`0xc18709c2c6515baf`, `0x1a0bff4899d6382e`) |
+| `clang-tidy` (`core_sim/src/`, `--warnings-as-errors='*'`) | **`0` warnings / `0` errors** across all 20 `.cpp` units | Pure `core_sim/` preserved |
+| `validate_ruleset.py data/` | **`4 / 4` JSON files clean** | Strict pure-integer JSON across all rulesets & `asset_manifest.json` |
+| `check_core_sim_determinism.py core_sim` | **`47` files verified clean** | Zero floats, `<cmath>`, or Godot headers in `core_sim/` |
+
+---
+
+### 4. M03 File Inventory
+- **Prompt, Build & Pure-Integer Data**
+  - `prompts/M03_godot_vulkan_desktop_slice.md`
+  - `CMakeLists.txt` (added `IRON_HORIZON_BUILD_GDEXT`, `CMAKE_POSITION_INDEPENDENT_CODE ON`, hidden visibility on `core_sim`/`ih_lz4`/`ih_xxhash`)
+  - `.gitignore` (excludes `build/`, `godot_client/.godot/`, compiled `.so`/`.dll`/`.dylib`/`.lib`/`.exp`, and FetchContent `godot-cpp`)
+  - `data/asset_manifest.json` (pure-integer manifest for all vertical-slice + MCR archetypes, Okabe-Ito team palette, bucket capacities, PAD `.glb` paths & greybox profiles)
+  - `data/factions/vertical_slice_mcr_addon.json` (`atc_command_mcr` & `vid_command_mcr` with `mcr_deploy` trait for real `DeployOrPackMcr` HQ deployment without altering M02's 34-entity `vertical_slice_mini.json`)
+- **C++20 GDExtension Bridge (`sim_bridge_gdext/`)**
+  - `sim_bridge_gdext/CMakeLists.txt` (`FetchContent` pinning `godot-cpp` `godot-4.4.1-stable`, `-Wall -Wextra -Werror`, M04-ready `arm64-v8a` `-Wl,-z,max-page-size=16384` linker flag)
+  - `sim_bridge_gdext/src/register_types.hpp`, `sim_bridge_gdext/src/register_types.cpp`
+  - `sim_bridge_gdext/src/greybox_asset_factory.hpp`, `sim_bridge_gdext/src/greybox_asset_factory.cpp` (procedural military meshes with `UV2` PartMask + baked AO + `RGBA16F` 4-clip infantry VAT textures)
+  - `sim_bridge_gdext/src/asset_manifest_loader.hpp`, `sim_bridge_gdext/src/asset_manifest_loader.cpp` (`PureIntJson` manifest loader + `GLTFDocument` `.glb` hot-swap + `GreyboxAssetFactory` fallback)
+  - `sim_bridge_gdext/src/terrain_chunk_builder.hpp`, `sim_bridge_gdext/src/terrain_chunk_builder.cpp` (16×16 `TilePacked4B` chunks, cliff skirts, 4-biome splat weights, intact/destroyed bridge swap, dynamic rising flood-water plane, frustum culling)
+  - `sim_bridge_gdext/src/sim_bridge_node.hpp`, `sim_bridge_gdext/src/sim_bridge_node.cpp` (`IronHorizonSimBridge` Node: 20 Hz fixed accumulator `MaxCatchUpTicksPerFrame=3`, double-buffered zero-alloc `RenderFrameBuffer`s, pre-allocated per-bucket `MultiMesh` pools `256/128/64/64`, 5 Hz `256x256` `FORMAT_L8` double-buffered FoW uploads + 60 FPS `fow_lerp`, MultiMesh tactical overlays, 3D ray picking, full Lockstep command API)
+- **Godot 4.4.1-stable Vulkan Mobile Client (`godot_client/`)**
+  - `godot_client/project.godot`, `godot_client/bin/iron_horizon.gdextension`
+  - `godot_client/assets/models/atc_vanguard_mbt.glb` (valid binary glTF 2.0 MBT hull verifying live `.glb` hot-swap)
+  - `godot_client/shaders/unit_pbr_partmask.gdshader`
+  - `godot_client/shaders/infantry_vat_pbr.gdshader`
+  - `godot_client/shaders/terrain_fow_splat.gdshader`
+  - `godot_client/shaders/water_flood_fow.gdshader`
+  - `godot_client/shaders/tactical_ground_overlay.gdshader`
+  - `godot_client/scripts/camera_controller.gd` (tactical pitch/zoom/inertia camera + screen-space strategic icon zoom handoff)
+  - `godot_client/scripts/touch_input_fsm.gd` (single-tap, double-tap, long-press 8-slice Radial Wheel with strict `120dp` isolation from `DrawFormation`, isolated `Form` hold-pill & `Lasso` pill)
+  - `godot_client/scripts/hud_controller.gd` (compact collapsible M3 tactical HUD `<= 28%` coverage, decoupled RTL language vs left/right handedness, build/train/MCR/camera-pip controls)
+  - `godot_client/scripts/main_match_controller.gd`, `godot_client/scenes/main_match.tscn`
+  - `godot_client/tests/run_smoke_test.gd` (headless automated smoke & adversarial contract verification suite)
+
+---
+
+### 5. Local Environment Notes for `M04`
+- `sim_bridge_gdext/CMakeLists.txt` already carries the `ANDROID` arm64 `-Wl,-z,max-page-size=16384` linker flag guard, while keeping zero Android NDK/Kotlin/PAD bleed in `M03`.
+- Before running `godot --headless --path godot_client -s tests/run_smoke_test.gd` on a fresh checkout without `godot_client/.godot/`, run `godot --headless --path godot_client --import` once so Godot populates `.godot/extension_list.cfg` and `global_script_class_cache.cfg`.
+- Note from `./scripts/preflight_env.sh`: `ANDROID_NDK_HOME` is not yet set in this container (`M04` will probe/configure Android NDK, Kotlin shell, and PAD integration).
+
+

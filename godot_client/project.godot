@@ -1,0 +1,27 @@
+; Engine configuration file.
+; Pinned to Godot 4.4.1-stable (Vulkan Mobile Renderer).
+
+config_version=5
+
+[application]
+
+config/name="IRON HORIZON: TACTICAL COMMAND"
+run/main_scene="res://scenes/main_match.tscn"
+config/features=PackedStringArray("4.4", "Mobile")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+anti_aliasing/quality/msaa_3d=0
+textures/vram_compression/import_etc2_astc=true

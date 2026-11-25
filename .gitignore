@@ -33,3 +33,13 @@ __pycache__/
 debug.keystore.base64
 public/
 
+# Godot 4.4.1 & GDExtension M03+ artifacts
+godot_client/.godot/
+godot_client/bin/*.so
+godot_client/bin/*.dll
+godot_client/bin/*.dylib
+godot_client/bin/*.lib
+godot_client/bin/*.exp
+*.dll
+*.dylib
+
