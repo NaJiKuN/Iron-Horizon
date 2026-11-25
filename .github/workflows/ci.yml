@@ -1,0 +1,84 @@
+name: Iron Horizon M01 Core Sim CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  x86_64-determinism-and-lint:
+    name: x86_64 Build, clang-tidy & Golden Hash
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install C++20 Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang clang-tidy g++ libgtest-dev python3
+
+      - name: Preflight & Static Determinism Gates
+        run: |
+          chmod +x scripts/preflight_env.sh
+          ./scripts/preflight_env.sh
+          python3 tools/check_core_sim_determinism.py core_sim
+          python3 tools/validate_ruleset.py
+
+      - name: Configure & Build Release (x86_64)
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build -j
+
+      - name: Run clang-tidy on core_sim/
+        run: |
+          find core_sim/src -name '*.cpp' -print0 | xargs -0 clang-tidy -p build
+
+      - name: Run CTest & Capture Golden XXHash64
+        run: |
+          ctest --test-dir build --output-on-failure
+          ./build/core_sim_tests --gtest_filter=NavSimDeterminismTest.SnapshotSaveReloadBitIdentity \
+            | tee x86_64_golden.log
+          grep "GOLDEN_WORLD_HASH=" x86_64_golden.log > x86_64_hash.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: golden-hash-x86_64
+          path: x86_64_hash.txt
+
+  arm64-cross-bit-identity:
+    name: arm64 Cross-Compile & Bit-Identity Gate
+    runs-on: ubuntu-24.04
+    needs: x86_64-determinism-and-lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: golden-hash-x86_64
+
+      - name: Install aarch64 Cross-Toolchain & QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++-aarch64-linux-gnu qemu-user-static
+
+      - name: Cross-Compile Release (aarch64)
+        run: |
+          cmake -B build-arm64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+            -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+            -DIRON_HORIZON_FETCH_GTEST=ON
+          cmake --build build-arm64 -j
+
+      - name: Run arm64 CTest under QEMU & Compare Golden XXHash64
+        run: |
+          qemu-aarch64-static -L /usr/aarch64-linux-gnu ./build-arm64/core_sim_tests
+          qemu-aarch64-static -L /usr/aarch64-linux-gnu ./build-arm64/core_sim_tests \
+            --gtest_filter=NavSimDeterminismTest.SnapshotSaveReloadBitIdentity \
+            | tee arm64_golden.log
+          grep "GOLDEN_WORLD_HASH=" arm64_golden.log > arm64_hash.txt
+          diff -u x86_64_hash.txt arm64_hash.txt

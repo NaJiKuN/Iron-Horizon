@@ -1,0 +1,27 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-signed-char-misuse,
+  cert-msc30-c,
+  cert-msc50-cpp,
+  cert-dcl50-cpp,
+  cert-err52-cpp,
+  performance-*,
+  -performance-avoid-endl,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  clang-analyzer-deadcode.*,
+  clang-diagnostic-double-promotion,
+  clang-diagnostic-float-equal,
+  clang-diagnostic-float-conversion
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'core_sim/(include|src)/.*'
+FormatStyle: none
+CheckOptions:
+  - key: performance-for-range-copy.WarnOnAllAutoCopies
+    value: 'true'
+...
