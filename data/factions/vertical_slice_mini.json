@@ -1,0 +1,1088 @@
+{
+  "schema_version": 4,
+  "pack_id": "vertical_slice_mini",
+  "factions": [
+    {
+      "id": "atc",
+      "display_name": "Aegis Tactical Coalition",
+      "buildings": [
+        {
+          "id": "atc_command_hq",
+          "archetype_bucket_id": 100,
+          "cost": 2500,
+          "build_ticks": 300,
+          "max_hp": 3500,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": 20,
+          "build_radius_tiles": 12,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 4800,
+          "is_vital": true,
+          "scaffold_line": 0,
+          "prerequisites": [],
+          "traits": {
+            "infiltrate_tag": "StrategyCenter"
+          }
+        },
+        {
+          "id": "atc_power_plant",
+          "archetype_bucket_id": 101,
+          "cost": 600,
+          "build_ticks": 160,
+          "max_hp": 900,
+          "armor_class": "Structure_Light",
+          "power_delta": 100,
+          "build_radius_tiles": 0,
+          "footprint_w": 2,
+          "footprint_h": 2,
+          "sight_range_cm": 2400,
+          "scaffold_line": 0,
+          "prerequisites": ["atc_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Power"
+          }
+        },
+        {
+          "id": "atc_supply_refinery",
+          "archetype_bucket_id": 102,
+          "cost": 1800,
+          "build_ticks": 240,
+          "max_hp": 1500,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -20,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 2,
+          "sight_range_cm": 2700,
+          "is_refinery": true,
+          "free_harvester_id": "atc_mule_harvester",
+          "scaffold_line": 0,
+          "prerequisites": ["atc_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Refinery"
+          }
+        },
+        {
+          "id": "atc_infantry_barracks",
+          "archetype_bucket_id": 103,
+          "cost": 650,
+          "build_ticks": 160,
+          "max_hp": 1400,
+          "armor_class": "Structure_Light",
+          "power_delta": -15,
+          "build_radius_tiles": 5,
+          "footprint_w": 2,
+          "footprint_h": 2,
+          "sight_range_cm": 2400,
+          "producer_tag": "barracks",
+          "production_category": 0,
+          "scaffold_line": 0,
+          "prerequisites": ["atc_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "atc_war_factory",
+          "archetype_bucket_id": 104,
+          "cost": 2000,
+          "build_ticks": 280,
+          "max_hp": 2400,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -30,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 2700,
+          "producer_tag": "war_factory",
+          "production_category": 1,
+          "scaffold_line": 0,
+          "prerequisites": ["atc_supply_refinery"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "atc_tactical_airfield",
+          "archetype_bucket_id": 105,
+          "cost": 1600,
+          "build_ticks": 260,
+          "max_hp": 1800,
+          "armor_class": "Structure_Light",
+          "power_delta": -35,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 3300,
+          "radar_range_cm": 6000,
+          "producer_tag": "airfield",
+          "production_category": 2,
+          "is_airfield": true,
+          "airfield_pads": 4,
+          "scaffold_line": 0,
+          "prerequisites": ["atc_war_factory"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "atc_point_defense_ciws",
+          "archetype_bucket_id": 106,
+          "cost": 750,
+          "build_ticks": 140,
+          "max_hp": 1150,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -25,
+          "build_radius_tiles": 0,
+          "footprint_w": 1,
+          "footprint_h": 1,
+          "sight_range_cm": 3300,
+          "scaffold_line": 1,
+          "prerequisites": ["atc_command_hq"],
+          "weapons": [
+            {
+              "damage": 24,
+              "damage_type": "AutoCannon_CIWS",
+              "reload_ticks": 8,
+              "range_cm": 3300,
+              "splash_radius_cm": 0,
+              "ballistic_tier": "Hitscan",
+              "projectile_speed_cm_per_sec": 0,
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false,
+              "is_energy_weapon": true,
+              "traits": {
+                "intercept_ordnance": {
+                  "range_cm": 3300,
+                  "dps_vs_ordnance": 40,
+                  "cooldown_ticks": 5
+                }
+              }
+            }
+          ],
+          "traits": {
+            "detector": { "detect_range_cm": 2700 }
+          }
+        },
+        {
+          "id": "atc_sam_emcon_site",
+          "archetype_bucket_id": 107,
+          "cost": 950,
+          "build_ticks": 160,
+          "max_hp": 1150,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -30,
+          "build_radius_tiles": 0,
+          "footprint_w": 1,
+          "footprint_h": 1,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 5400,
+          "scaffold_line": 1,
+          "prerequisites": ["atc_war_factory"],
+          "weapons": [
+            {
+              "damage": 95,
+              "damage_type": "Flak_SAM_AA",
+              "reload_ticks": 25,
+              "range_cm": 4500,
+              "splash_radius_cm": 150,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 3600,
+              "intercept_hp": 40,
+              "can_target_ground": false,
+              "can_target_low_air": true,
+              "can_target_high_air": true,
+              "is_energy_weapon": true
+            }
+          ]
+        }
+      ],
+      "units": [
+        {
+          "id": "atc_sentinel_squad",
+          "archetype_bucket_id": 1,
+          "cost": 250,
+          "build_ticks": 100,
+          "max_hp": 300,
+          "squad_size": 5,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 45,
+          "max_speed_cm_per_sec": 450,
+          "accel_cm_per_sec2": 1800,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2400,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["atc_infantry_barracks"],
+          "weapons": [
+            {
+              "damage": 15,
+              "damage_type": "SmallArms_MG",
+              "reload_ticks": 10,
+              "range_cm": 1800,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false
+            }
+          ]
+        },
+        {
+          "id": "atc_lancer_missile_squad",
+          "archetype_bucket_id": 2,
+          "cost": 400,
+          "build_ticks": 140,
+          "max_hp": 240,
+          "squad_size": 4,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 45,
+          "max_speed_cm_per_sec": 420,
+          "accel_cm_per_sec2": 1600,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2700,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["atc_infantry_barracks"],
+          "weapons": [
+            {
+              "damage": 54,
+              "damage_type": "ATGM_TopAttack",
+              "reload_ticks": 30,
+              "range_cm": 2400,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 2100,
+              "intercept_hp": 20,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            },
+            {
+              "damage": 57,
+              "damage_type": "Flak_SAM_AA",
+              "reload_ticks": 30,
+              "range_cm": 3000,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 3000,
+              "intercept_hp": 20,
+              "can_target_ground": false,
+              "can_target_low_air": true,
+              "can_target_high_air": true
+            }
+          ]
+        },
+        {
+          "id": "atc_field_sapper",
+          "archetype_bucket_id": 3,
+          "cost": 500,
+          "build_ticks": 120,
+          "max_hp": 120,
+          "squad_size": 1,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 40,
+          "max_speed_cm_per_sec": 450,
+          "accel_cm_per_sec2": 1800,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2100,
+          "is_engineer": true,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["atc_infantry_barracks"]
+        },
+        {
+          "id": "atc_specter_agent",
+          "archetype_bucket_id": 4,
+          "cost": 900,
+          "build_ticks": 180,
+          "max_hp": 180,
+          "squad_size": 1,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 40,
+          "max_speed_cm_per_sec": 540,
+          "accel_cm_per_sec2": 2000,
+          "max_turn_cdeg_per_tick": 5000,
+          "sight_range_cm": 3000,
+          "is_infiltrator": true,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["atc_war_factory"],
+          "weapons": [
+            {
+              "damage": 40,
+              "damage_type": "SmallArms_MG",
+              "reload_ticks": 20,
+              "range_cm": 1800,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            }
+          ],
+          "traits": {
+            "cloak_rule": {
+              "optical_stealth": true,
+              "radar_stealth": true,
+              "cloak_while_moving": true,
+              "max_cloak_speed_bps": 10000,
+              "fire_reveal_ticks": 60,
+              "proximity_reveal_cm": 750
+            },
+            "detector": { "detect_range_cm": 2400 }
+          }
+        },
+        {
+          "id": "atc_hound_ew_rover",
+          "archetype_bucket_id": 5,
+          "cost": 550,
+          "build_ticks": 160,
+          "max_hp": 340,
+          "squad_size": 1,
+          "armor_class": "Light_Vehicle_Drone",
+          "altitude_layer": "Ground",
+          "locomotion": "SoftAckermann",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 2,
+          "radius_cm": 95,
+          "max_speed_cm_per_sec": 1350,
+          "accel_cm_per_sec2": 1600,
+          "max_turn_cdeg_per_tick": 1400,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 4200,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["atc_war_factory"],
+          "weapons": [
+            {
+              "damage": 16,
+              "damage_type": "AutoCannon_CIWS",
+              "reload_ticks": 10,
+              "range_cm": 2100,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false,
+              "traits": {
+                "intercept_ordnance": {
+                  "range_cm": 2100,
+                  "dps_vs_ordnance": 30,
+                  "cooldown_ticks": 6
+                }
+              }
+            }
+          ],
+          "traits": {
+            "detector": { "detect_range_cm": 3000 },
+            "ew_jam": { "jam_radius_cm": 2400 }
+          }
+        },
+        {
+          "id": "atc_vanguard_mbt",
+          "archetype_bucket_id": 6,
+          "cost": 1100,
+          "build_ticks": 220,
+          "max_hp": 720,
+          "squad_size": 1,
+          "armor_class": "Heavy_Armor",
+          "altitude_layer": "Ground",
+          "locomotion": "Tracked",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 4,
+          "radius_cm": 110,
+          "max_speed_cm_per_sec": 900,
+          "accel_cm_per_sec2": 1200,
+          "max_turn_cdeg_per_tick": 1100,
+          "sight_range_cm": 3000,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["atc_war_factory"],
+          "weapons": [
+            {
+              "damage": 128,
+              "damage_type": "AT_Kinetic_AP",
+              "reload_ticks": 40,
+              "range_cm": 2700,
+              "splash_radius_cm": 150,
+              "ballistic_tier": "DirectApOccluded",
+              "projectile_speed_cm_per_sec": 4200,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            }
+          ],
+          "traits": {
+            "reactive_plating": {
+              "aps_cooldown_ticks": 120,
+              "intercept_damage_cap": 150
+            }
+          }
+        },
+        {
+          "id": "atc_mule_harvester",
+          "archetype_bucket_id": 7,
+          "cost": 1000,
+          "build_ticks": 200,
+          "max_hp": 950,
+          "squad_size": 1,
+          "armor_class": "Heavy_Armor",
+          "altitude_layer": "Ground",
+          "locomotion": "Tracked",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 6,
+          "radius_cm": 125,
+          "max_speed_cm_per_sec": 660,
+          "accel_cm_per_sec2": 900,
+          "max_turn_cdeg_per_tick": 900,
+          "sight_range_cm": 2100,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["atc_supply_refinery"],
+          "traits": {
+            "harvester_spec": {
+              "carry_capacity": 600,
+              "gather_ticks": 80,
+              "dock_rvo_mass": 6
+            }
+          }
+        },
+        {
+          "id": "atc_talon_strike_jet",
+          "archetype_bucket_id": 8,
+          "cost": 1500,
+          "build_ticks": 300,
+          "max_hp": 440,
+          "squad_size": 1,
+          "armor_class": "Aircraft_Light_Air",
+          "altitude_layer": "HighAlt",
+          "locomotion": "Hovercraft",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 2,
+          "radius_cm": 120,
+          "max_speed_cm_per_sec": 2700,
+          "accel_cm_per_sec2": 2400,
+          "max_turn_cdeg_per_tick": 1800,
+          "sight_range_cm": 3900,
+          "produced_by": "airfield",
+          "production_category": 2,
+          "prerequisites": ["atc_tactical_airfield"],
+          "weapons": [
+            {
+              "damage": 210,
+              "damage_type": "ATGM_TopAttack",
+              "reload_ticks": 12,
+              "range_cm": 3000,
+              "splash_radius_cm": 250,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 3200,
+              "intercept_hp": 35,
+              "ammo_capacity": 2,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false,
+              "traits": {
+                "arm_homing": {
+                  "emcon_deflect_min_dist_cm": 750,
+                  "radar_emp_ticks": 60
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "atc_vanguard_prism_mbt",
+          "extends": "atc_vanguard_mbt",
+          "cost": 1250,
+          "weapons": [
+            {
+              "damage": 115,
+              "damage_type": "Helion_Arc_Energy",
+              "reload_ticks": 40,
+              "range_cm": 2700,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false,
+              "is_energy_weapon": true,
+              "traits": {
+                "beam_cascade": {
+                  "max_jumps": 1,
+                  "range_cm": 900,
+                  "falloff_bps": 4500
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "doctrines": [
+        {
+          "id": "atc_optic_overdrive",
+          "cost": 1200,
+          "research_ticks": 600,
+          "dps_mult_bps": 11200,
+          "hp_mult_bps": 10000,
+          "speed_mult_bps": 10000
+        }
+      ],
+      "sub_commanders": [
+        {
+          "id": "atc_sterling_helion_def",
+          "cost_mult_bps": 10000,
+          "hp_mult_bps": 10500,
+          "dps_mult_bps": 10500,
+          "speed_mult_bps": 9500
+        }
+      ]
+    },
+    {
+      "id": "vid",
+      "display_name": "Vanguard Iron Directorate",
+      "buildings": [
+        {
+          "id": "vid_command_hq",
+          "archetype_bucket_id": 200,
+          "cost": 2500,
+          "build_ticks": 300,
+          "max_hp": 3700,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": 20,
+          "build_radius_tiles": 12,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 4800,
+          "is_vital": true,
+          "scaffold_line": 0,
+          "prerequisites": [],
+          "traits": {
+            "infiltrate_tag": "StrategyCenter"
+          }
+        },
+        {
+          "id": "vid_power_plant",
+          "archetype_bucket_id": 201,
+          "cost": 600,
+          "build_ticks": 160,
+          "max_hp": 980,
+          "armor_class": "Structure_Light",
+          "power_delta": 100,
+          "build_radius_tiles": 0,
+          "footprint_w": 2,
+          "footprint_h": 2,
+          "sight_range_cm": 2400,
+          "scaffold_line": 0,
+          "prerequisites": ["vid_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Power"
+          }
+        },
+        {
+          "id": "vid_supply_refinery",
+          "archetype_bucket_id": 202,
+          "cost": 1800,
+          "build_ticks": 240,
+          "max_hp": 1600,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -20,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 2,
+          "sight_range_cm": 2700,
+          "is_refinery": true,
+          "free_harvester_id": "vid_titan_ore_crawler",
+          "scaffold_line": 0,
+          "prerequisites": ["vid_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Refinery"
+          }
+        },
+        {
+          "id": "vid_infantry_barracks",
+          "archetype_bucket_id": 203,
+          "cost": 650,
+          "build_ticks": 160,
+          "max_hp": 1500,
+          "armor_class": "Structure_Light",
+          "power_delta": -15,
+          "build_radius_tiles": 5,
+          "footprint_w": 2,
+          "footprint_h": 2,
+          "sight_range_cm": 2400,
+          "producer_tag": "barracks",
+          "production_category": 0,
+          "scaffold_line": 0,
+          "prerequisites": ["vid_command_hq"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "vid_war_factory",
+          "archetype_bucket_id": 204,
+          "cost": 2000,
+          "build_ticks": 280,
+          "max_hp": 2600,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -30,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 2700,
+          "producer_tag": "war_factory",
+          "production_category": 1,
+          "scaffold_line": 0,
+          "prerequisites": ["vid_supply_refinery"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "vid_tactical_airfield",
+          "archetype_bucket_id": 205,
+          "cost": 1600,
+          "build_ticks": 260,
+          "max_hp": 1950,
+          "armor_class": "Structure_Light",
+          "power_delta": -35,
+          "build_radius_tiles": 5,
+          "footprint_w": 3,
+          "footprint_h": 3,
+          "sight_range_cm": 3300,
+          "radar_range_cm": 6000,
+          "producer_tag": "airfield",
+          "production_category": 2,
+          "is_airfield": true,
+          "airfield_pads": 4,
+          "scaffold_line": 0,
+          "prerequisites": ["vid_war_factory"],
+          "traits": {
+            "infiltrate_tag": "Production"
+          }
+        },
+        {
+          "id": "vid_point_defense_ciws",
+          "archetype_bucket_id": 206,
+          "cost": 750,
+          "build_ticks": 140,
+          "max_hp": 1250,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -25,
+          "build_radius_tiles": 0,
+          "footprint_w": 1,
+          "footprint_h": 1,
+          "sight_range_cm": 3300,
+          "scaffold_line": 1,
+          "prerequisites": ["vid_command_hq"],
+          "weapons": [
+            {
+              "damage": 26,
+              "damage_type": "AutoCannon_CIWS",
+              "reload_ticks": 9,
+              "range_cm": 3300,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false,
+              "is_energy_weapon": true,
+              "traits": {
+                "intercept_ordnance": {
+                  "range_cm": 3300,
+                  "dps_vs_ordnance": 40,
+                  "cooldown_ticks": 5
+                }
+              }
+            }
+          ],
+          "traits": {
+            "detector": { "detect_range_cm": 2700 }
+          }
+        },
+        {
+          "id": "vid_sam_emcon_site",
+          "archetype_bucket_id": 207,
+          "cost": 950,
+          "build_ticks": 160,
+          "max_hp": 1250,
+          "armor_class": "Structure_Reinforced",
+          "power_delta": -30,
+          "build_radius_tiles": 0,
+          "footprint_w": 1,
+          "footprint_h": 1,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 5400,
+          "scaffold_line": 1,
+          "prerequisites": ["vid_war_factory"],
+          "weapons": [
+            {
+              "damage": 100,
+              "damage_type": "Flak_SAM_AA",
+              "reload_ticks": 26,
+              "range_cm": 4500,
+              "splash_radius_cm": 150,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 3500,
+              "intercept_hp": 45,
+              "can_target_ground": false,
+              "can_target_low_air": true,
+              "can_target_high_air": true,
+              "is_energy_weapon": true
+            }
+          ]
+        }
+      ],
+      "units": [
+        {
+          "id": "vid_shock_guards",
+          "archetype_bucket_id": 21,
+          "cost": 260,
+          "build_ticks": 100,
+          "max_hp": 325,
+          "squad_size": 5,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 45,
+          "max_speed_cm_per_sec": 430,
+          "accel_cm_per_sec2": 1700,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2400,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["vid_infantry_barracks"],
+          "weapons": [
+            {
+              "damage": 16,
+              "damage_type": "SmallArms_MG",
+              "reload_ticks": 10,
+              "range_cm": 1800,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false
+            }
+          ]
+        },
+        {
+          "id": "vid_anvil_heavy_at",
+          "archetype_bucket_id": 22,
+          "cost": 410,
+          "build_ticks": 140,
+          "max_hp": 260,
+          "squad_size": 4,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 45,
+          "max_speed_cm_per_sec": 400,
+          "accel_cm_per_sec2": 1500,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2700,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["vid_infantry_barracks"],
+          "weapons": [
+            {
+              "damage": 58,
+              "damage_type": "ATGM_TopAttack",
+              "reload_ticks": 32,
+              "range_cm": 2400,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 2000,
+              "intercept_hp": 20,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            },
+            {
+              "damage": 60,
+              "damage_type": "Flak_SAM_AA",
+              "reload_ticks": 32,
+              "range_cm": 3000,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 2900,
+              "intercept_hp": 20,
+              "can_target_ground": false,
+              "can_target_low_air": true,
+              "can_target_high_air": true
+            }
+          ]
+        },
+        {
+          "id": "vid_iron_pioneer",
+          "archetype_bucket_id": 23,
+          "cost": 500,
+          "build_ticks": 120,
+          "max_hp": 140,
+          "squad_size": 1,
+          "armor_class": "Infantry_Unarmored",
+          "altitude_layer": "Ground",
+          "locomotion": "Infantry",
+          "passability_mask": 16,
+          "clearance_tier": 1,
+          "rvo_mass": 1,
+          "radius_cm": 40,
+          "max_speed_cm_per_sec": 430,
+          "accel_cm_per_sec2": 1700,
+          "max_turn_cdeg_per_tick": 4500,
+          "sight_range_cm": 2100,
+          "is_engineer": true,
+          "produced_by": "barracks",
+          "production_category": 0,
+          "prerequisites": ["vid_infantry_barracks"]
+        },
+        {
+          "id": "vid_wolfhound_recon",
+          "archetype_bucket_id": 24,
+          "cost": 540,
+          "build_ticks": 160,
+          "max_hp": 370,
+          "squad_size": 1,
+          "armor_class": "Light_Vehicle_Drone",
+          "altitude_layer": "Ground",
+          "locomotion": "SoftAckermann",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 2,
+          "radius_cm": 95,
+          "max_speed_cm_per_sec": 1280,
+          "accel_cm_per_sec2": 1500,
+          "max_turn_cdeg_per_tick": 1350,
+          "sight_range_cm": 3600,
+          "radar_range_cm": 4200,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["vid_war_factory"],
+          "weapons": [
+            {
+              "damage": 18,
+              "damage_type": "AutoCannon_CIWS",
+              "reload_ticks": 11,
+              "range_cm": 2100,
+              "ballistic_tier": "Hitscan",
+              "can_target_ground": true,
+              "can_target_low_air": true,
+              "can_target_high_air": false
+            }
+          ],
+          "traits": {
+            "detector": { "detect_range_cm": 3000 }
+          }
+        },
+        {
+          "id": "vid_ursus_mbt",
+          "archetype_bucket_id": 25,
+          "cost": 1150,
+          "build_ticks": 225,
+          "max_hp": 800,
+          "squad_size": 1,
+          "armor_class": "Heavy_Armor",
+          "altitude_layer": "Ground",
+          "locomotion": "Tracked",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 4,
+          "radius_cm": 115,
+          "max_speed_cm_per_sec": 840,
+          "accel_cm_per_sec2": 1100,
+          "max_turn_cdeg_per_tick": 1000,
+          "sight_range_cm": 3000,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["vid_war_factory"],
+          "weapons": [
+            {
+              "damage": 138,
+              "damage_type": "AT_Kinetic_AP",
+              "reload_ticks": 42,
+              "range_cm": 2700,
+              "splash_radius_cm": 150,
+              "ballistic_tier": "DirectApOccluded",
+              "projectile_speed_cm_per_sec": 4000,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            }
+          ]
+        },
+        {
+          "id": "vid_inferno_thermo_mlrs",
+          "archetype_bucket_id": 26,
+          "cost": 1350,
+          "build_ticks": 260,
+          "max_hp": 400,
+          "squad_size": 1,
+          "armor_class": "Light_Vehicle_Drone",
+          "altitude_layer": "Ground",
+          "locomotion": "Tracked",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 4,
+          "radius_cm": 110,
+          "max_speed_cm_per_sec": 660,
+          "accel_cm_per_sec2": 900,
+          "max_turn_cdeg_per_tick": 900,
+          "sight_range_cm": 3000,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["vid_war_factory"],
+          "weapons": [
+            {
+              "damage": 170,
+              "damage_type": "Artillery_HE_Siege",
+              "reload_ticks": 40,
+              "range_cm": 6000,
+              "splash_radius_cm": 450,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 2400,
+              "clears_cover": true,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false,
+              "traits": {
+                "hazmat_zone": {
+                  "radius_cm": 400,
+                  "duration_ticks": 120,
+                  "dps_per_tick": 2,
+                  "clears_cover": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "vid_titan_ore_crawler",
+          "archetype_bucket_id": 27,
+          "cost": 1000,
+          "build_ticks": 200,
+          "max_hp": 1050,
+          "squad_size": 1,
+          "armor_class": "Heavy_Armor",
+          "altitude_layer": "Ground",
+          "locomotion": "Tracked",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 6,
+          "radius_cm": 125,
+          "max_speed_cm_per_sec": 640,
+          "accel_cm_per_sec2": 850,
+          "max_turn_cdeg_per_tick": 850,
+          "sight_range_cm": 2100,
+          "produced_by": "war_factory",
+          "production_category": 1,
+          "prerequisites": ["vid_supply_refinery"],
+          "traits": {
+            "harvester_spec": {
+              "carry_capacity": 600,
+              "gather_ticks": 80,
+              "dock_rvo_mass": 6
+            }
+          }
+        },
+        {
+          "id": "vid_condor_tactical_jet",
+          "archetype_bucket_id": 28,
+          "cost": 1500,
+          "build_ticks": 300,
+          "max_hp": 480,
+          "squad_size": 1,
+          "armor_class": "Aircraft_Light_Air",
+          "altitude_layer": "HighAlt",
+          "locomotion": "Hovercraft",
+          "passability_mask": 1,
+          "clearance_tier": 1,
+          "rvo_mass": 2,
+          "radius_cm": 120,
+          "max_speed_cm_per_sec": 2600,
+          "accel_cm_per_sec2": 2200,
+          "max_turn_cdeg_per_tick": 1700,
+          "sight_range_cm": 3900,
+          "produced_by": "airfield",
+          "production_category": 2,
+          "prerequisites": ["vid_tactical_airfield"],
+          "weapons": [
+            {
+              "damage": 220,
+              "damage_type": "ATGM_TopAttack",
+              "reload_ticks": 14,
+              "range_cm": 3000,
+              "splash_radius_cm": 280,
+              "ballistic_tier": "BallisticArc",
+              "projectile_speed_cm_per_sec": 3000,
+              "intercept_hp": 40,
+              "ammo_capacity": 2,
+              "can_target_ground": true,
+              "can_target_low_air": false,
+              "can_target_high_air": false
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "id": "vid_ursus_era_mbt",
+          "extends": "vid_ursus_mbt",
+          "cost": 1300,
+          "max_speed_cm_per_sec": 773,
+          "traits": {
+            "reactive_plating": {
+              "aps_cooldown_ticks": 100,
+              "intercept_damage_cap": 180
+            }
+          }
+        }
+      ],
+      "doctrines": [
+        {
+          "id": "vid_reactive_glacis",
+          "cost": 1200,
+          "research_ticks": 600,
+          "dps_mult_bps": 10000,
+          "hp_mult_bps": 11500,
+          "speed_mult_bps": 10000
+        }
+      ],
+      "sub_commanders": [
+        {
+          "id": "vid_kozlov_heavy_air",
+          "cost_mult_bps": 10500,
+          "hp_mult_bps": 11000,
+          "dps_mult_bps": 10000,
+          "speed_mult_bps": 9200
+        }
+      ]
+    }
+  ]
+}

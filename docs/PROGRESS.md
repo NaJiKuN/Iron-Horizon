@@ -96,3 +96,102 @@ Scenario: `128×128` tactical map with cliff choke passes, northern `240t` BFS d
 - `tools/validate_ruleset.py` is already wired into CMake/CI and will automatically validate all `data/**/*.json` files once `M02` creates the `data/` ruleset directory.
 - Optional tools for later milestones (`M03+` Godot 4.4.1, `M04+` Android NDK, `M05+` Go / Docker) are not installed in this container and will be addressed when those milestones start.
 - Existing Android Studio container template files (`app/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts`, `metadata.json`) remain untouched and intact for `M04`.
+
+---
+
+## Milestone 02 (`M02`) — Core Combat, Economy, Sensors, Traits, Visibility Gate & Render Bridge
+**Status:** COMPLETE & VERIFIED (All 20/20 tests — 11 M01 + 9 M02 — cross-compiler Clang/GCC determinism, zero-alloc render extraction, `clang-tidy`, determinism & pure-integer schema gates, and 600-entity `SimWorld` Release perf budget passed)
+
+---
+
+### 1. Exact Build, Test & Verification Commands
+```bash
+# 1. Preflight environment verification
+./scripts/preflight_env.sh
+
+# 2. Release CMake configure & build (Clang 14.0.6, -O3 -Wall -Wextra -Werror)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build -j
+
+# 3. Full M01 + M02 test suite (20/20 tests)
+ctest --test-dir build --output-on-failure
+
+# 4. Golden 2,000-tick combat save/reload & 600-entity SimWorld benchmark
+./build/core_sim_tests --gtest_filter=M02EconomyAndBattle.FullCombatSaveReload2000Ticks
+
+# 5. Pure-integer ruleset & determinism static gates
+python3 tools/validate_ruleset.py data/
+python3 tools/check_core_sim_determinism.py core_sim
+
+# 6. clang-tidy over all core_sim/src/*.cpp (0 warnings / 0 errors)
+find core_sim/src -name '*.cpp' -print0 | xargs -0 -n1 -P4 clang-tidy -p build --quiet
+
+# 7. Cross-compiler GCC 12.3.0 verification
+cmake -S . -B build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+cmake --build build-gcc -j
+ctest --test-dir build-gcc --output-on-failure
+rm -rf build-gcc
+```
+
+---
+
+### 2. Verified Golden `XXHash64` Hashes & 600-Entity `SimWorld` Benchmark
+Scenario: Live `ATC` vs `VID` vertical-slice combat (`2,000` ticks continuous vs `Lz4Snapshot` Save/Reload into a cold `SimWorld` at tick `1,000`) plus `600` active `SimWorld` entities benchmark:
+
+| Metric | Clang 14.0.6 (`-O3`) | GCC 12.3.0 (`-O3`) | Budget / Gate |
+| --- | --- | --- | --- |
+| `M02_GOLDEN_WORLD_HASH` | `0x1a0bff4899d6382e` | `0x1a0bff4899d6382e` | Bit-identical (Continuous == Save/Reload == Cross-Compiler) |
+| `M02_GOLDEN_ENTITIES_HASH` | `0xcf10d9d72ed5cd6e` | `0xcf10d9d72ed5cd6e` | Bit-identical |
+| `M02_GOLDEN_ECONOMY_HASH` | `0x676f1d4b25b133b4` | `0x676f1d4b25b133b4` | Bit-identical |
+| `M02_GOLDEN_PROJECTILES_HASH` | `0x5af673e95b6d6414` | `0x5af673e95b6d6414` | Bit-identical |
+| `M02_GOLDEN_SENSORS_HASH` | `0x16f70927a3b1d061` | `0x16f70927a3b1d061` | Bit-identical |
+| `M02_LZ4_SNAPSHOT_BYTES` | `5,882 B` | `5,882 B` | Bit-identical lossless `Lz4Snapshot` |
+| `M02_BENCH_600_MS_PER_TICK` | **`0.6296 ms/tick`** | **`0.7140 ms/tick`** | **`<= 1.2000 ms/tick`** |
+| `ExtractRenderState` Heap Allocs | `0` allocs / `100` calls | `0` allocs / `100` calls | Strict zero heap allocation |
+| `M01_GOLDEN_WORLD_HASH` (Regression) | `0xc18709c2c6515baf` | `0xc18709c2c6515baf` | Intact & bit-identical |
+| `ctest` Suite | `20 / 20 Passed` | `20 / 20 Passed` | `100%` pass, `0` warnings under `-Werror` |
+| `clang-tidy` (`core_sim/src/`) | `0` errors / `0` warnings | — | Clean across all 20 `.cpp` units |
+| `validate_ruleset.py data/` | `2 / 2` JSON files clean | — | Strict pure-integer schema |
+| `check_core_sim_determinism.py` | `47` files verified clean | — | Zero `float`/`double`/`<cmath>`/`unordered_*`/`TODO` |
+
+---
+
+### 3. M02 File Inventory
+- **Prompt & Pure-Integer Ruleset Data (`data/`)**
+  - `prompts/M02_core_combat_economy_sensors.md`
+  - `data/balance_matrix.json` (canonical 5×7 damage multipliers, clamped `[3000, 15000]`, cover & friendly-fire rules)
+  - `data/factions/vertical_slice_mini.json` (3 factions `ATC`, `VID`, `VSK` with `extends` prototype inheritance, sub-commander bounds, and 3-pillar counter floor)
+- **Deterministic Simulation Library (`core_sim/`)**
+  - Traits & Data:
+    - `core_sim/include/iron_horizon/traits/trait_registry.hpp`, `core_sim/src/traits/trait_registry.cpp`
+    - `core_sim/include/iron_horizon/data/balance_matrix.hpp`, `core_sim/src/data/balance_matrix.cpp`
+    - `core_sim/include/iron_horizon/data/faction_registry.hpp`, `core_sim/src/data/faction_registry.cpp`
+  - World, ECS & Economy:
+    - `core_sim/include/iron_horizon/world/sparse_set.hpp`
+    - `core_sim/include/iron_horizon/world/entity.hpp`
+    - `core_sim/include/iron_horizon/world/economy_production.hpp`, `core_sim/src/world/economy_production.cpp` (2-tier power `50%–99%` / `<50%` + blackout infiltration, harvester cycles, scaffold/drone construction, tunnel network)
+    - `core_sim/include/iron_horizon/world/sim_world.hpp`, `core_sim/src/world/sim_world.cpp` (unified tick loop, `Lz4Snapshot`, `SplitSubHashes`, zero-alloc `ExtractRenderState`)
+  - Sensors, Combat & Airfield FSM:
+    - `core_sim/include/iron_horizon/combat/sensor_grid_4hz.hpp`, `core_sim/src/combat/sensor_grid_4hz.cpp` (4Hz LOS, stealth reveal rules, radar blips, `GlobalTerrainVersion`-keyed occluder cache)
+    - `core_sim/include/iron_horizon/combat/per_player_ghost_map.hpp`, `core_sim/src/combat/per_player_ghost_map.cpp`
+    - `core_sim/include/iron_horizon/combat/airfield_fsm.hpp`, `core_sim/src/combat/airfield_fsm.cpp` (airfield slots, Auto-RTB, `OrphanLoiter` rebind, altitude-gated CIWS vs SAM AA)
+    - `core_sim/include/iron_horizon/combat/ballistics_384.hpp`, `core_sim/src/combat/ballistics_384.cpp` (384-slot deterministic projectile ring, hitscan/ballistic/guided/AoE + cover/friendly-fire)
+  - Visibility Gate & Zero-Alloc Render Bridge:
+    - `core_sim/include/iron_horizon/serialization/visibility_command_gate.hpp`, `core_sim/src/serialization/visibility_command_gate.cpp`
+    - `core_sim/include/iron_horizon/serialization/render_state_view.hpp` (`POD` double-buffered `RenderStateView` contract)
+- **M02 Test Suite (`core_sim_tests/`)**
+  - `core_sim_tests/m02_test_helpers.hpp`
+  - `core_sim_tests/test_m02_registry_and_balance.cpp`
+  - `core_sim_tests/test_m02_visibility_and_render.cpp`
+  - `core_sim_tests/test_m02_power_stealth_airfield.cpp`
+  - `core_sim_tests/test_m02_economy_and_battle.cpp`
+
+---
+
+### 4. Local Environment Notes for `M03`
+- `core_sim` (`libcore_sim.a`) exposes a zero-allocation `ExtractRenderState(player_id, RenderStateView&)` bridge and `SimWorld` lockstep command ingestion ready for GDExtension wrapping in `M03`.
+- No Godot/GDExtension code was introduced in `M02` (strict anti-bleed); `M03` will probe/configure Godot 4.4.1 / `godot-cpp` separately.
+

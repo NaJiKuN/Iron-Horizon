@@ -30,14 +30,24 @@ target_include_directories(ih_xxhash PUBLIC
 add_library(core_sim STATIC
     core_sim/src/math/lut_trig.cpp
     core_sim/src/data/pure_int_json.cpp
+    core_sim/src/data/balance_matrix.cpp
+    core_sim/src/data/faction_registry.cpp
+    core_sim/src/traits/trait_registry.cpp
     core_sim/src/pathfinding/terrain_grid.cpp
     core_sim/src/pathfinding/chunked_hpa.cpp
     core_sim/src/pathfinding/lazy_flow_field.cpp
     core_sim/src/pathfinding/rvo_nonholonomic.cpp
+    core_sim/src/combat/sensor_grid_4hz.cpp
+    core_sim/src/combat/per_player_ghost_map.cpp
+    core_sim/src/combat/airfield_fsm.cpp
+    core_sim/src/combat/ballistics_384.cpp
     core_sim/src/serialization/split_sub_hasher.cpp
     core_sim/src/serialization/lz4_snapshot.cpp
     core_sim/src/serialization/lockstep_wire.cpp
+    core_sim/src/serialization/visibility_command_gate.cpp
     core_sim/src/world/nav_sim_world.cpp
+    core_sim/src/world/economy_production.cpp
+    core_sim/src/world/sim_world.cpp
 )
 
 target_include_directories(core_sim PUBLIC
@@ -83,6 +93,14 @@ if(IRON_HORIZON_BUILD_TESTS)
         core_sim_tests/test_hpa_and_flow_field.cpp
         core_sim_tests/test_rvo_and_snapshot.cpp
         core_sim_tests/test_lockstep_wire.cpp
+        core_sim_tests/test_m02_registry_and_balance.cpp
+        core_sim_tests/test_m02_visibility_and_render.cpp
+        core_sim_tests/test_m02_power_stealth_airfield.cpp
+        core_sim_tests/test_m02_economy_and_battle.cpp
+    )
+
+    target_compile_definitions(core_sim_tests PRIVATE
+        IRON_HORIZON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
 
     target_link_libraries(core_sim_tests PRIVATE
