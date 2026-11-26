@@ -1,7 +1,0 @@
-{
-  "schema_version": 4,
-  "pack_name": "pad_expansion_v11",
-  "delivery_type": "on-demand",
-  "budget_cap_mb": 400,
-  "content_scope": "nexus_v11_expansion_hook"
-}

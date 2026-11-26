@@ -1,9 +1,0 @@
-[config]
-
-name="IronHorizonAndroidPlugin"
-binary_type="local"
-binary="IronHorizonAndroidPlugin-release.aar"
-
-[dependencies]
-
-remote=["com.google.android.play:integrity:1.4.0"]
