@@ -1,13 +1,14 @@
 # MILESTONE 05 (`P0`) — `10 Hz` Lockstep `IMatchTransport`, `relay_server_go/`, `HashCheckpoint` Reconnect & Isolated `verifier_cpp`
 
-> **Read First**: Read `docs/SPEC.md` (Sections 1, 7, 8) and inspect `core_sim/serialization/` before editing.
+> **Wave 3 — Milestone `M05` (Runs AFTER `M09c`, proving full single-player game before multiplayer infrastructure)**  
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 1, 7, 8) and inspect `core_sim/serialization/` and `sim_bridge_gdext/` before editing.
 
 ## 1. Role & Goal
 Build the complete hardened Lockstep multiplayer stack: unified 3-mode `IMatchTransport` (`LocalLoopback` / `LanDirect` / `WssRelay`), Go relay/matchmaking server (`relay_server_go/` with `WSS/TLS 1.3 TCP_NODELAY`, `2 MB` buffers, `32 KB` `SNAPSHOT_CHUNK`, **`HashCheckpoint`-verified tamper-proof reconnect**, Fail-Closed `//go:build dev_mock_attestation`), standalone C++20 `verifier_cpp/` invoked strictly as a **`RLIMIT_CPU/AS`-bounded Subprocess Pool (zero `cgo`)** with `NO_CONTEST` bug-safety, and local `docker-compose.yml` (`postgres:16-alpine` + `local_supabase_auth_shim.sql`).
 
 ## 2. Exact Scope & Files to Create
 - `core_sim/include/iron_horizon/net/match_transport.hpp` & `sim_bridge_gdext/src/lockstep_session.hpp/.cpp`:
-  - Unified 3-mode **`IMatchTransport`** interface:
+  - Unified 3-mode **`IMatchTransport`** interface (refactoring/wrapping `M03`'s offline local tick driver cleanly without breaking single-player/campaign flows):
     1. `LocalLoopbackTransport` — Zero-latency `20 Hz` offline ticks.
     2. `LanDirectTransport` — UDP LAN lobby broadcast discovery + direct `TCP_NODELAY` `10 Hz` Lockstep turns.
     3. `WssRelayTransport` — Connects via Godot `WebSocketPeer` configured with `inbound_buffer_size = 2097152` and `outbound_buffer_size = 2097152` (`2 MB`), `32,768`-byte (`32 KB`) `SNAPSHOT_CHUNK` reassembly, `(ProtocolVersion, SimBuildHash, RulesetHash, CanonicalMapHash, PresetId)` handshake, dynamic `delayChangeEffectiveTurnId` (`100–300ms`), `16 cmds/turn` cap, `<15s` Delta / `<=60s` Snapshot reconnect, `60s`/`2`-pause `Grief-Pause` cap, `Slow-Peer >10s` policy, and `5` Tactical Pings.
@@ -28,12 +29,13 @@ Build the complete hardened Lockstep multiplayer stack: unified 3-mode `IMatchTr
 - All `CommandHeader` wire serialization must use explicit Little-Endian byte packing (`36` bytes + `uint32_t unit_ids[sel_count]`).
 
 ## 4. Mandatory Automated Acceptance Gate (Run Before Stopping)
-1. `cmake --build build -j` builds `verifier_cpp` + `core_sim_tests`; `ctest` passes `100%`.
+1. `cmake --build build -j` builds `verifier_cpp` + `core_sim_tests` + `sim_bridge_gdext`; 3-part Zero-FP gate on `core_sim` and `ctest` pass `100%`.
 2. `cd relay_server_go && go test -v ./...` AND `go test -tags dev_mock_attestation -v ./...` pass ALL tests:
    - `TestFailClosedWithoutDevTag`: Proves default build rejects mock tokens.
    - `TestTwoPeerLockstepAndChunkedSnapshotReconnect`: Simulates 2 peers over local `WSS`, disconnects Peer B for `25s`, transfers `32 KB`-chunked `LZ4` snapshot (`>200 KB`), verifies `HashCheckpoint[T]` match, catches up live turns, and asserts identical `SplitSubHashes`.
    - `TestTampered1v1SnapshotRejected`: Donor alters 1 byte of cash in snapshot -> reconnecting peer rejects it via `HashCheckpoint[T]` mismatch!
    - `TestVerifierSubprocessPoolArbitration`: Feeds a forged desync into `subprocess_pool` -> `verifier_cpp` detects diverging peer in `<1s` and stops at first diverging checkpoint; tests `BOTH_DIVERGED_NO_CONTEST` case; verifies `RLIMIT` enforcement and zero crash propagation to Go server.
-3. If `docker` is locally installed: `docker compose config` validates cleanly (and optional `docker compose up -d` healthcheck passes).
+3. **Live Client-to-Relay Loopback Test**: Start `relay_server_go` locally (with `-tags dev_mock_attestation`), connect two headless `godot_client` / `WssRelayTransport` instances (`2 MB` `WebSocketPeer` buffers), exchange real `LockstepCommandView` turns & `TacticalPingEvent`s over `200+` ticks, and verify identical `HashCheckpoint` & `SplitSubHashes` with `0` disconnects or desyncs.
+4. If `docker` is locally installed: `docker compose config` validates cleanly (and optional `docker compose up -d` healthcheck passes).
 
-**Report exact C++, Go, and integration test outputs, then STOP and wait for Milestone 06.**
+**Report exact C++, Go, live client-relay loopback, and integration test outputs, commit `M05` cleanly, then STOP and wait for Milestone 10 (`M10a` / `M10b`).**

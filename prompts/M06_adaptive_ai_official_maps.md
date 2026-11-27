@@ -1,6 +1,7 @@
 # MILESTONE 06 (`P1`) — `4`-Layer Adaptive AI & `OfficialMapBuilder` (`4` Multi-Preset Maps + BFS Fairness Gate)
 
-> **Read First**: Read `docs/SPEC.md` (Sections 1, 2, 4, 6, 8) and inspect `core_sim/pathfinding/` and `core_sim/data/` before editing.
+> **Wave 1 Finale — Milestone `M06` (Runs immediately AFTER `M04` Real-Device Gate, delivering full playable phone Skirmish before Wave 2)**  
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 1, 2, 4, 6, 8) and inspect `core_sim/pathfinding/` and `core_sim/data/` before editing.
 
 ## 1. Role & Goal
 Build the faction-agnostic **`4`-Layer Adaptive AI (`AiCommander4Layer`)** and the deterministic **`OfficialMapBuilder`** generating all **`4` official multi-preset maps** in canonical `TilePacked4B` + `LZ4` format with verified `BFS` fairness (`<=2` tiles path delta & `<=5%` resource value delta) and `Canonical MapHash (SHA-256)`. Completing M06 BEFORE M07 ensures the `AI-vs-AI` balance gate in M07 runs on real AI and real maps.
@@ -30,11 +31,11 @@ Build the faction-agnostic **`4`-Layer Adaptive AI (`AiCommander4Layer`)** and t
 - Zero floats, zero `std::unordered_*`; all AI state serializes inside `Lz4Snapshot`.
 
 ## 4. Mandatory Automated Acceptance Gate (Run Before Stopping)
-1. `cmake --build build -j` + `clang-tidy` passes cleanly.
+1. `cmake --build build -j` + **3-Part Zero-FP Gate** (`python3 tools/check_determinism_ast.py core_sim/` + `objdump` `0`-FP check on `libcore_sim.a` + `clang-tidy`) passes cleanly.
 2. `python3 tools/validate_ruleset.py data/maps/` passes all `4` official maps.
 3. `ctest --test-dir build --output-on-failure` passes ALL tests:
    - `OfficialMapsBfsFairnessAndHash`: Validates all `4` maps across all `spawn_presets` (`1v1/2v2/4v4`) pass `<=2` tiles path delta, `<=5%` resource value delta, valid `TilePacked4B` bridge/dam/water flags, and deterministic `SHA-256` `CanonicalMapHash`.
    - `AiFourLayerSkirmishDeterminism`: Runs full `AI vs AI` skirmishes (on `vertical_slice_mini.json` across `official_scorched_wadi` & `official_metro_crossing`), proving AI expands, builds `T1->T3`, uses combined arms, finishes matches cleanly, and passes `Save/Reload` bit-identity at tick `3,000`.
-   - `GodotMapLoadSmoke`: Loads all `4` official maps in `godot_client` headless smoke test verifying `TilePacked4B` terrain chunks, bridges, water, and flood basin geometry build with `0` errors.
+   - `GodotMapLoadSmoke`: Loads all `4` official maps in `godot_client` headless smoke test (BOTH `--rendering-method mobile` and `--rendering-driver opengl3` `GLES3`, checking stdout/stderr for `0` `SHADER ERROR`/`SCRIPT ERROR`/`ERROR:` lines) verifying `TilePacked4B` `2.5D` pixel-textured 3D terrain chunks, bridges, water, and flood basin geometry build cleanly with non-vacuous active submission count **`> 0` and `<= 140` Draw Calls**.
 
-**Report exact map fairness metrics, AI match telemetry, and test outputs, then STOP and wait for Milestone 07.**
+**Report exact map fairness metrics, AI match telemetry, and test outputs, commit `M06` cleanly (completing Wave 1!), then STOP and wait for Wave 2 — Milestone 07 (`M07a`).**

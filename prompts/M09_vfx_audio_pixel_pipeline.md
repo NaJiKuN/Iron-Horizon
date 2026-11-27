@@ -1,0 +1,51 @@
+# MILESTONE 09 (`P1`) — Automated `2.5D` Pixel Art Pipeline, Pixel VFX, `Protected <=24ch` Audio, `AR+EN` i18n & `2D Codex`
+
+> **Wave 2 — Sub-Sessions `M09a`, `M09b`, `M09c`**  
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 0, 1, 2, 3, 4, 9) and inspect `godot_client/shaders/`, `data/asset_manifest.json`, and `sim_bridge_gdext/` before editing.
+
+## Sub-Session Split (`git commit` after each passing sub-session)
+- **`M09a` (Automated `2.5D` Pixel Art Factory & `AssetManifest` Wiring)**: Build `tools/pixel_bake_pipeline/` (`bake_pixel_atlases.py`, `bake_from_sprite_stack.py`, `palettes_oklab.json`, `pack_pixel_pad.py`) producing pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** atlases (`16`-dir Hull, `16/32`-dir Turret, `8`-dir Infantry, `1`-dir Building) and bind them into `data/asset_manifest.json` + `pad_pixel_pack/` with zero C++ modifications.
+- **`M09b` (3-Bucket Pixel VFX, 3 Superweapons & `Protected <=24ch` Audio Engine)**: Implement `godot_client/shaders/` + `sim_bridge_gdext/src/vfx_renderer.hpp/.cpp` (3-bucket pixel flipbook `MultiMesh`, `1–2` DC pixel beam/tracer ribbons, `128/256` scorch/tread decals, water wakes, rubble swap, `64–128` turret pop-off sprites, `3` Superweapon spectacles, FoW-gated Night Headlights, `Competitive Clarity Mode`) and `Protected <=24ch` spatial audio mixer (`godot_client/audio/`, `protected_audio_mixer.gd`, `Opus 48 kHz` `pad_audio_pack/` + procedural PCM fallback).
+- **`M09c` (Full `AR+EN` Localization, `2D` Tactical `Codex` & `600`-Unit Stress Gate)**: Author `data/i18n/{en,ar}.json` (`100%` key parity), build data-driven `2D` Tactical `Codex` (`codex_2d.tscn`, `codex_controller.gd`), and pass the `600`-entity combat stress gate (**`<= 140` Draw Calls**, **`< 256 MB` VRAM** Mid) on BOTH `Vulkan Mobile` and `GLES3`.
+
+---
+
+## 1. Role & Goal
+Complete the `v4.1` audiovisual polish layer and 2-Layer Automated Pixel Art & Audio Pipeline: headless **`tools/pixel_bake_pipeline/`** rendering Voxel/Low-Poly 3D models and sprite-stack inputs into pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** atlases (`16 px = 1.0m`, `Nearest-Neighbor`, zero mixels, zero `RGBA16F VAT`), `2.5D` 3-bucket pixel VFX flipbooks, `1–2` DC pixel beam/tracer ribbons, craters/treads/rubble/water wakes/flood visuals, `3` Superweapon spectacles, the unchanged **`Protected <=24ch`** spatial audio mixer (`Opus 48 kHz` + real-time DSP `Radio Squelch Bus`, `100ms Lease` `CIWS`, `Ricochet`, `0.4s` whistle, `0.15s` `Vacuum Duck`, `FoW Audio Gate`, `9` Sub-Commander taunt policies), bilingual `AR + EN` localization (`data/i18n/`), and the data-driven `2D` Tactical `Codex`.
+
+## 2. Exact Scope & Files to Create
+- `tools/pixel_bake_pipeline/`:
+  - `palettes_oklab.json` — Calibrated per-faction Oklab pixel palettes (`ATC` slate/cerulean, `VID` iron/crimson, `HFS` ochre/amber) + Okabe-Ito & High-Contrast `TeamColorMask` ramp definitions.
+  - `bake_pixel_atlases.py` — Headless orthographic isometric rig (`45°` azimuth, `35.264°` / `30°` true-isometric pitch, `16 px = 1.0m` lock, strict `Nearest-Neighbor` edge quantization) rendering Voxel/Low-Poly 3D models into unified `Texture Atlases`:
+    - `16`-dir Vehicle Hull (`48×48`–`64×64`, `80×80` Colossus/Ship) + separated `16`-dir Turret (`32`-dir for Tier-3 Colossi) with baked `barrel_droop` powered-down frame.
+    - `8`-dir Infantry animated sprite sheets (`24×24`, `4` clips: `Idle, Sprint, Fire, KneelProne`, `4–6` frames each — **zero `RGBA16F VAT`**).
+    - `1`-dir Building (`96×96`–`128×128`; optionally `4`-dir when `90°` snap-rotation is enabled) + optional lightweight animated overlay quad (radar spin / beacon / Overcharge glow).
+    - Outputs pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** (recording exact integer pixel `_px` per-angle turret pivot & muzzle offsets so `tools/validate_ruleset.py data/` passes with `0` floats) and automatically updates `data/asset_manifest.json`.
+  - `bake_from_sprite_stack.py` — Pure-Python headless voxel/sprite-stacking baker producing identical `Diffuse + Normal + TeamColorMask + Pivot JSON` bundles with zero Blender dependency (runnable directly in CI and on any dev machine!).
+  - `pack_pixel_pad.py` — Packs atlases and pixel biome textures into `pad_pixel_pack/` with `ASTC 4x4` / indexed lossless budget enforcement (`<= 220 MB` cap).
+- `godot_client/shaders/` & `sim_bridge_gdext/src/vfx_renderer.hpp/.cpp`:
+  - **3-Bucket Pixel `Flipbook` `MultiMesh`**: `Additive Pixel VFX` (thermal-governed), `Alpha Cosmetic` (thermal-governed & hidden in Strategic Zoom), and `Persistent Tactical Zones` (smoke, radiation, `HazmatZone` — **immune to thermal culling**).
+  - **Instanced Pixel Ribbons (`1–2` DC)**: `Tracers`, `ATGM/SAM` smoke trails, `CIWS` streams, cascading `Helion Beam`, chained `Arc-Rail` lightning bolts, `EMP` shockwaves, plus dynamic light-splash decals illuminating nearby unit/building `Normal Maps`.
+  - **Battlefield Scars & Spectacles**: Scorch/Crater & Tank Tread `MultiMesh` ring buffer (`128/256`), `Water Wakes` `MultiMesh`, destruction sink + permanent Rubble sprite swap, `64–128` turret pop-off parabolic pixel sprites, pixel weather overlay, FoW-gated Night Headlights (**off for `optical_stealth`; enemy cones strictly inside `Visual Bitmask`**), `Competitive Clarity Mode` toggle, and `3` full Superweapon spectacles (`Solaris Orbital Lance` sweeping sky-beam + dynamic normal-light pulse, `Tremor Cruise Salvo` 3-stage impacts + hazmat fire, `Eclipse Tectonic Swarm` ground fissure + 12 warhead dives).
+- `godot_client/audio/` & `godot_client/scripts/protected_audio_mixer.gd`:
+  - Godot `AudioBusLayout` enforcing **`Protected <=24ch`** budget (`4ch` `TAC-COM`, `2ch` Unit Barks `3.5s` CD, `18ch` Combat SFX `±5%` pitch + ducking over `3` adaptive faction music suites `Peace / Tension / Combat`, Master `80 Hz` HPF + Limiter, `Combat_Near` dry + `Combat_Far` `2.2 kHz` LPF, and real-time DSP **`Radio Squelch Bus`**).
+  - Implements `Acoustic Cluster Aggregation` (`16×16` chunk / `60ms`), `Command Room Mix` in Strategic Zoom, strict **`FoW Audio Gate`** (enemy SFX strictly inside `Visual Bitmask`, except global Superweapon sirens & visible impacts), `100ms Lease` `CIWS` loops (`max 2` -> `Spin-Down Tail`), `Ricochet Ping` (`<=5000 bps`, `1.5s` CD), `0.4s` aggregated artillery whistle (`1`/chunk in Visual), `0.15s` pre-detonation `Vacuum Duck` (`-10 dB` on Combat/Music, `10s` CD), and `9` Sub-Commander taunt rationing (`6` offline triggers `>=25s` CD; Online PvP = `Intro + Superweapon` only; `Mute Taunts` + muted in `Competitive Clarity`).
+  - Clean `AssetManifest` audio resolver: plays `Opus 48 kHz` studio files from `pad_audio_pack/` when present, falling back to procedural PCM SFX + clean radio chime/subtitles when studio voice recordings aren't mounted yet.
+- `data/i18n/en.json` & `data/i18n/ar.json` — Complete English + Arabic (`RTL`) localization tables covering UI, HUD, `87` unit names/roles, `45` buildings, `9` Sub-Commanders, `9` Doctrines, `7` Scenarios, and `2D Codex` counter tips.
+- `godot_client/scenes/codex_2d.tscn`, `scripts/codex_controller.gd` & `tests/run_vfx_audio_codex_test.gd` — Data-driven `2D` Tactical `Codex` dynamically reading `FactionRegistry` + `balance_matrix.json` + unit pixel portrait sprites (zero hardcoded unit tables!) displaying live stats, Tech Tree links, and `7x8` counter matchups, plus the automated VFX/Audio/Codex/600-unit stress verification script.
+
+## 3. Strict Engineering Constraints
+- **Honest Asset Boundary**: Never fabricate fake empty `.ogg` files or bloat git with huge binary stubs; generate lightweight clean procedural combat PCM stand-ins (`< 1 MB` total) + sample baked pixel atlas (`Diffuse + Normal + TeamColorMask + Pivot JSON`) + complete `AssetManifest` bindings for `pad_pixel_pack/` (`<= 220 MB`) and `pad_audio_pack/` (`<= 260 MB`).
+- **Strict Pixel Fidelity**: **Zero `RGBA16F VAT`**, strict **`Nearest-Neighbor`** filtering (`0` bilinear blur, `0` mixels across `16 px = 1.0m` scale).
+- Maintain **`<= 140` Mid / `<= 180` High** Draw Calls and **`< 256 MB` Mid / `< 384 MB` High** VRAM even during simultaneous Superweapon + `600`-entity combat stress tests!
+
+## 4. Mandatory Automated Acceptance Gate (Run Before Stopping)
+1. `python3 -m py_compile tools/pixel_bake_pipeline/*.py` succeeds cleanly, AND running `bake_from_sprite_stack.py` on a sample vehicle generates a valid pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** bundle that `AssetManifest` loads live with `0` C++ code modifications.
+2. `python3 tools/validate_ruleset.py data/` verifies `100%` `AR` and `EN` key parity (`0` missing translation keys across all `87` units, `45` structures, and `7` scenarios).
+3. `godot --headless --rendering-method mobile --path godot_client -s res://tests/run_vfx_audio_codex_test.gd` AND `godot --headless --rendering-driver opengl3 --path godot_client -s res://tests/run_vfx_audio_codex_test.gd` (failing on ANY `SHADER ERROR`, `SCRIPT ERROR`, or `ERROR:` line in stdout/stderr) verify:
+   - All `3` Superweapon spectacles, `Persistent Tactical Zones`, dynamic `Normal Map` explosion lighting, and thermal governor step-down (proving `Persistent Tactical Zones` are NEVER culled while cosmetic particles throttle).
+   - `Protected24ChMixer` channel caps (`<=4` TAC-COM, `<=2` Barks, `<=18` SFX), `FoW Audio Gate` (drops enemy audio outside `Visual`), `100ms Lease` CIWS spin-down, `Vacuum Duck`, and `Online PvP` taunt rationing.
+   - `2D Codex` renders all `87` units & `45` structures dynamically from JSON with `0` errors in both `AR (RTL)` and `EN (LTR)`.
+   - `600`-entity stress scene (`3` factions + active combat VFX) confirms non-vacuous active `MultiMesh`/terrain/overlay submission count **`> 0` and `<= 140` (Mid profile)** and tracked atlas/buffer VRAM **`> 0` and `< 256 MB`** (plus live GPU `RenderingServer.get_rendering_info` verification when a GPU/display is present).
+
+**Report exact pixel-pipeline, VFX, Audio, i18n, VRAM, and Draw-Call audit results, commit `M09a` / `M09b` / `M09c` cleanly, then STOP and wait for Wave 3 — Milestone 05 (`prompts/M05_lockstep_relay_verifier.md`).**

@@ -1,6 +1,6 @@
-# IRON HORIZON: TACTICAL COMMAND — MASTER ARCHITECTURE & GAME DESIGN SPECIFICATION (v4.0)
+# IRON HORIZON: TACTICAL COMMAND — MASTER ARCHITECTURE & GAME DESIGN SPECIFICATION (v4.1)
 
-> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all 10 standalone Milestone execution prompts (`prompts/M01_*.md` through `prompts/M10_*.md`). Every architectural invariant, C++20 ABI contract, binary layout, gameplay formula, and unit blueprint below is normative.
+> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all `10` standalone Milestone execution prompts (`3` Waves / `18` Sub-Sessions, `prompts/M01_*.md` through `prompts/M10_*.md`) and `AGENTS.md`. Every architectural invariant, C++20 ABI contract, binary layout, gameplay formula, and unit blueprint below is normative.
 
 ---
 
@@ -9,36 +9,43 @@
 {
   "game_title": "IRON HORIZON: TACTICAL COMMAND",
   "package_id": "com.ironhorizon.tacticalcommand",
-  "engine": "Godot 4.4.1-stable (Pinned Release Tag — Vulkan Mobile Renderer; Node3D)",
+  "spec_version": "4.1",
+  "engine": "Godot 4.4.1-stable (Pinned Release Tag — Vulkan Mobile primary + Compatibility GLES3 fallback; Node3D Orthographic 2.5D)",
   "godot_cpp_tag": "godot-4.4.1-stable",
+  "visual_architecture": "2.5D Orthographic Isometric (3D Pixel-Textured Heightfield/Bridges/Water + Pre-rendered 2D Pixel Art MultiMesh Atlases with Normal & TeamMask)",
   "simulation_runtime": "C++20 Headless Deterministic Core + Official godot-cpp GDExtension + Thin GDScript UI",
   "android_native_plugin": "Godot v2 Kotlin Android Plugin (.aar via Gradle) with Safe Desktop/Quick-Export Fallback",
   "android_ndk": "r28b+ (16KB ELF Page Alignment: -Wl,-z,max-page-size=16384)",
-  "android_abi": "arm64-v8a",
+  "android_abi": "arm64-v8a (Release/Phones) + optional x86_64 (Local Emulator Debug)",
   "min_android_sdk": 26,
   "target_android_sdk": 36,
   "android_app_category": "game",
-  "hardware_floor": "Mid-Tier Android (4-6 GB RAM, Vulkan 1.1+ Mobile GPU: Adreno 642L / Mali-G68+)",
-  "dev_workflow": "Desktop-First (Linux/WSL or Windows CMake + Godot Desktop) + Preflight Script + GitHub Actions CI for Android NDK/arm64",
+  "hardware_floor": "Budget-to-Mid Android (3-4 GB RAM, Vulkan 1.1+ or GLES3 Mobile GPU)",
+  "dev_workflow": "Desktop-First (Linux/WSL or Windows CMake + Godot Desktop) + Preflight Script + Direct ADB .apk Phone/Emulator Test + Real-Device Android Gate after M04 + GitHub Actions CI",
   "sim_tick_rate_hz": 20,
+  "sim_tick_budget_local_ms": 1.2,
+  "sim_tick_budget_ci_ms": 3.0,
   "lockstep_turn_rate_hz": 10,
   "render_fps_modes": [60, 45, 30],
   "tile_size_cm": 300,
   "elevation_step_cm": 300,
+  "sprite_directions": { "vehicle_hull": 16, "vehicle_turret": 16, "colossus_turret": 32, "infantry": 8, "building": 1 },
   "max_sim_entities_match": 600,
+  "max_render_projectiles": 384,
   "max_player_selection": 200,
   "max_native_weapons_per_entity": 2,
-  "max_draw_calls_mid": 220,
-  "max_draw_calls_high": 280,
-  "max_vram_mb_mid": 450,
-  "max_vram_mb_high": 650,
-  "packaging_model": "Google Play Asset Delivery (PAD)",
+  "max_draw_calls_mid": 140,
+  "max_draw_calls_high": 180,
+  "max_vram_mb_mid": 256,
+  "max_vram_mb_high": 384,
+  "packaging_model": "Direct .apk (Dev/ADB Phone & Emulator Testing) + Google Play Asset Delivery (.aab PAD for Play Store)",
   "base_aab_size_cap_mb": 160,
-  "install_time_pack_cap_mb": 900,
-  "total_pad_budget_mb": 1400,
+  "install_time_pack_cap_mb": 500,
+  "total_pad_budget_mb": 940,
   "ws_buffer_size_bytes": 2097152,
   "ws_snapshot_chunk_bytes": 32768,
   "execution_milestones": 10,
+  "execution_sub_sessions": 18,
   "monetization_policy": "ZERO_PAY_TO_WIN"
 }
 ```
@@ -48,9 +55,9 @@
 ## 1. PRIORITY HIERARCHY & NON-NEGOTIABLE ARCHITECTURAL INVARIANTS
 
 ### Priority Hierarchy
-- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) C++20 determinism (`Fixed64` saturated `Mul/Div`, CLZ `Sqrt`, `Sin/Cos/Atan2`), zero-alloc double-buffered `ExtractRenderState`, `TilePacked4B` parity, `targetSdk 36` + `16KB` ELF alignment, `Vulkan Mobile` frame/VRAM/draw-call budgets, collision-free Touch FSM, `CommandHeader (36B) + unit_ids[<=200]` Lockstep protocol, `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect, `CmdAttackGhostFootprint` fog gate, Fail-Closed `//go:build dev_mock_attestation`, `verifier_cpp` bounded Subprocess Pool, and `0` code stubs.
+- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) C++20 determinism (`Fixed64` saturated `Mul/Div`, CLZ `Sqrt`, `Sin/Cos/Atan2`, enforced by the **3-part Zero-FP Gate**), zero-alloc double-buffered `ExtractRenderState` (`v4.1`), `TilePacked4B` parity, `targetSdk 36` + `16KB` ELF alignment, `2.5D` Orthographic Pixel (`Vulkan Mobile` + `GLES3` fallback) frame/VRAM/draw-call budgets (`<=140` DC / `<256 MB` VRAM Mid), collision-free Touch FSM, `CommandHeader (36B) + unit_ids[<=200]` Lockstep protocol, `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect, `CmdAttackGhostFootprint` fog gate, Fail-Closed `//go:build dev_mock_attestation`, `verifier_cpp` bounded Subprocess Pool, and `0` code stubs.
 - **`P1` — Full `v1.0` Gameplay & Content**: Data-driven `FactionRegistry` (`87` unit defs = `60` base + `18` `"extends"` variants + `9` exclusive prototypes; `45` structures; `3` Superweapons; `9` Doctrines; `9` Sub-Commanders; `3`-Tier General Powers), SAGE-style composable `Trait/Module` engine, full Tech Tree, `7x8` verified counter matrix, `4` official maps (Bridges, Hydro Dams, Naval), `4`-layer Adaptive AI, `ScenarioRunner` + `7` scenarios, `Protected <=24ch` `Opus 48 kHz` audio engine, and Ranked/Custom/LAN multiplayer.
-- **`P2` — Secondary Polish & Tooling**: Touch Map Editor (`20`-step Undo/Redo), `2D` Tactical `Codex`, cosmetic Faction Mastery trims, and Blender Python PBR/VAT export tooling.
+- **`P2` — Secondary Polish & Tooling**: Touch Map Editor (`20`-step Undo/Redo), `2D` Tactical `Codex`, cosmetic Faction Mastery trims, and automated headless `2.5D` pixel-art baking tooling (`tools/pixel_bake_pipeline/`).
 
 ### 7 Absolute Architectural Invariants
 1. **Strict Layer Isolation (`core_sim/` -> `sim_bridge_gdext/` -> `godot_client/`)**:
@@ -58,10 +65,14 @@
    - Simulation ticks at **`20 Hz` (`50 ms`/tick; `20 ticks = 1.0s`)**. Online Lockstep command turns execute at **`10 Hz` (`100 ms = 2 SimTicks`)**.
    - **Canonical World Scale**: `1.0 Fixed64` (`kOne = 1LL << 32`) `= 1.0 World Meter = 100 cm`. **`1 Logic Tile = 3.0 Meters = 300 cm`**; **`1 Elevation Tier = 3.0 Meters = 300 cm`**.
    - `GDScript` is strictly limited to UI, Menus, Lobby HTTP/WS glue, Android Plugin singleton calls, and Camera/Touch input (**`0` per-unit `GDScript` loops**).
-2. **Compile-Time Determinism & Scoped `clang-tidy -Werror` Gate**:
-   - Enforce `clang-tidy` (`HeaderFilterRegex: 'core_sim/(include|src)/.*'`, excluding `third_party/`) + CMake `-Werror` banning `float`, `double`, `<cmath>`, `std::unordered_map`, `std::unordered_set`, `std::rand`, `std::chrono`, and pointer-address sorting inside `core_sim/`. Use `Xoshiro256**` PRNG and `EntityId`-sorted dense Sparse-Sets.
+2. **Compile-Time Determinism & Dual Zero-FP Gate**:
+   - `clang-tidy` alone does NOT ship a built-in rule banning `float`/`double`. Determinism inside `core_sim/` (excluding `third_party/`) is therefore enforced by a **3-part automated gate**:
+     1. `tools/check_determinism_ast.py` (Python/Clang AST & token gate) failing CI on any `float`, `double`, `long double`, `<cmath>`, `std::unordered_map`, `std::unordered_set`, `std::rand`, `std::chrono`, or pointer-address sorting inside `core_sim/(include|src)/`.
+     2. Compiler hard-ban flags on the `core_sim` target (`PRIVATE` `-mgeneral-regs-only` on GCC/Clang `x86_64` & `arm64`, with vendored `third_party/{lz4,xxhash}` isolated into a separate `core_sim_third_party` static target so vendor SIMD helpers never conflict and `PRIVATE` scoping prevents breaking `godot-cpp`/GoogleTest consumers), plus `objdump`/`llvm-objdump` verification in CI proving `0` floating-point instructions in `libcore_sim.a`.
+     3. Scoped `clang-tidy -Werror` (`HeaderFilterRegex: 'core_sim/(include|src)/.*'`) for bugprone/concurrency/type checks.
+   - Use `Xoshiro256**` PRNG and `EntityId`-sorted dense Sparse-Sets.
    - **`LazyFlowField` Stateless Cache Invariant**: Flow-field vectors are strictly a pure deterministic function of **`(DestinationTile, PassabilityMask, ClearanceTier, ChunkTerrainVersion)`** with zero history or PRNG usage—preventing cross-domain corruption and guaranteeing bit-identical hashes across warm caches and snapshot reloads.
-   - All simulation JSON files contain **pure integers only** (`_bps` where `10000 = 1.00x`, `_cm`, `_cm_per_sec`, `_ticks`), enforced by both `tools/validate_ruleset.py` in CI and `core_sim/data/pure_int_json.hpp` at parse time.
+   - All simulation JSON files contain **pure integers only** (`_bps` where `10000 = 1.00x`, `_cm`, `_cm_per_sec`, `_ticks`), enforced by `tools/validate_ruleset.py` in CI and `core_sim/data/pure_int_json.hpp` at parse time.
 3. **Zero-Allocation Viewer-Filtered Render Bridge (`ExtractRenderState`)**:
    - `sim_bridge_gdext` NEVER holds raw pointers into `core_sim` ECS internals. Instead, it pre-allocates two fixed-capacity `RenderFrameBuffer` structs (`prev_frame`, `curr_frame`) **once at match start** and swaps them every sim tick via `ISimulationWorld::ExtractRenderState(viewer_slot, curr_frame)` with **Zero Heap Allocation per Tick (`0 malloc/free`)**.
    - Filtering occurs inside `core_sim` against `viewer_slot`'s `SensorGrid4Hz` & `PerPlayerGhostMap`, making visual Fog-of-War leaks structurally impossible.
@@ -69,11 +80,13 @@
    - Every map tile is packed into exactly **`4` bytes (`TilePacked4B`)** shared bit-for-bit between `core_sim/pathfinding/terrain_grid` and Godot's chunk terrain/water/bridge/flood generator.
 5. **SAGE-Style Composable `Trait/Module` Architecture (Zero Hardcoded Faction Switches)**:
    - Zero hardcoded faction `enum`/`switch` anywhere in `core_sim/`, `AI`, or `HUD`. Every unique faction mechanic (`Helion` beam cascade, `Arc-Rail` chain jump, `Breacher` self-detonation, `Chameleon` cloak, `Fireport`, `Salvage`, `TBM Tunnel`, `RadarSpoof`, `HoloDecoy`, `SubterraneanBurrow`, `DroneBaySpawner`, `SweepingBeam`, `StaggeredSalvo`, `SpawnLoiterers`, `CyberOverride`) is implemented as a faction-agnostic C++20 `Trait` configured solely via pure-integer JSON fields.
-6. **Zero Per-Unit Scene Nodes & Pre-Allocated Per-Bucket `MultiMesh`**:
-   - Never instantiate `Node3D` or `PhysicsServer3D` bodies for units, projectiles, or debris. Push per-archetype float buffers via `RenderingServer::multimesh_set_buffer` using **fixed pre-allocated per-bucket capacities** (`Infantry = 256`, `Light/MBT = 128`, `Heavy/Ship/Air = 64`, `Building = 64`), zero mid-match reallocations, updating `visible_instance_count` and `visible = (count > 0)`.
-7. **2-Layer Art & Audio Pipeline (`AssetManifest` + Procedural Kitbash / `GreyboxAssetFactory`)**:
-   - Layer 1 (Code-Ready Day-1): `tools/blender_glb_pipeline/generate_kitbash_pack.py` + C++ `GreyboxAssetFactory` provide silhouette-distinct military 3D meshes (hulls, turrets, barrels, rotors, swept wings, radar dishes, factories with PBR metallic/roughness & faction colors) plus synthetic/TTS audio cues.
-   - Layer 2 (Commercial Studio Drop-In): `data/asset_manifest.json` resolves external studio PBR `.glb` meshes and `Opus 48 kHz` voice/music files from Google Play Asset Delivery (`PAD`) packs with **zero code modifications**.
+6. **Zero Per-Unit Scene Nodes & Pre-Allocated 2.5D Pixel `MultiMesh` Buckets**:
+   - Never instantiate `Node3D` or `PhysicsServer3D` bodies for units, projectiles, or debris.
+   - Units, turrets, buildings, and projectiles render inside `Node3D` via **camera-aligned/orthographic `MultiMesh` pixel sprite quads** with true hardware **`Z-Buffer` depth testing** against 3D heightfield terrain, bridges, and flood water (eliminating 2D Y-sorting bugs across elevation tiers `0..3`, under-bridge ships, and `Low-Alt`/`High-Alt` aircraft).
+   - Push per-atlas float buffers via `RenderingServer::multimesh_set_buffer` using **fixed pre-allocated per-bucket capacities** (`Infantry = 256`, `VehicleHull = 192`, `VehicleTurret = 192`, `Air/Naval = 96`, `Building = 96`, `Projectiles = 384`), zero mid-match reallocations, updating `visible_instance_count` and `visible = (count > 0)`.
+7. **2-Layer Automated Pixel Art & Audio Pipeline (`AssetManifest` + Headless Voxel/Low-Poly Pre-Renderer)**:
+   - Layer 1 (Code-Ready Day-1): C++ `GreyboxPixelAtlasFactory` generates crisp, silhouette-distinct procedural pixel sprites (`Diffuse + Normal + TeamMask`) at unified scale (`24×24` infantry, `48×48`/`64×64` vehicles, `96×96`–`128×128` structures) with zero external art dependency.
+   - Layer 2 (Automated Studio-Grade Pixel Factory): `tools/pixel_bake_pipeline/` renders clean Voxel/Low-Poly 3D source models (or `sprite-stacking` inputs) headlessly from a locked orthographic isometric rig into unified `Texture Atlases` (`16`-dir Hull + `16/32`-dir Turret + `8`-dir Infantry + `1`-dir Building), outputting pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** into `PAD` packs loaded via `data/asset_manifest.json` with **zero code modifications**.
 
 ---
 
@@ -86,19 +99,23 @@
 - **`v1.1` Hook (`Nexus Autonomous Collective`)**: Unmanned robotics, temporary `CyberOverride`, nanite self-repair; countered by `EMP/EW` — loads purely via JSON + PAD pack.
 
 ### Reference Android Hardware Targets & Budgets
-- **Mid Tier (`4–6 GB RAM`, `Vulkan 1.1+` — `Snapdragon 778G / Dimensity 7050`)**: Sustained **`45–60 FPS`** at `0.85x–1.0x` 3D scale (`1.0x` crisp HUD), `1024px–2048px` directional PCF shadows, **`<=220` Draw Calls** (incl. shadow pass), **`<450 MB` VRAM**.
-- **High Tier (`8 GB+ RAM` — `Snapdragon 8 Gen 2+`)**: Locked **`60 FPS`** at `1.0x` scale, `2048px` cascaded directional shadows, **`<=280` Draw Calls**, **`<650 MB` VRAM**.
-- **Simulation Tick Budget (`600` active entities)**: **`<=1.2 ms`** on `x86_64` CI and **`<=3.0 ms`** on `Snapdragon 778G` (out of `50 ms`); `MaxCatchUpTicksPerFrame = 3` normal / `8` reconnect catch-up.
-- **Thermal + `p95` Governor**: Polls `IronHorizonAndroidPlugin.getCurrentThermalStatus()` (`SDK_INT >= 29`, automatic `p95` frame-time fallback on Desktop/API 26–28) with `5s` step-down / `15s` step-up hysteresis scaling cosmetic VFX, debris, shadow distance, and 3D render scale (`1.0x -> 0.85x -> 0.75x`).
+- **Render Budgets (`2.5D Orthographic`)**:
+  - **Mid Tier (`3–4 GB RAM`, `Vulkan 1.1+` or `GLES3`)**: Locked **`60 FPS`**, **`<= 140` Draw Calls**, **`< 256 MB` VRAM**.
+  - **High Tier (`8 GB+ RAM`)**: Locked **`60 FPS`**, **`<= 180` Draw Calls**, **`< 384 MB` VRAM**.
+- **Renderer Compatibility (`Vulkan Mobile` Primary + `GLES3` Fallback)**: Default renderer is `Vulkan Mobile` (`rendering/renderer/rendering_method="mobile"` and `rendering/renderer/rendering_method.mobile="mobile"`). Enable Godot `4.4.1`'s automatic fallback to `gl_compatibility` (`OpenGL ES 3.0`) via **`rendering/rendering_device/fallback_to_opengl3=true`** so budget devices without Vulkan 1.1+ (including local Android emulators where `ro.hardware.vulkan.version` is absent) and older GPUs boot and play reliably without shader crashes.
+- **Simulation Tick Budget (`600` active entities)**:
+  - **Local Reference Benchmark (`x86_64`)**: `<= 1.2 ms` (non-flaky local perf gate) and **`<= 2.5 ms`** on Mid-Tier Android (`Snapdragon 778G`).
+  - **Shared Cloud CI Gate (GitHub Actions)**: `<= 3.0 ms` safety ceiling + strict **`0` heap allocations** and bit-exact `SplitSubHashes` determinism (prevents flaky CI on noisy virtualized runners); `MaxCatchUpTicksPerFrame = 3` normal / `8` reconnect catch-up.
+- **Thermal + `p95` Governor**: Polls `IronHorizonAndroidPlugin.getCurrentThermalStatus()` (`SDK_INT >= 29`, automatic `p95` frame-time fallback on Desktop/API 26–28) with `5s` step-down / `15s` step-up hysteresis scaling cosmetic pixel VFX, debris, dynamic explosion lights, and 3D terrain/water pass cost while preserving crisp `Nearest-Neighbor` unit readability and `Persistent Tactical Zones`.
 
-### Google Play Asset Delivery (`PAD`) Storage Budget (`<=1.4 GB`, 100% Offline Ready)
+### Google Play Asset Delivery (`PAD`) Storage Budget (`<= 940 MB`, 100% Offline Ready)
 | Delivery Module | Hard Cap | Contents & Compression |
 | :--- | :-: | :--- |
-| **Base `.aab` Module (`<=200 MB` Play Cap)** | **`160 MB`** | Standard `Godot 4.4.1-stable` `arm64-v8a` runtime + `sim_bridge_gdext.so` (`16KB` ELF) + Kotlin `.aar` + shaders + pure-int JSONs + `GreyboxAssetFactory` + UI/SDF atlases |
-| **Install-Time Pack: 3D PBR & Biomes** | **`520 MB`** | Full PBR `.glb` (`Albedo + Normal + ORM` `ASTC 4x4/6x6`), `87` unit defs (reusing parent chassis for `18` `"extends"` variants), `45` structures, bridges, dams, `4` biomes, `2K/4K` VFX flipbooks |
+| **Base `.aab` Module (`<=200 MB` Play Cap)** | **`160 MB`** | Standard `Godot 4.4.1-stable` `arm64-v8a` runtime + `sim_bridge_gdext.so` (`16KB` ELF) + Kotlin `.aar` + shaders + pure-int JSONs + `GreyboxPixelAtlasFactory` + UI/SDF atlases |
+| **Install-Time Pack: Pixel Atlases & Biomes** | **`220 MB`** | Pre-rendered `Diffuse + Normal + TeamMask` Pixel Atlases (`87` unit defs reusing parent hull atlases for `18` `"extends"` variants), `45` structures, `4` pixel-textured 3D biomes, bridges/dams, VFX flipbooks (`ASTC 4x4` / indexed lossless) |
 | **Install-Time Pack: Audio (`AR + EN`)** | **`260 MB`** | `Opus 48 kHz 64–96 kbps` voice (`3` TAC-COMs, `9` Sub-Commanders, units), `3` adaptive faction music suites (`Ogg Vorbis 160 kbps`), `IMA-ADPCM/PCM` combat SFX |
-| **Fast-Follow / On-Demand Packs (`v1.1+`)** | **`400 MB`** | Reserved for `Nexus` 4th Faction & future expansion biome/campaign packs |
-| **Total Allocated (`v1.0` Install `~940 MB`)** | **`<=1,400 MB`** | **Verified in `M04` and `M10` `bundletool` gates** |
+| **Fast-Follow / On-Demand Packs (`v1.1+`)** | **`300 MB`** | Reserved for `Nexus` 4th Faction & future expansion biome/campaign packs |
+| **Total Allocated (`v1.0` Install `~520–620 MB`)** | **`<= 940 MB`** | **Verified in `M04` and `M10` `bundletool` gates** |
 
 ### Mathematically Verified Economy & Stat Anchors (`20t = 1.0s`, `1 Tile = 3.0m`)
 - **Economy**: Start `$5,000` Ranked (`$5k/$10k/$20k/$50k` Custom; `0%` Tribute). Harvester carries `$600`/trip (`80t` gather + transit ≈ `252t = 12.6s` -> `~$47.5/s` per harvester, `~$95/s` for `2` saturated harvesters on `Home`; `+25%` on `Contested Rich`).
@@ -117,23 +134,25 @@
 
 ---
 
-## 3. `VULKAN MOBILE` 3D RENDERING, VFX & `PROTECTED <=24CH` AUDIO ENGINE
+## 3. `2.5D` ORTHOGRAPHIC PIXEL RENDERING, NORMAL LIGHTING, VFX & `PROTECTED <=24CH` AUDIO ENGINE
 
-1. **PBR `Vertex PartMask`, `VAT` & `INSTANCE_CUSTOM`**:
-   - Global zoom LOD: `LOD0` (`<=3,000` tris vehicles / `<=600` infantry), `LOD1` (`<=1,000` / `<=200`), `Strategic Zoom` (`MultiMesh` NATO Tactical Icons `100%/125%`). Shared per-faction PBR atlases/arrays (`Albedo + Normal + ORM`). Unload `Map-Scoped` Naval assets on dry maps.
-   - Buildings = `1` Mesh; turreted vehicles = `Hull + Turret` with baked `Vertex PartMask` + local pivot:
-     - Continuous GPU spin (radars, `2x` Overcharge turbines, rotors) halts on `Total Blackout`, `EMP`, or `EMCON` without breaking `Dirty Flag`.
-     - **`-15° Barrel Droop` triggers strictly on `Total Blackout` (`0` power or `350t` Infiltrator blackout) or `EMP`**; partial `Low Power` dims energy defenses `50%` without drooping.
-     - `Place-First Auto-Scaffold` and `2`-stage `MCR <-> HQ` (`0.7s` outriggers + `2.0s` sweep) animate via `Shader Y-Clip Plane`.
-     - **Zero-FoW-Leak**: Freeze all shader animations (`spin = 0`) on `Frozen Ghosts` outside `Visual Bitmask`.
-   - Infantry `RGBA16F` VAT (`4` clips: `Idle, Sprint, Fire, KneelProne`; `LOD1` skips normal fetch to halve vertex bandwidth).
-   - `INSTANCE_CUSTOM` (`Infantry`: `R=Clip+Phase, G=Emissive, B=StealthAlpha, A=Shield/EMP`; `Vehicle Hull`: `R=Tread/Wheel/Rotor, G=Emissive/Headlight/HarvFill, B=StealthAlpha, A=Outrigger/Shield+EMP`; `Turret`: `R=RadarSpin, G=Recoil, B=Pitch/-15°Droop, A=Shield+EMP`; `Building`: `R=Y-Clip, G=Emissive/Overcharge/Spin, B=GhostFlag+Alpha, A=Door/Hatch/EMP`). `INSTANCE_COLOR`: `RGB = Local TeamColor` (**Okabe-Ito** or High-Contrast), `A = Damage (<50%/<25%) & Hit-Flash`.
+1. **Unified `2.5D` Pixel-Scale Standard & `MultiMesh` Atlas Shader**:
+   - **Locked Isometric Orthographic Camera (`45°` azimuth, `35.264°` / `30°` true-isometric pitch)** inside `Node3D` with smooth quantized zoom (`0.75x` Tactical Close, `1.0x` Standard Pixel-Crisp, `1.5x` Wide, `Strategic Zoom` transitioning cleanly to `MultiMesh` NATO Tactical Icons `100%/125%`). Optional `90°` discrete snap-rotation (if enabled, selects from pre-baked `16`-dir / `4`-dir building sprites).
+   - **Pixel-Per-Unit Lock (`Nearest-Neighbor`, Zero Mixels)**: All source sprites bake at a single canonical texel density (`16 px = 1.0 World Meter`; `Tile = 48×24` or `64×32` screen-projected pixels): Infantry Squad member `24×24`, Light/MBT `48×48`–`64×64`, Colossus/Ship `80×80`, Structures `96×96`–`128×128`. Unload `Map-Scoped` Naval atlases on dry maps.
+   - **Hull + Turret Separation**: Turreted vehicles draw as `2` tightly Z-biased sprite quads (`Hull` `16` dirs + `Turret` `16` or `32` dirs anchored via exact baked pixel `pivot_offset` per angle in `asset_manifest.json`). Infantry draw as `8`-dir animated sprite sheets (`4` clips: `Idle, Sprint, Fire, KneelProne`, `4–6` frames each — **zero `RGBA16F VAT`**). Buildings draw as `1` base sprite + optional lightweight animated overlay quad (spinning radar dish / blinking beacon / Overcharge glow).
+   - **`INSTANCE_CUSTOM` Packing (Pixel Sprite Shader)**:
+     - `R` = Packed Atlas Frame Index (`dir_idx * frame_count + anim_frame`), `G` = Emissive/Overcharge/Recoil Offset, `B` = `StealthAlpha` / `FrozenGhost` flag (`freeze anim_frame` on Frozen Ghosts for Zero-FoW-Leak!), `A` = `Y-Clip Build Scaffold` (`0..1`) + `EMP`/`TotalBlackout` state.
+     - **`Total Blackout` (`0` power or `350t` Infiltrator blackout) & `EMP` Visuals**: Energy/turret sprites switch to powered-down frame (`barrel_droop` frame or `-15°` turret tilt offset + dark emissive + blue electric spark overlay); partial **`Low Power`** dims emissive channel `50%` without power-down frame.
+   - **`INSTANCE_COLOR`**: `RGB = Local TeamColor` (**Okabe-Ito** or High-Contrast) applied strictly through the `TeamColorMask` channel so armor shading stays crisp; `A = Damage (<50%/<25%) & Hit-Flash`.
+   - **Real-Time Dynamic Pixel Lighting (`Normal Maps`)**: Every sprite atlas pairs `Diffuse` with a tangent/screen-space **`Normal Map`** and **`Emissive/TeamMask`** packed texture. Explosions, muzzle flashes, headlights, and day/dusk/night directional light dynamically illuminate tank bevels and building roofs at `60 FPS` with `Nearest-Neighbor` crispness.
+
 2. **Mandatory Visual Systems (Zero Ambiguity)**:
-   - **Double-Buffered `60 FPS` Fog of War**: `sim_bridge_gdext` packs local `SensorGrid4Hz` (`0=Shroud, 128=Explored, 255=Visual`) into `256×256` `R8` textures (`fow_prev`, `fow_curr`) uploaded at `4–5 Hz` and temporally interpolated (`mix(prev, curr, fow_lerp)`) with smooth bilinear filtering across terrain, water, buildings, decals, and props.
-   - **Heightfield Terrain, Cliffs, Bridges & Dynamic Flood Water**: Each `16×16` chunk builds deterministic 3D geometry directly from `TilePacked4B` (`Elevation Tiers 0..3` at `3.0m` steps, cliff skirts, `4`-biome PBR splatmaps, swap intact/destroyed bridge meshes, and animated rising Flood Basin plane driven by `flood_wave_step`).
+   - **Double-Buffered `60 FPS` Fog of War**: `sim_bridge_gdext` packs local `SensorGrid4Hz` (`0=Shroud, 128=Explored, 255=Visual`) into `256×256` `R8` textures (`fow_prev`, `fow_curr`) uploaded at `4–5 Hz` and temporally interpolated (`mix(prev, curr, fow_lerp)`) across terrain, water, buildings, units, and decals.
+   - **3D Pixel-Textured Heightfield Terrain, Cliffs, Bridges & Dynamic Flood Water**: Each `16×16` chunk builds deterministic low-poly 3D geometry directly from `TilePacked4B` (`Elevation Tiers 0..3` at `3.0m` steps, crisp stepped cliff faces, `4`-biome nearest-neighbor pixel splatmaps, intact/destroyed bridge meshes, and animated rising Flood Basin plane driven by `flood_wave_step`). Hardware `Z-Buffer` handles all occlusion between elevations, bridges, ships, and air layers automatically.
    - **Tactical Overlays (No `ImmediateMesh`)**: Instanced `MultiMesh` ground quads for Selection Rings + Health/Veterancy Bars (`Damaged & Selected`), shader-projected ground grids for Build Footprints (`green/red` over elevation) + Build Radius (`12t`/`5t`) + Weapon Range rings, and pooled ribbon `MultiMesh`es for Waypoints, Rally Points, and `DrawFormation` slot previews.
-3. **3-Bucket VFX & `Protected <=24ch` Spatial Audio**:
-   - `Additive VFX` (thermal-governed), `Alpha Cosmetic` (governed & hidden in Strategic Zoom), `Persistent Tactical Zones` (smoke, radiation, hazmat — **immune to culling**). `1–2` DC beam/tracer ribbons, `128/256` scorch decals, water wakes, destruction sink + rubble, `64–128` turret pop-off arcs, `Competitive Clarity Mode`, FoW-gated Night Headlights.
+
+3. **3-Bucket Pixel VFX & `Protected <=24ch` Spatial Audio**:
+   - `Additive Pixel VFX` (thermal-governed), `Alpha Cosmetic` (governed & hidden in Strategic Zoom), `Persistent Tactical Zones` (smoke, radiation, hazmat — **immune to culling**). `1–2` DC pixel beam/tracer ribbons, `128/256` scorch/tread decals, water wakes, destruction sink + rubble sprite swap, `64–128` turret pop-off parabolic sprites, `Competitive Clarity Mode`, FoW-gated Night Headlights.
    - Audio mixer: `4ch` `TAC-COM` Announcer/Alerts, `2ch` Unit Barks (`3.5s` CD), `18ch` Combat SFX (`±5%` pitch + ducking over `3` adaptive faction music suites + `80 Hz` HPF & Limiter). `Opus 48 kHz 64–96 kbps` `AR+EN` voice + real-time DSP `Radio Squelch Bus`, `Acoustic Cluster Aggregation` (`16×16` chunk/`60ms`), `Command Room Mix` in Strategic Zoom, strict **`FoW Audio Gate`**, `9` Sub-Commander taunt banks (`6` offline triggers `>=25s` CD; Online PvP rationed to `Intro + Superweapon`; muted in `Competitive Clarity`), `100ms Lease` `CIWS` loops (`max 2` -> `Spin-Down Tail`), `Ricochet Ping` (`<=5000 bps`, `1.5s` CD), `0.4s` artillery whistle (`1`/chunk in Visual), `0.15s` pre-blast `Vacuum Duck` (`-10 dB` on Combat/Music, `10s` CD), and `Combat_Near`/`Combat_Far` (`2.2 kHz` LPF) buses.
 
 ---
@@ -228,7 +247,7 @@
 | 19 | T1.5 | Shipyard | Naval Escort *(`Water`)* | `atc_trident_laser_corvette` | `vid_storm_arc_frigate` | `hfs_corsair_rocket_boat` | `Naval`, `2` weapons (surface + `AA/CIWS`) |
 | 20 | T3 | Shipyard | Capital Ship *(`Water`)* | `atc_poseidon_ucav_carrier` | `vid_typhoon_siege_cruiser` | `hfs_hydra_drone_barge` | `Naval`, `2` weapons (`Siege/Drones` + `SAM`) |
 
-### Part B — `18` Sub-Commander Swapped Variants (JSON `"extends"` Inheritance — Reuses Parent Chassis Mesh + Weapon/Trim Swap)
+### Part B — `18` Sub-Commander Swapped Variants (JSON `"extends"` Inheritance — Reuses Parent Hull Pixel Atlas + Turret/Trim Sheet Swap)
 | Sub-Commander | Variant Unit ID | `"extends"` Parent | Concrete Delta (Weapons / Traits / Stat Modifiers) |
 | :--- | :--- | :--- | :--- |
 | `atc_vance_air_drone` | `atc_talon_sead_jet` | `atc_talon_strike_jet` | Swaps bombs for `ARM` homing (`EMCON` deflectable) + `60t` Radar `EMP` |
@@ -250,7 +269,7 @@
 | `hfs_kestrel_breach_hazmat` | `hfs_hazmat_breacher_rover` | `hfs_breacher_rover` | `SelfDetonate` leaves `HazmatZone(180t)` (`Thermobaric_Hazmat`, `ClearsCover`) |
 | `hfs_kestrel_breach_hazmat` | `hfs_nomad_rocket_rig` | `hfs_nomad_gun_rig` | Swaps autocannon -> `14t` `Artillery_HE_Siege` salvo rack (`ClearsCover`, keeps `Fireport`) |
 
-### Part C — `9` Sub-Commander Exclusive Tier-3 Prototypes (`1` Unique Mesh Each)
+### Part C — `9` Sub-Commander Exclusive Tier-3 Prototypes (`1` Unique Hull/Turret Pixel Atlas Each)
 | Sub-Commander | Prototype ID | Producer | Cost / HP / Speed | Weapons (`<=2`) & Signature SAGE Traits |
 | :--- | :--- | :--- | :--- | :--- |
 | `atc_vance_air_drone` | `atc_pegasus_drone_carrier` | Airfield (`Low-Alt`) | `$2,200` / `1,150` / `10.5 m/s` | W1: `DroneBaySpawner(2 micro-drones / 200t)`; W2: `Laser_CIWS` (`InterceptOrdnance`) |
@@ -441,16 +460,61 @@ struct LockstepCommandView {
     std::span<const uint32_t> unit_ids{};
 };
 
-// --- 4. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction ---
+// --- 4. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction (v4.1) ---
 struct RenderEntityPacked {
     uint32_t entity_id{};
     uint16_t archetype_bucket_id{};
     uint8_t  owner_slot{};
-    uint8_t  flags{};            // Bit0: FrozenGhost, Bit1: CloakedFriendly, Bit2: EmpDisabled, Bit3: LowPowerDim
+    uint8_t  flags{};            // Bit0: FrozenGhost, Bit1: CloakedFriendly, Bit2: EmpDisabled, Bit3: LowPowerDim, Bit4: TotalBlackoutDroop
     int32_t  pos_x_cm{}, pos_y_cm{}, pos_z_cm{};
     int16_t  hull_yaw_cdeg{}, turret_yaw_cdeg{}, pitch_cdeg{}, roll_cdeg{};
     uint16_t hp_ratio_bps{}, build_progress_bps{};
     uint8_t  squad_alive{}, veterancy_rank{}, anim_clip{}, custom_state{};
+};
+
+struct RenderProjectilePacked {
+    uint32_t projectile_id{};
+    uint16_t weapon_archetype_id{};
+    uint8_t  owner_slot{};
+    uint8_t  flags{};            // Bit0: HighAltOrdnance, Bit1: Interceptable, Bit2: BallisticArc, Bit3: BeamActive
+    int32_t  pos_x_cm{}, pos_y_cm{}, pos_z_cm{};
+    int16_t  yaw_cdeg{}, pitch_cdeg{};
+    uint16_t intercept_hp_ratio_bps{};
+};
+
+struct ProductionQueueSlot {
+    uint32_t producer_entity_id{};
+    uint32_t prototype_hash_id{};
+    uint8_t  category{};         // 0=Base, 1=Defense, 2=Infantry, 3=Vehicle, 4=Air, 5=Naval
+    uint8_t  queued_count{};
+    uint8_t  is_paused{};
+    uint8_t  reserved{};
+    uint16_t progress_bps{};
+    uint16_t remaining_ticks{};
+};
+
+struct TacticalPingEvent {
+    uint8_t  ping_type{};        // 0=Attack, 1=Defend, 2=Warning, 3=Rally, 4=Superweapon
+    uint8_t  owner_slot{};
+    uint16_t remaining_ticks{};
+    int32_t  x_cm{}, y_cm{};
+};
+
+struct ScenarioObjectiveView {
+    uint32_t objective_hash_id{};
+    uint8_t  state{};            // 0=Hidden, 1=Active, 2=Completed, 3=Failed
+    uint8_t  is_bonus{};
+    uint16_t progress_current{};
+    uint16_t progress_target{};
+    uint16_t reserved{};
+};
+
+struct ScenarioHudState {
+    uint32_t active_scenario_hash{};
+    uint32_t highlight_control_hash{}; // 0 if none (Tutorial HUD callout)
+    uint8_t  objective_count{};        // 0..8
+    uint8_t  reserved[3]{};
+    ScenarioObjectiveView objectives[8]{};
 };
 
 struct SimVfxEvent   { uint16_t vfx_id{}; uint8_t owner_slot{}; uint8_t flags{}; int32_t x0_cm{}, y0_cm{}, z0_cm{}, x1_cm{}, y1_cm{}, z1_cm{}; };
@@ -468,15 +532,22 @@ struct PlayerHudTelemetry {
 struct RenderFrameBuffer {
     uint32_t tick{};
     uint32_t visible_entity_count{};
+    uint32_t projectile_count{};
     uint32_t radar_blip_count{};
     uint32_t vfx_event_count{};
     uint32_t audio_event_count{};
+    uint32_t production_queue_count{};
+    uint32_t tactical_ping_count{};
     PlayerHudTelemetry hud{};
-    std::span<RenderEntityPacked> entities;      // Pre-allocated capacity: 1024 (live + frozen ghosts)
-    std::span<uint32_t>           radar_blips;   // Pre-allocated capacity: 600 (packed x_tile/y_tile/type)
-    std::span<uint8_t>            fow_r8_grid;   // Pre-allocated capacity: width * height (0/128/255)
-    std::span<SimVfxEvent>        vfx_events;    // Pre-allocated capacity: 512
-    std::span<SimAudioEvent>      audio_events;  // Pre-allocated capacity: 128
+    ScenarioHudState   scenario_hud{};
+    std::span<RenderEntityPacked>     entities;           // Pre-allocated capacity: 1024 (live + frozen ghosts)
+    std::span<RenderProjectilePacked> projectiles;        // Pre-allocated capacity: 384 (interpolated missiles/shells)
+    std::span<uint32_t>               radar_blips;        // Pre-allocated capacity: 600 (packed x_tile/y_tile/type)
+    std::span<uint8_t>                fow_r8_grid;        // Pre-allocated capacity: width * height (0/128/255)
+    std::span<SimVfxEvent>            vfx_events;         // Pre-allocated capacity: 512
+    std::span<SimAudioEvent>          audio_events;       // Pre-allocated capacity: 128
+    std::span<ProductionQueueSlot>    production_queues;  // Pre-allocated capacity: 32
+    std::span<TacticalPingEvent>      tactical_pings;     // Pre-allocated capacity: 16
 };
 
 struct SplitSubHashes {
@@ -499,27 +570,28 @@ public:
 
 ---
 
-## 9. REPOSITORY LAYOUT & 10-MILESTONE EXECUTION GRAPH
+## 9. REPOSITORY LAYOUT & 3-WAVE / 18-SUB-SESSION EXECUTION GRAPH
 
 ```text
 RTSGame/
-├── README.md                       # Quickstart & Milestone Execution Index
-├── docs/SPEC.md                    # This normative v4.0 Specification
-├── prompts/M01..M10_*.md           # 10 standalone execution prompts
-├── scripts/preflight_env.sh        # Checks CMake, Clang/GCC, Godot, optional NDK/Go/Docker
-├── CMakeLists.txt                  # core_sim, sim_bridge_gdext, verifier_cpp, core_sim_tests
-├── .github/workflows/ci.yml        # Scoped clang-tidy, x64==arm64 ctest, 2-tier AI balance, go test, 16KB/PAD gates
-├── third_party/{lz4,xxhash}/       # Audited vendored C libraries
+├── README.md                       # Quickstart & 3-Wave / 18-Sub-Session Execution Index
+├── AGENTS.md                       # Agent Constitution (v4.1 Non-Negotiable Rules & Commit Discipline)
+├── docs/SPEC.md                    # This normative v4.1 Specification
+├── prompts/M01..M10_*.md           # 10 milestone execution prompts (3 Waves / 18 Sub-Sessions)
+├── scripts/preflight_env.sh        # Checks CMake, Clang/GCC, objdump, clang-tidy, Godot, optional NDK/Go/Docker
+├── CMakeLists.txt                  # core_sim_third_party, core_sim (-mgeneral-regs-only), sim_bridge_gdext, verifier_cpp, core_sim_tests
+├── .github/workflows/ci.yml        # 3-part Zero-FP gate (AST + -mgeneral-regs-only + objdump + clang-tidy), x64==arm64 ctest, 2-tier AI balance, go test, 16KB/PAD gates
+├── third_party/{lz4,xxhash}/       # Audited vendored C libraries (isolated in core_sim_third_party)
 ├── core_sim/                       # Pure C++20 simulation (math, data, traits, world, pathfinding, combat, ai, scenario, serialization)
-├── core_sim_tests/                 # GoogleTest suite (Fixed64, Save/Reload, Signature Traits, BFS fairness, 2-Tier AI-vs-AI)
+├── core_sim_tests/                 # GoogleTest suite (Fixed64, Save/Reload, Zero-Alloc, Signature Traits, BFS fairness, 2-Tier AI-vs-AI)
 ├── verifier_cpp/                   # Headless C++20 arbitration CLI (invoked as bounded subprocess by Go)
-├── sim_bridge_gdext/               # godot-cpp 4.4.1-stable GDExtension (Zero-alloc ExtractRenderState, MultiMesh, FoW, GreyboxFactory)
+├── sim_bridge_gdext/               # godot-cpp 4.4.1-stable GDExtension (Zero-alloc ExtractRenderState, 2.5D Pixel MultiMesh, FoW, GreyboxPixelAtlasFactory)
 ├── android_plugin_kotlin/          # Godot v2 Kotlin Android Plugin (.aar: Thermal SDK>=29 + Play Integrity)
-├── godot_client/                   # Godot 4.4.1-stable Vulkan Mobile project (Thin GDScript UI, IMatchTransport, PAD config)
+├── godot_client/                   # Godot 4.4.1-stable 2.5D Orthographic project (Vulkan Mobile + GLES3 fallback, Thin GDScript UI, IMatchTransport, APK/PAD config)
 ├── data/                           # asset_manifest.json, balance_matrix.json, factions/{atc,vid,hfs}.json, 4 maps, 7 scenarios, i18n
 ├── relay_server_go/                # Go WSS/TLS 1.3 (10Hz, HashCheckpoint reconnect, subprocess verifier pool, Fail-Closed Integrity)
 ├── supabase/                       # local_supabase_auth_shim.sql + migrations/*.sql (RLS, server-only ELO, UGC, Account Deletion)
-└── tools/                          # validate_ruleset.py, blender_glb_pipeline/ (Kitbash generator + PBR PartMask/VAT exporter)
+└── tools/                          # validate_ruleset.py, check_determinism_ast.py, pixel_bake_pipeline/ (Voxel/Low-Poly & Sprite-Stack -> Diffuse+Normal+TeamMask+Pivot JSON)
 ```
 
 ### 2-Tier CI `AI-vs-AI` Balance Gate (`M07`)
