@@ -1,0 +1,23 @@
+---
+HeaderFilterRegex: 'core_sim/(include|src)/.*'
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-branch-clone,
+  concurrency-*,
+  performance-*,
+  misc-unused-parameters,
+  misc-unused-using-decls,
+  misc-redundant-expression,
+  readability-const-return-type,
+  readability-redundant-control-flow
+WarningsAsErrors: '*'
+FormatStyle: none
+CheckOptions:
+  - key: bugprone-narrowing-conversions.WarnOnIntegerNarrowingConversion
+    value: 'false'
+  - key: bugprone-narrowing-conversions.WarnOnFloatingPointNarrowingConversion
+    value: 'true'
+...

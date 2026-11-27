@@ -1,0 +1,80 @@
+name: IRON HORIZON CI (v4.1)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  core-sim-x86_64:
+    name: Core Sim (x86_64 + 3-Part Zero-FP Gate)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install C++20 Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ clang clang-tidy binutils libgtest-dev python3
+
+      - name: Preflight Check
+        run: |
+          chmod +x scripts/preflight_env.sh
+          ./scripts/preflight_env.sh
+
+      - name: Zero-FP Gate Part 1 — Determinism AST & Token Check
+        run: python3 tools/check_determinism_ast.py --self-test core_sim/
+
+      - name: Ruleset Validator (Pure-Int JSON)
+        run: |
+          python3 tools/validate_ruleset.py --self-test
+          if [ -d data ]; then python3 tools/validate_ruleset.py data/; fi
+
+      - name: Build Release (core_sim with -mgeneral-regs-only)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build -j
+
+      - name: Zero-FP Gate Part 2 — objdump Binary Audit (x86_64)
+        run: python3 tools/check_zero_fp_binary.py build/libcore_sim.a
+
+      - name: Zero-FP Gate Part 3 — Scoped clang-tidy -Werror
+        run: python3 tools/run_clang_tidy.py build
+
+      - name: Run CTest Suite (x86_64)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Capture Golden Cross-Arch XXHash64 (x86_64)
+        run: |
+          ./build/core_sim_tests --gtest_filter='*GoldenCrossArchChecksum*'
+
+  core-sim-arm64:
+    name: Core Sim (arm64 Cross-Compile + QEMU Bit-Identity & Zero-FP)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM64 Cross-Toolchain & QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-user python3 git
+
+      - name: Configure & Build ARM64 Release
+        run: |
+          cmake -B build-arm64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+            -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+            -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64
+          cmake --build build-arm64 -j
+
+      - name: Zero-FP Gate Part 2 — objdump Binary Audit (arm64)
+        run: python3 tools/check_zero_fp_binary.py --objdump aarch64-linux-gnu-objdump build-arm64/libcore_sim.a
+
+      - name: Run CTest Suite under QEMU (arm64 == x86_64 Golden Hashes)
+        run: ctest --test-dir build-arm64 --output-on-failure
