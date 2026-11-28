@@ -1,15 +1,22 @@
 {
   "schema_version": "4.2",
   "tool": "pixelforge-mcp",
+  "tool_version_pinned": "0.3.0",
   "output_root": "assets_raw/sprites",
+  "pixelforge_constraints": {
+    "standard_sizes_px": [16, 24, 32, 48, 64, 96, 128],
+    "non_standard_size_strategy": "Pass size=0 to pixelforge-mcp for targets outside STANDARD_SIZES (80x80, 112x112, 160x144, 208x192) so pixelforge skips snapping, then downscale/center deterministically in tools/pixel_bake_pipeline/bake_from_sprite_stack.py",
+    "chromakey_notes": "pixelforge-mcp chromakey uses HSV #00FF00 green removal with 5-tap semi-transparent alpha edge softening (and buildAnimationPrompt injects a 2-3px outline prompt); bake_from_sprite_stack.py MUST run binary alpha hard-threshold + green despill + 1px #12161E outline normalization. Always prefer factions.<id>.recommended_background over preset default 'chromakey': HFS olive-armor sprites MUST use background='white' (#FFFFFF, yielding alpha >= 0.498 > solidThreshold 0.35 across every HFS color including #12161E outline and #C2B280 sand; NEVER use 'night' #0A0A2E which erodes #12161E dark outlines at alpha=0.348 < 0.35!)."
+  },
   "camera_spec": {
     "projection": "orthographic_dimetric_2to1",
     "azimuth_deg": 45.0,
     "azimuth_cdeg": 4500,
     "pitch_deg": 30.0,
     "pitch_cdeg": 3000,
-    "pixels_per_meter": 16,
     "tile_diamond_px": [48, 24],
+    "effective_projection_scale_formula": "16 / sqrt(2) px/m (~11.3137)",
+    "elevation_step_visual_px": 24,
     "filtering": "nearest_neighbor",
     "outline_hex": "#12161E",
     "outline_px": 1
@@ -19,10 +26,18 @@
     "background": "chromakey",
     "model": "nano-banana",
     "square": true,
-    "prompt_suffix": "2.5D true 2:1 dimetric orthographic RTS game sprite, 30 degree pitch, 45 degree azimuth, crisp nearest-neighbor pixel art, 1px #12161E dark outline, zero anti-aliasing, zero mixels, centered footprint"
+    "prompt_suffix": "2.5D true 2:1 dimetric orthographic RTS game sprite, 30 degree pitch, 45 degree azimuth, 48x24 tile diamond proportion, crisp nearest-neighbor pixel art, 1px #12161E dark outline, zero anti-aliasing, zero mixels, centered footprint, flat pure magenta #FF00FF team-color trim panels only"
+  },
+  "post_process_in_bake_pipeline": {
+    "alpha_hard_threshold": 192,
+    "green_despill": true,
+    "enforce_1px_outline_hex": "#12161E",
+    "normal_space": "camera_view_space_opengl"
   },
   "team_color_mask": {
-    "description": "High-contrast neutral cyan/magenta accent zones later converted to lossless RGBA8 Mask.R for Okabe-Ito TeamColor tinting",
+    "key_hex": "#FF00FF",
+    "forbidden_key_colors": ["#00FFFF", "#38BDF8"],
+    "description": "Reserve PURE MAGENTA (#FF00FF) exclusively for lossless RGBA8 Mask.R Okabe-Ito TeamColor tinting. NEVER use cyan as a team-color key because cyan collides with ATC helion emissive (#38BDF8 -> Mask.G).",
     "okabe_ito_swatches": {
       "player_1_blue": "#0072B2",
       "player_2_vermilion": "#D55E00",
@@ -37,18 +52,22 @@
     "atc": {
       "name": "Aegis Tactical Coalition",
       "aesthetic": "clean angled composite armor, ceramic white-slate hulls, precision optics, cyan helion emissives",
+      "recommended_background": "chromakey",
       "palette_hex": ["#12161E", "#2D3748", "#64748B", "#CBD5E1", "#E2E8F0", "#38BDF8"],
       "emissive_hex": "#38BDF8"
     },
     "vid": {
       "name": "Vanguard Iron Directorate",
       "aesthetic": "heavy sloped reactive iron plating, brutalist industrial steel, twin-barrel silhouettes, amber-orange arc/thermo emissives",
+      "recommended_background": "chromakey",
       "palette_hex": ["#12161E", "#2C2A29", "#57534E", "#8A817C", "#B0A89F", "#F97316"],
       "emissive_hex": "#F97316"
     },
     "hfs": {
       "name": "Horizon Frontier Syndicate",
       "aesthetic": "modular desert-frontier tactical rigs, matte olive-ochre chassis, field-welded salvage plating, lime-amber optic sensors",
+      "recommended_background": "white",
+      "background_note": "Override preset default 'chromakey' with 'white' (#FFFFFF) for all HFS sprites: avoids HSV green erosion of matte olive (#2F3526 / #556144) AND yields removeBackgroundColor alpha >= 0.498 (> solidThreshold 0.35) across every HFS palette swatch including #12161E outlines (0.929) and #C2B280 sand (0.498), unlike 'night' (#0A0A2E) which erodes #12161E outlines (0.348 < 0.35)",
       "palette_hex": ["#12161E", "#2F3526", "#556144", "#8D8468", "#C2B280", "#EAB308"],
       "emissive_hex": "#EAB308"
     }
@@ -56,6 +75,8 @@
   "unit_presets": {
     "infantry": {
       "size_px": [24, 24],
+      "pixelforge_size_param": 24,
+      "square": true,
       "directions": 8,
       "clips": ["idle", "sprint", "fire", "kneel_prone"],
       "frames_per_clip": 4,
@@ -65,6 +86,8 @@
     },
     "micro_sub_entity": {
       "size_px": [32, 32],
+      "pixelforge_size_param": 32,
+      "square": true,
       "directions": 16,
       "examples": ["uav", "fpv_drone", "mine", "salvage_crate", "loiter_warhead"],
       "tool": "forge_sprite",
@@ -73,6 +96,8 @@
     },
     "light_vehicle_or_turret": {
       "size_px": [48, 48],
+      "pixelforge_size_param": 48,
+      "square": true,
       "directions": 16,
       "separated_turret": true,
       "powered_down_droop_deg": -15,
@@ -83,6 +108,8 @@
     },
     "heavy_vehicle_or_aircraft": {
       "size_px": [64, 64],
+      "pixelforge_size_param": 64,
+      "square": true,
       "directions": 16,
       "separated_turret": true,
       "strike_jet_bank_states": ["flat", "bank_left", "bank_right"],
@@ -93,6 +120,9 @@
     },
     "colossus_or_capital_ship": {
       "size_px": [80, 80],
+      "pixelforge_size_param": 0,
+      "bake_pipeline_resize_px": [80, 80],
+      "square": true,
       "hull_directions": 16,
       "turret_directions": 32,
       "separated_turret": true,
@@ -105,6 +135,9 @@
   "structure_presets": {
     "footprint_1x1": {
       "frame_px": [64, 64],
+      "pixelforge_size_param": 64,
+      "square": true,
+      "directions": 1,
       "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
       "tool": "forge_sprite",
       "background": "chromakey",
@@ -112,6 +145,10 @@
     },
     "footprint_2x2": {
       "frame_px": [112, 112],
+      "pixelforge_size_param": 0,
+      "bake_pipeline_resize_px": [112, 112],
+      "square": true,
+      "directions": 1,
       "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
       "tool": "forge_sprite",
       "background": "chromakey",
@@ -119,6 +156,11 @@
     },
     "footprint_3x3": {
       "frame_px": [160, 144],
+      "pixelforge_size_param": 0,
+      "bake_pipeline_resize_px": [160, 144],
+      "square": false,
+      "aspect": "1:1",
+      "directions": 1,
       "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
       "tool": "forge_sprite",
       "background": "chromakey",
@@ -126,33 +168,55 @@
     },
     "footprint_4x4": {
       "frame_px": [208, 192],
+      "pixelforge_size_param": 0,
+      "bake_pipeline_resize_px": [208, 192],
+      "square": false,
+      "aspect": "1:1",
+      "directions": 1,
       "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
       "tool": "forge_sprite",
       "background": "chromakey",
       "output_dir": "assets_raw/sprites/structures/4x4"
+    },
+    "footprint_4x2": {
+      "frame_px": [208, 192],
+      "pixelforge_size_param": 0,
+      "bake_pipeline_resize_px": [208, 192],
+      "square": false,
+      "aspect": "4:3",
+      "directions": 1,
+      "examples": ["neutral_hydro_dam"],
+      "damage_states": ["intact", "damaged_50", "critical_25", "breached"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/structures/4x2"
     }
   },
   "terrain_tileset_presets": {
     "metro_concrete": {
       "size_px": 64,
+      "pixelforge_size_param": 64,
       "biome": "official_metro_crossing",
       "tool": "forge_tileset",
       "output_path": "assets_raw/sprites/terrain/metro_concrete.png"
     },
     "scorched_wadi_sand": {
       "size_px": 64,
+      "pixelforge_size_param": 64,
       "biome": "official_scorched_wadi",
       "tool": "forge_tileset",
       "output_path": "assets_raw/sprites/terrain/scorched_wadi_sand.png"
     },
     "highland_rock_grass": {
       "size_px": 64,
+      "pixelforge_size_param": 64,
       "biome": "official_highland_hydro_dam",
       "tool": "forge_tileset",
       "output_path": "assets_raw/sprites/terrain/highland_rock_grass.png"
     },
     "archipelago_coastal_water": {
       "size_px": 64,
+      "pixelforge_size_param": 64,
       "biome": "official_archipelago_strait",
       "tool": "forge_tileset",
       "output_path": "assets_raw/sprites/terrain/archipelago_coastal_water.png"
