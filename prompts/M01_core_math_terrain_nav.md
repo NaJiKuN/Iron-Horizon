@@ -1,7 +1,7 @@
 # MILESTONE 01 (`P0`) — `core_sim/` Math, Determinism Harness, Terrain & Navigation
 
 > **Wave 1 — Sub-Sessions `M01a` & `M01b`**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1`) completely before writing any file. All invariants, ABI contracts, and schemas in `docs/SPEC.md` are normative.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2`) completely before writing any file. All invariants, ABI contracts, and schemas in `docs/SPEC.md` are normative.
 
 ## Sub-Session Split (`git commit` after each passing sub-session)
 - **`M01a` (`CMake` + `preflight_env.sh` + 3-Part Zero-FP Gate + `Fixed64/Trig` + `PureIntJson` + `lz4/xxhash` + `LockstepWire`)**: Set up build targets (isolating `core_sim_third_party` for `lz4`/`xxhash` from `core_sim`), `tools/check_determinism_ast.py`, `-mgeneral-regs-only` + `objdump` zero-FP check, scoped `.clang-tidy`, `.github/workflows/ci.yml`, `fixed64.hpp`, `lut_trig.hpp`, `xoshiro256ss.hpp`, `pure_int_json.hpp/.cpp`, `tools/validate_ruleset.py`, `lockstep_wire.hpp/.cpp`, and unit tests (`Fixed64FastVsPortableBitIdentity`, `PureIntJsonRejectsFloats`, `WireCommandRoundTrip`).

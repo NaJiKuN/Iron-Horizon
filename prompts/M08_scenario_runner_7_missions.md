@@ -1,10 +1,10 @@
 # MILESTONE 08 (`P1`) — Deterministic `ScenarioRunner` & `7` Complete Playable Scenarios
 
 > **Wave 2 — Milestone `M08`**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 1, 6, 8) and inspect `core_sim/world/` and `godot_client/scripts/hud_controller.gd` before editing.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 1, 6, 8) and inspect `core_sim/world/` and `godot_client/scripts/hud_controller.gd` before editing.
 
 ## 1. Role & Goal
-Implement the pure-integer deterministic **`ScenarioRunner`** inside `core_sim/scenario/` (fully serialized in `Lz4BinarySnapshot` for save/load & replay parity), wire HUD objectives, tutorial callouts, and `TAC-COM` cue events directly into `v4.1` **`RenderFrameBuffer::scenario_hud`** (`ScenarioHudState` + `ScenarioObjectiveView[8]` + `highlight_control_hash`, zero heap allocations), and author all **`7` complete, playable, verified single-player scenarios** (`1` Interactive Tutorial + `3` Faction Campaign Operations + `3` Sub-Commander Tactical Challenges).
+Implement the pure-integer deterministic **`ScenarioRunner`** inside `core_sim/scenario/` (fully serialized in `Lz4BinarySnapshot` for save/load & replay parity), wire HUD objectives, tutorial callouts, and `TAC-COM` cue events directly into `v4.2` **`RenderFrameBuffer::scenario_hud`** (`ScenarioHudState` + `ScenarioObjectiveView[8]` + `highlight_control_hash`, zero heap allocations), and author all **`7` complete, playable, verified single-player scenarios** (`1` Interactive Tutorial + `3` Faction Campaign Operations + `3` Sub-Commander Tactical Challenges).
 
 ## 2. Exact Scope & Files to Create
 - `core_sim/include/iron_horizon/scenario/scenario_runner.hpp` & `.cpp`:

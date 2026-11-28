@@ -1,6 +1,6 @@
-# IRON HORIZON: TACTICAL COMMAND — MASTER ARCHITECTURE & GAME DESIGN SPECIFICATION (v4.1)
+# IRON HORIZON: TACTICAL COMMAND — MASTER ARCHITECTURE & GAME DESIGN SPECIFICATION (v4.2)
 
-> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all `10` standalone Milestone execution prompts (`3` Waves / `18` Sub-Sessions, `prompts/M01_*.md` through `prompts/M10_*.md`) and `AGENTS.md`. Every architectural invariant, C++20 ABI contract, binary layout, gameplay formula, and unit blueprint below is normative.
+> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all `10` standalone Milestone execution prompts (`3` Waves / `18` Sub-Sessions, `prompts/M01_*.md` through `prompts/M10_*.md`) and `AGENTS.md`. Every architectural invariant, C++20 ABI contract, binary layout, gameplay formula, socket coordinate, and `149/149` entity blueprint below is normative.
 
 ---
 
@@ -9,10 +9,10 @@
 {
   "game_title": "IRON HORIZON: TACTICAL COMMAND",
   "package_id": "com.ironhorizon.tacticalcommand",
-  "spec_version": "4.1",
+  "spec_version": "4.2",
   "engine": "Godot 4.4.1-stable (Pinned Release Tag — Vulkan Mobile primary + Compatibility GLES3 fallback; Node3D Orthographic 2.5D)",
   "godot_cpp_tag": "godot-4.4.1-stable",
-  "visual_architecture": "2.5D Orthographic Isometric (3D Pixel-Textured Heightfield/Bridges/Water + Pre-rendered 2D Pixel Art MultiMesh Atlases with Normal & TeamMask)",
+  "visual_architecture": "2.5D True 2:1 Dimetric Orthographic (30.00 deg Pitch; 3D Pixel-Textured Heightfield/Bridges/Water + Match-Scoped Pre-rendered 2D Pixel Art MultiMesh Atlases with FORMAT_RGBA8 FrameRect LUT, Normal & Lossless TeamMask)",
   "simulation_runtime": "C++20 Headless Deterministic Core + Official godot-cpp GDExtension + Thin GDScript UI",
   "android_native_plugin": "Godot v2 Kotlin Android Plugin (.aar via Gradle) with Safe Desktop/Quick-Export Fallback",
   "android_ndk": "r28b+ (16KB ELF Page Alignment: -Wl,-z,max-page-size=16384)",
@@ -29,7 +29,9 @@
   "render_fps_modes": [60, 45, 30],
   "tile_size_cm": 300,
   "elevation_step_cm": 300,
-  "sprite_directions": { "vehicle_hull": 16, "vehicle_turret": 16, "colossus_turret": 32, "infantry": 8, "building": 1 },
+  "camera_dimetric_2to1": { "azimuth_cdeg": 4500, "pitch_cdeg": 3000, "tile_diamond_px": [48, 24], "pixels_per_meter_px": 16 },
+  "sprite_directions": { "vehicle_hull": 16, "vehicle_turret": 16, "colossus_turret": 32, "strike_jet_bank_states": 3, "infantry": 8, "building": 1, "building_optional_snap": 4 },
+  "total_canonical_entities": { "faction_structures": 48, "faction_units": 87, "neutral_and_sub_entities": 14, "total": 149 },
   "max_sim_entities_match": 600,
   "max_render_projectiles": 384,
   "max_player_selection": 200,
@@ -55,8 +57,8 @@
 ## 1. PRIORITY HIERARCHY & NON-NEGOTIABLE ARCHITECTURAL INVARIANTS
 
 ### Priority Hierarchy
-- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) C++20 determinism (`Fixed64` saturated `Mul/Div`, CLZ `Sqrt`, `Sin/Cos/Atan2`, enforced by the **3-part Zero-FP Gate**), zero-alloc double-buffered `ExtractRenderState` (`v4.1`), `TilePacked4B` parity, `targetSdk 36` + `16KB` ELF alignment, `2.5D` Orthographic Pixel (`Vulkan Mobile` + `GLES3` fallback) frame/VRAM/draw-call budgets (`<=140` DC / `<256 MB` VRAM Mid), collision-free Touch FSM, `CommandHeader (36B) + unit_ids[<=200]` Lockstep protocol, `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect, `CmdAttackGhostFootprint` fog gate, Fail-Closed `//go:build dev_mock_attestation`, `verifier_cpp` bounded Subprocess Pool, and `0` code stubs.
-- **`P1` — Full `v1.0` Gameplay & Content**: Data-driven `FactionRegistry` (`87` unit defs = `60` base + `18` `"extends"` variants + `9` exclusive prototypes; `45` structures; `3` Superweapons; `9` Doctrines; `9` Sub-Commanders; `3`-Tier General Powers), SAGE-style composable `Trait/Module` engine, full Tech Tree, `7x8` verified counter matrix, `4` official maps (Bridges, Hydro Dams, Naval), `4`-layer Adaptive AI, `ScenarioRunner` + `7` scenarios, `Protected <=24ch` `Opus 48 kHz` audio engine, and Ranked/Custom/LAN multiplayer.
+- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) C++20 determinism (`Fixed64` saturated `Mul/Div`, CLZ `Sqrt`, `Sin/Cos/Atan2`, enforced by the **3-part Zero-FP Gate**), zero-alloc double-buffered `ExtractRenderState` (`v4.2`), `TilePacked4B` parity, entity-center `[0,0,0]` socket tables, `targetSdk 36` + `16KB` ELF alignment, `2.5D` `30.00°` Dimetric Pixel (`Vulkan Mobile` + `GLES3` fallback) frame/VRAM/draw-call budgets (`<=140` DC / `<256 MB` VRAM Mid), collision-free Touch FSM, `CommandHeader (36B) + unit_ids[<=200]` Lockstep protocol, `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect, `CmdAttackGhostFootprint` fog gate, Fail-Closed `//go:build dev_mock_attestation`, `verifier_cpp` bounded Subprocess Pool, and `0` code stubs.
+- **`P1` — Full `v1.0` Gameplay & Content**: Data-driven `FactionRegistry` (`149/149` closed canonical entities = `87` faction units [`60` base + `18` `"extends"` variants + `9` exclusive prototypes] + `48` faction structures [`45` buildable + `3` HQs] + `14` neutral/sub-entities; `3` Superweapons; `9` Doctrines; `9` Sub-Commanders; `3`-Tier General Powers), SAGE-style composable `Trait/Module` engine, full Tech Tree, `7x8` verified counter matrix, `4` official maps (Bridges, Hydro Dams, Naval), `4`-layer Adaptive AI, `ScenarioRunner` + `7` scenarios, `Protected <=24ch` `Opus 48 kHz` audio engine, and Ranked/Custom/LAN multiplayer.
 - **`P2` — Secondary Polish & Tooling**: Touch Map Editor (`20`-step Undo/Redo), `2D` Tactical `Codex`, cosmetic Faction Mastery trims, and automated headless `2.5D` pixel-art baking tooling (`tools/pixel_bake_pipeline/`).
 
 ### 7 Absolute Architectural Invariants
@@ -80,13 +82,13 @@
    - Every map tile is packed into exactly **`4` bytes (`TilePacked4B`)** shared bit-for-bit between `core_sim/pathfinding/terrain_grid` and Godot's chunk terrain/water/bridge/flood generator.
 5. **SAGE-Style Composable `Trait/Module` Architecture (Zero Hardcoded Faction Switches)**:
    - Zero hardcoded faction `enum`/`switch` anywhere in `core_sim/`, `AI`, or `HUD`. Every unique faction mechanic (`Helion` beam cascade, `Arc-Rail` chain jump, `Breacher` self-detonation, `Chameleon` cloak, `Fireport`, `Salvage`, `TBM Tunnel`, `RadarSpoof`, `HoloDecoy`, `SubterraneanBurrow`, `DroneBaySpawner`, `SweepingBeam`, `StaggeredSalvo`, `SpawnLoiterers`, `CyberOverride`) is implemented as a faction-agnostic C++20 `Trait` configured solely via pure-integer JSON fields.
-6. **Zero Per-Unit Scene Nodes & Pre-Allocated 2.5D Pixel `MultiMesh` Buckets**:
+6. **Zero Per-Unit Scene Nodes & Match-Scoped Per-Atlas 2.5D Pixel `MultiMesh` Buckets**:
    - Never instantiate `Node3D` or `PhysicsServer3D` bodies for units, projectiles, or debris.
-   - Units, turrets, buildings, and projectiles render inside `Node3D` via **camera-aligned/orthographic `MultiMesh` pixel sprite quads** with true hardware **`Z-Buffer` depth testing** against 3D heightfield terrain, bridges, and flood water (eliminating 2D Y-sorting bugs across elevation tiers `0..3`, under-bridge ships, and `Low-Alt`/`High-Alt` aircraft).
-   - Push per-atlas float buffers via `RenderingServer::multimesh_set_buffer` using **fixed pre-allocated per-bucket capacities** (`Infantry = 256`, `VehicleHull = 192`, `VehicleTurret = 192`, `Air/Naval = 96`, `Building = 96`, `Projectiles = 384`), zero mid-match reallocations, updating `visible_instance_count` and `visible = (count > 0)`.
-7. **2-Layer Automated Pixel Art & Audio Pipeline (`AssetManifest` + Headless Voxel/Low-Poly Pre-Renderer)**:
-   - Layer 1 (Code-Ready Day-1): C++ `GreyboxPixelAtlasFactory` generates crisp, silhouette-distinct procedural pixel sprites (`Diffuse + Normal + TeamMask`) at unified scale (`24×24` infantry, `48×48`/`64×64` vehicles, `96×96`–`128×128` structures) with zero external art dependency.
-   - Layer 2 (Automated Studio-Grade Pixel Factory): `tools/pixel_bake_pipeline/` renders clean Voxel/Low-Poly 3D source models (or `sprite-stacking` inputs) headlessly from a locked orthographic isometric rig into unified `Texture Atlases` (`16`-dir Hull + `16/32`-dir Turret + `8`-dir Infantry + `1`-dir Building), outputting pixel-aligned **`Diffuse + Normal + TeamColorMask + Pivot JSON`** into `PAD` packs loaded via `data/asset_manifest.json` with **zero code modifications**.
+   - Units, turrets, buildings, neutral/sub-entities, and projectiles render inside `Node3D` via **camera-aligned/orthographic `MultiMesh` `1×1` pixel sprite quads** scaled per-instance in `Transform3D` basis using a **`FORMAT_RGBA8` 2-texel `FrameRect LUT`** (`2048×2` lossless `ImageTexture` = `16 KB`/atlas), with true hardware **`Z-Buffer` depth testing** against 3D heightfield terrain, bridges, and flood water.
+   - **Match-Scoped & Map-Scoped Atlas Bucketing (`1` `MultiMesh` per Loaded Atlas Pass)**: Every `MultiMeshInstance3D` binds `1` loaded atlas (`{faction}_units_atlas` [Hull pass `<=512` incl. `1..5` squad expansion + Z-biased Turret pass `<=192`], `{faction}_buildings_atlas <= 96`, map-scoped `{faction}_naval_atlas <= 64`, `map_neutral_props_atlas <= 128`, plus `Projectiles = 384`). **Unused factions in `1v1` (`33%` VRAM saved!) and all `*_naval_atlas` packs on dry maps are NEVER loaded into VRAM.** Zero mid-match reallocations; update `visible_instance_count` and `visible = (count > 0)`.
+7. **2-Layer Automated Pixel Art & Audio Pipeline (`AssetManifest` + `10`-Atlas Shelf-Packer)**:
+   - Layer 1 (Code-Ready Day-1): C++ `GreyboxPixelAtlasFactory` generates crisp, silhouette-distinct procedural pixel atlases (`Diffuse + Normal + Lossless Mask + FORMAT_RGBA8 FrameRect LUT`) at canonical `16 px = 1.0m` / `48×24 px` `2:1` tile scale (`24×24` infantry, `32×32` UAV/FPV/mines/crates, `48×48` light/amphib/`1×1` turret, `64×64` MBT/artillery/harvester/MCR/gunship/jet[`16×3` bank]/escort, `80×80` colossus/prototype/capital ship, and unclipped structures **`1×1 = 64×64`, `2×2 = 112×112`, `3×3 = 160×144`, `4×4 = 208×192` px**).
+   - Layer 2 (Automated Studio-Grade Pixel Factory): `tools/pixel_bake_pipeline/` reads `tools/pixel_bake_pipeline/bake_manifest.json` (kept **outside `data/`**) and cross-validates against `data/sockets_m02_tables.json` (authored in `M02a`), shelf-packing all `149` canonical entities (`2 px` padding) from a locked **`30.00°` (`3000 cdeg`) `2:1` dimetric orthographic rig** into **`10` logical atlases**. `Diffuse` & `Normal` import via Godot `res://` dual VRAM compression (`ASTC 4×4` primary + `ETC2` `GLES3` fallback), while `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) and `FrameRect LUT` remain **lossless `RGBA8`** so `Emissive` never bleeds into `TeamColor` across `4×4` compression blocks!
 
 ---
 
@@ -134,17 +136,26 @@
 
 ---
 
-## 3. `2.5D` ORTHOGRAPHIC PIXEL RENDERING, NORMAL LIGHTING, VFX & `PROTECTED <=24CH` AUDIO ENGINE
+## 3. `2.5D` ORTHOGRAPHIC PIXEL RENDERING, `10`-ATLAS BUDGET, NORMAL LIGHTING, VFX & `PROTECTED <=24CH` AUDIO ENGINE
 
-1. **Unified `2.5D` Pixel-Scale Standard & `MultiMesh` Atlas Shader**:
-   - **Locked Isometric Orthographic Camera (`45°` azimuth, `35.264°` / `30°` true-isometric pitch)** inside `Node3D` with smooth quantized zoom (`0.75x` Tactical Close, `1.0x` Standard Pixel-Crisp, `1.5x` Wide, `Strategic Zoom` transitioning cleanly to `MultiMesh` NATO Tactical Icons `100%/125%`). Optional `90°` discrete snap-rotation (if enabled, selects from pre-baked `16`-dir / `4`-dir building sprites).
-   - **Pixel-Per-Unit Lock (`Nearest-Neighbor`, Zero Mixels)**: All source sprites bake at a single canonical texel density (`16 px = 1.0 World Meter`; `Tile = 48×24` or `64×32` screen-projected pixels): Infantry Squad member `24×24`, Light/MBT `48×48`–`64×64`, Colossus/Ship `80×80`, Structures `96×96`–`128×128`. Unload `Map-Scoped` Naval atlases on dry maps.
-   - **Hull + Turret Separation**: Turreted vehicles draw as `2` tightly Z-biased sprite quads (`Hull` `16` dirs + `Turret` `16` or `32` dirs anchored via exact baked pixel `pivot_offset` per angle in `asset_manifest.json`). Infantry draw as `8`-dir animated sprite sheets (`4` clips: `Idle, Sprint, Fire, KneelProne`, `4–6` frames each — **zero `RGBA16F VAT`**). Buildings draw as `1` base sprite + optional lightweight animated overlay quad (spinning radar dish / blinking beacon / Overcharge glow).
-   - **`INSTANCE_CUSTOM` Packing (Pixel Sprite Shader)**:
-     - `R` = Packed Atlas Frame Index (`dir_idx * frame_count + anim_frame`), `G` = Emissive/Overcharge/Recoil Offset, `B` = `StealthAlpha` / `FrozenGhost` flag (`freeze anim_frame` on Frozen Ghosts for Zero-FoW-Leak!), `A` = `Y-Clip Build Scaffold` (`0..1`) + `EMP`/`TotalBlackout` state.
-     - **`Total Blackout` (`0` power or `350t` Infiltrator blackout) & `EMP` Visuals**: Energy/turret sprites switch to powered-down frame (`barrel_droop` frame or `-15°` turret tilt offset + dark emissive + blue electric spark overlay); partial **`Low Power`** dims emissive channel `50%` without power-down frame.
-   - **`INSTANCE_COLOR`**: `RGB = Local TeamColor` (**Okabe-Ito** or High-Contrast) applied strictly through the `TeamColorMask` channel so armor shading stays crisp; `A = Damage (<50%/<25%) & Hit-Flash`.
-   - **Real-Time Dynamic Pixel Lighting (`Normal Maps`)**: Every sprite atlas pairs `Diffuse` with a tangent/screen-space **`Normal Map`** and **`Emissive/TeamMask`** packed texture. Explosions, muzzle flashes, headlights, and day/dusk/night directional light dynamically illuminate tank bevels and building roofs at `60 FPS` with `Nearest-Neighbor` crispness.
+1. **Unified `2:1` Dimetric Pixel-Scale Standard, `10`-Atlas Layout & `FORMAT_RGBA8` `FrameRect LUT` Shader**:
+   - **Locked True `2:1` Dimetric Orthographic Camera (`45.00°` azimuth / `4500 cdeg`, `30.00°` pitch / `3000 cdeg`)** inside `Node3D` — producing razor-sharp `2px:1px` pixel-art diagonals (unlike `35.264°` `1.732:1` which stair-steps diagonals!), with smooth quantized zoom (`0.75x` Tactical Close, `1.0x` Standard Pixel-Crisp, `1.5x` Wide, `Strategic Zoom` transitioning cleanly to `MultiMesh` NATO Tactical Icons `100%/125%`) and optional `90°` discrete snap-rotation (`4`-dir building sprites if baked, else `1`-dir fallback).
+   - **Unclipped Canonical Frame Dimensions (`16 px = 1.0m`, `Tile = 48×24 px` Base / `64×32 px` Optional HD, `Nearest-Neighbor`, Zero Mixels)**:
+     - *Units & Sub-Entities*: Infantry `[24×24]` (`8` dirs × `4` clips × `4` frames = `128` frames, **zero `RGBA16F VAT`**); UAV/FPV/Mines/Crates/Warheads `[32×32]`; Light Vehicles/Amphib/`1×1` Turrets `[48×48]`; MBT/Artillery/Harvester/MCR/Gunship/Strike Jet (`16` dirs × `3` roll-bank states `flat/left/right` driven by `RenderEntityPacked::roll_cdeg`)/Dropship/Naval Escort `[64×64]`; Tier-3 Colossus/Exclusive Prototype/Capital Ship `[80×80]`.
+     - *Structures (Unclipped `2:1` Footprint + Roof Height)*: `1×1 = [64×64]`, `2×2 = [112×112]`, `3×3 = [160×144]`, `4×4 = [208×192]` px (`1` base dir + `4` damage states + optional lightweight animated overlay quad; `16`-dir separated turret + `barrel_droop` frame on defensive turrets).
+   - **`10`-Atlas Shelf-Packing (`2 px` Padding) & Dual-Import / Lossless-Mask VRAM Budget**:
+     - Logical atlases: `{atc,vid,hfs}_buildings_atlas` (`2048×1024`), `{atc,vid,hfs}_units_atlas` (`2048×2048`), **Map-Scoped** `{atc,vid,hfs}_naval_atlas` (`2048×1024`, unloaded on dry maps), and `map_neutral_props_atlas` (`2048×1024`). **Match-Scoped Faction Rule**: Only atlases for factions active in the match load into VRAM (`1v1` skips the 3rd faction entirely!).
+     - **Dual `res://` Import + Lossless Mask Protection**: `Diffuse` and `Normal` textures use Godot `res://` dual VRAM compression (`ASTC 4×4` = `1 B/px` on `Vulkan Mobile` + `ETC2` fallback on `GLES3`/emulators — never raw ASTC-only `.ktx2` paths!). `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) stays **lossless `RGBA8`** (or uncompressed `R8G8`+`R8G8`) to guarantee zero `4×4` block bleed between `Emissive` and `TeamColor` and preserve `1px` dark outlines (`#12161E`). Even with all `3` factions + Naval loaded (`26` Megapixels across `10` atlases), total atlas VRAM is **`~84–130 MB`** (`~56–88 MB` in typical `1v1` / dry matches), leaving **`>125–190 MB`** headroom under the `256 MB` Mid-Tier cap!
+   - **Shelf-Packed `FORMAT_RGBA8` 2-Texel `FrameRect LUT` (`2048×2` Lossless `ImageTexture` = `16 KB`/Atlas)**:
+     - Because `Godot 4.4.1` `Image` supports `FORMAT_RGBA8` (and not `RGBA16UI` on `GLES3`), mixed-size shelf-packed frames (`24×24` up to `208×192`) resolve UVs & pivots in `vertex()`/`fragment()` via `texelFetch(lut_tex, ivec2(frame_idx, row), 0)` (`int(round(c * 255.0))`):
+       - `row = 0`: `(x_lo, x_hi, y_lo, y_hi)` -> `atlas_xy_px = ivec2(r + g * 256, b + a * 256)`.
+       - `row = 1`: `(w_px, h_px, pivot_x + 128, pivot_y + 128)` -> `frame_wh_px = ivec2(r, g)`, `pivot_offset_px = ivec2(b - 128, a - 128)`.
+   - **Hull + Turret Separation & `INSTANCE_CUSTOM` / `INSTANCE_COLOR`**:
+     - Turreted vehicles/defenses draw as `2` tightly Z-biased sprite quads (`Hull` `16` dirs + `Turret` `16` or `32` dirs anchored via exact `pivot_offset_px` from `FrameRect LUT`).
+     - `INSTANCE_CUSTOM` (forwarded from `vertex()` via `varying flat vec4 v_custom`): `R = frame_idx` in `FrameRect LUT`, `G = Emissive/Overcharge/Recoil Offset`, `B = StealthAlpha / FrozenGhost` (`freeze anim_frame` on Frozen Ghosts for Zero-FoW-Leak; `2×2`/`4×4` Bayer dither stipple against `ALPHA_SCISSOR_THRESHOLD` for `CloakedFriendly`), `A = Y-Clip Build Scaffold (0..1) + EMP/TotalBlackout`.
+     - **`Total Blackout` (`Bit4`) & `EMP` (`Bit2`)**: Switch to powered-down `barrel_droop` frame (`-1500 cdeg` + dark emissive + blue spark); partial **`Low Power` (`Bit3`)** dims emissive `50%` (`5000 bps`) without drooping.
+     - `INSTANCE_COLOR`: `RGB = Local TeamColor` (**Okabe-Ito** or High-Contrast) applied strictly via `Mask.r`; `A = Damage (<50%/<25%) & Hit-Flash`.
+   - **Real-Time Dynamic Pixel Lighting (`Normal Maps`)**: Tangent/screen-aligned nearest-neighbor `Normal Map` dynamically lights tank bevels and roofs from explosions, muzzle flashes, headlights, and day/dusk/night directional light at `60 FPS`.
 
 2. **Mandatory Visual Systems (Zero Ambiguity)**:
    - **Double-Buffered `60 FPS` Fog of War**: `sim_bridge_gdext` packs local `SensorGrid4Hz` (`0=Shroud, 128=Explored, 255=Visual`) into `256×256` `R8` textures (`fow_prev`, `fow_curr`) uploaded at `4–5 Hz` and temporally interpolated (`mix(prev, curr, fow_lerp)`) across terrain, water, buildings, units, and decals.
@@ -186,9 +197,31 @@
    - **Victory / Defeat**: Eliminated upon `0` `vital_entity` structures/MCRs (or `0` structures + `<$2,500` / no `War Factory`) or `Surrender`. Anti-hide: `0` completed structures for `90s` (`1,800t`) reveals all remaining entities globally.
    - **Friendly Fire**: `0%` direct weapons; `25%` allied splash on `Artillery_HE_Siege` / `Thermobaric_Hazmat`; `50%` self-damage on Superweapons / `SelfDetonate` / `Overcharge`.
 
+6. **Canonical Entity-Center `[0, 0, 0]` Socket Tables (`data/sockets_m02_tables.json` — Authored in `M02a`, Verified in `M09a`)**:
+   - **Coordinate Law (Zero Corner-vs-Center Mixups!)**: Every socket offset (`_cm`, pure integers; `1 Voxel = 10 cm` in `M09a` bake tools) across ALL structures and vehicles is measured strictly relative to the **Entity Footprint Center `[0, 0, 0]`** (`+Y` = front/south exit apron, `+X` = east, `+Z` = height above ground). `M02a` writes `data/sockets_m02_tables.json` from the tables below; `M09a`'s `tools/pixel_bake_pipeline/bake_manifest.json` reads and verifies `100%` parity against `M02a`.
+   - **A. Supply Refinery (`3×3` = `900×900 cm`, bounds `[-450..+450]`) & `3`-Slot Supply Nodes (`1×1` = `300×300 cm`)**:
+     - *Refinery (`{atc,vid,hfs}_supply_refinery`)*: `apron_rvo_zone_cm: min=[-450, 300, 0], max=[450, 800, 0], harvester_rvo_mass=6`, FIFO queue, `facing_cdeg=0`:
+       - `bay_0` (West): `queue_staging=[-200, 670, 0]`, `approach=[-200, 490, 0]`, `dock_slot=[-200, 250, 20]`, `exit=[-310, 610, 0]`, `crane=[-200, 130, 340]`.
+       - `bay_1` (East): `queue_staging=[200, 670, 0]`, `approach=[200, 490, 0]`, `dock_slot=[200, 250, 20]`, `exit=[310, 610, 0]`, `crane=[200, 130, 340]`.
+     - *Supply Nodes (`neutral_ore_standard`, `neutral_ore_rich`, `80t` gather / `$600`)*: `slot_0: pos=[0, 210, 0], approach=[0, 350, 0]`; `slot_1: pos=[210, 0, 0], approach=[350, 0, 0]`; `slot_2: pos=[-210, 0, 0], approach=[-350, 0, 0]`.
+   - **B. TBM Tunnel, Garrison, Transports & Factory/Barracks/Shipyard Rollouts (Center-Origin `_cm`)**:
+     - `tunnel_network_node` (**`hfs_tbm_tunnel_hub` ONLY** — `2×2`, bounds `[-300..+300]`; `hfs_strategy_center` is NOT a tunnel mouth): `portal_center=[0, 0, 40]`, `emerge_clip_z=40`, `exit_primary=[0, 380, 0]`, `exit_fallback_arc=[[-180,360,0], [180,360,0], [-380,140,0], [380,140,0], [0,-380,0]]`, `fireports=[[0,240,140], [240,0,140], [0,-240,140], [-240,0,140]]`, `pocket_cap=12`, `exit_throttle_ticks=12`, `forward_drill_ticks=280`, `min_enemy_hq_dist_cm=3000`.
+     - `garrison_fireports` (`{atc,vid}_garrison_bunker`, `civ_garrison_2x2` `[-300..+300]`; `1.5x` scaled on `civ_garrison_3x3`): `exit_primary=[0, 380, 0]`, `exit_fallback_arc=[[-160,380,0], [160,380,0], [380,0,0], [-380,0,0]]`, `fireports=[[0,260,180], [260,0,180], [0,-260,180], [-260,0,180], [180,180,180], [-180,180,180]]`, `flag_socket=[0, 0, 360]`.
+     - `transport_fireport_2` (`IFVs`): `exit_primary=[0, -260, 0]`, `exit_fallback_arc=[[-180,-220,0], [180,-220,0]]`, `fireports=[[-100,80,140], [100,80,140]]`. `transport_fireport_1` (`Amphib Hover`): `fireports=[[0,80,140]]`.
+     - `war_factory_rollout` (`3×3`, `[-450..+450]`): `rollout_origin=[0, 0, 20]`, `exit_primary=[0, 530, 0]`, `exit_fallback_arc=[[-210,530,0], [210,530,0], [0,690,0]]`, `repair_aura_radius_cm=900`.
+     - `barracks_spawn` (`2×2`, `[-300..+300]`): `exit_primary=[0, 380, 0]`, `exit_fallback_arc=[[-160,380,0], [160,380,0], [0,520,0]]`.
+     - `shipyard_slipway` (`4×4`, `[-600..+600]`): `slipway_origin=[0, -40, 0]`, `exit_primary=[0, 680, 0]`, `exit_fallback_arc=[[-240,680,0], [240,680,0]]`, `repair_aura_radius_cm=900`.
+   - **C. `4`-Pad Tactical Airfield FSM (`4×4` = `1200×1200 cm`, bounds `[-600..+600]`, Full-Length Longitudinal Runways)**:
+     - Twin longitudinal runways at `x = -260` (West) and `x = +260` (East) terminating at `y = +540, z = 220`, `heading_cdeg = 18000` (giving ALL 4 pads `720–960 cm` forward takeoff roll with zero backward taxi oscillation!):
+       - `pad_0` (Rear-West): `park=[-440, -340, 40]`, `rearm=[-540, -340, 100]`, `taxi_entry=[-260, -420, 40]`, `runway_start=[-260, -420, 40]`, `runway_end=[-260, 540, 220]`.
+       - `pad_1` (Rear-East): `park=[440, -340, 40]`, `rearm=[540, -340, 100]`, `taxi_entry=[260, -420, 40]`, `runway_start=[260, -420, 40]`, `runway_end=[260, 540, 220]`.
+       - `pad_2` (Mid-West): `park=[-440, -60, 40]`, `rearm=[-540, -60, 100]`, `taxi_entry=[-260, -180, 40]`, `runway_start=[-260, -180, 40]`, `runway_end=[-260, 540, 220]`.
+       - `pad_3` (Mid-East): `park=[440, -60, 40]`, `rearm=[540, -60, 100]`, `taxi_entry=[260, -180, 40]`, `runway_start=[260, -180, 40]`, `runway_end=[260, 540, 220]`.
+     - Constants: `sequential_takeoff_stagger_ticks=12`, `orphan_loiter_radius_cm=1350`, `air_repair_aura_radius_cm=900`, `radar_tower_cm=[0, -460, 460]`, `low_alt_cruise_z_cm=450`, `high_alt_cruise_z_cm=900`.
+
 ---
 
-## 5. COMPLETE `7x8` MATRIX, TECH TREE & CLOSED `87/87` UNIT BLUEPRINT
+## 5. COMPLETE `7x8` MATRIX, TECH TREE & CLOSED `149/149` ENTITY BLUEPRINT (`87` UNITS + `48` STRUCTURES + `14` NEUTRAL/SUB)
 
 ### Verified Pure-Integer `data/balance_matrix.json`
 ```json
@@ -282,11 +315,49 @@
 | `hfs_nyx_ew_chameleon` | `hfs_eclipse_holo_tank` | WarFactory | `$2,250` / `1,300` / `8.4 m/s` | W1: `AT_Kinetic_AP` rail cannon; W2: `AutoCannon_CIWS`; `CloakRule(<=50%)` + `HoloDecoy(2, 200t)` |
 | `hfs_kestrel_breach_hazmat` | `hfs_scourge_rocket_crawler` | WarFactory | `$2,450` / `1,650` / `5.8 m/s` | W1: `21t` `6`-rocket `Thermobaric_Hazmat` (`HazmatZone(180t)`, `ClearsCover`); W2: `Flak_SAM_AA`; `Salvage` |
 
-### Structures (`14/15` × `3`), `3` Superweapons (w/ Explicit Counterplay), `9` Doctrines & General Powers
-- **Structures**: *`Base & Tech`* (1) Power, (2) `supply_refinery`, (3) `infantry_barracks`, (4) `war_factory` [Ground Repair Aura], (5) `drone_ew_hub`, (6) `tactical_airfield` [`4` Pads + Air Repair Aura], (7) `strategy_center`, (8) Late-Econ [`Max 3`], (9) `Map-Scoped` `naval_shipyard` [Naval Repair Aura]. *`Defenses & Strategic`* (10) Garrison Bunker / `hfs_tbm_tunnel_hub`, (11) Anti-Armor Turret, (12) Point-Defense (`CIWS`), (13) `sam_emcon_site`, (14) Tactical Dome (`Shroud` / `Bastion` / `Chameleon Spoof`), (15) **Superweapon (`Limit 1`, `$4,500`, `240s`, `<=45%` mitigation)**:
+### Part D — `48` Canonical Faction Structures (`45` Buildable `15 × 3` + `3` Command HQs from `MCR`)
+| # | Role (`UI Tab`) | Tiles | Frame (`px`) | `ATC` | `VID` | `HFS` | Key Notes / Sockets |
+| :-: | :--- | :-: | :-: | :--- | :--- | :--- | :--- |
+| 01 | Command HQ *(from MCR)* | `4×4` | `208×192` | `atc_command_hq` | `vid_command_hq` | `hfs_command_hq` | `build_radius = 12t`, `VitalEntity` |
+| 02 | Power Plant (`Base`) | `2×2` | `112×112` | `atc_fusion_plant` | `vid_reactor_core` | `hfs_modular_generator` | `+100` Power (`+135` `Overcharge`) |
+| 03 | Supply Refinery (`Base`) | `3×3` | `160×144` | `atc_supply_refinery` | `vid_supply_refinery` | `hfs_supply_refinery` | `2` Dock Bays (§4.6.A), `build_radius = 5t` |
+| 04 | Infantry Barracks (`Base`) | `2×2` | `112×112` | `atc_infantry_barracks` | `vid_infantry_barracks` | `hfs_infantry_barracks` | `barracks_spawn` (§4.6.B), `build_radius = 5t` |
+| 05 | War Factory (`Base`) | `3×3` | `160×144` | `atc_war_factory` | `vid_war_factory` | `hfs_war_factory` | `war_factory_rollout`, Ground Repair `900cm` |
+| 06 | Drone / EW Hub (`Base`) | `2×2` | `112×112` | `atc_drone_ew_hub` | `vid_drone_ew_hub` | `hfs_drone_ew_hub` | Tier-2 unlock, spinning radar overlay |
+| 07 | Tactical Airfield (`Base`) | `4×4` | `208×192` | `atc_tactical_airfield` | `vid_tactical_airfield` | `hfs_tactical_airfield` | `4` Pads (§4.6.C), Air Repair `900cm` |
+| 08 | Strategy Center (`Base`) | `3×3` | `160×144` | `atc_strategy_center` | `vid_strategy_center` | `hfs_strategy_center` | Tier-3 & Doctrines unlock |
+| 09 | Late-Econ `[Max 3]` (`Base`) | `2×2` | `112×112` | `atc_orbital_uplink` | `vid_industrial_foundry` | `hfs_smelting_exchange` | `$25/s` (`-50%` LowPower / `-60%` Blackout) |
+| 10 | Naval Shipyard *(`Water`)* | `4×4` | `208×192` | `atc_naval_shipyard` | `vid_naval_shipyard` | `hfs_naval_shipyard` | `*_naval_atlas`, `shipyard_slipway` |
+| 11 | Bunker / TBM Tunnel (`Def`) | `2×2` | `112×112` | `atc_garrison_bunker` | `vid_garrison_bunker` | `hfs_tbm_tunnel_hub` | `ATC/VID`: `2` squads; `HFS`: `12`-slot Tunnel |
+| 12 | Anti-Armor Turret (`Def`) | `2×2` | `112×112` | `atc_rail_pillbox` | `vid_cannon_casemate` | `hfs_atgm_pillbox` | `16`-dir turret + `TotalBlackout` droop |
+| 13 | Point-Defense CIWS (`Def`) | `1×1` | `64×64` | `atc_laser_ciws_turret` | `vid_autocannon_bunker` | `hfs_ciws_flak_turret` | `Low-Alt` hulls + `High-Alt` ordnance intercept |
+| 14 | SAM EMCON Site (`Def`) | `2×2` | `112×112` | `atc_sam_emcon_site` | `vid_sam_emcon_site` | `hfs_sam_emcon_site` | `Low+High` airframes, `EMCON` toggle |
+| 15 | Tactical Dome (`Def`) | `2×2` | `112×112` | `atc_shroud_dome` | `vid_bastion_curtain_node` | `hfs_chameleon_spoof_dome` | Shuts off on `Low Power` & `Total Blackout` |
+| 16 | Superweapon `[L1]` (`Def`) | `4×4` | `208×192` | `atc_solaris_orbital_lance` | `vid_tremor_siege_salvo` | `hfs_eclipse_tectonic_swarm` | `$4,500`, `240s`, `-150` Power, `<=45%` mitigation |
+
+### Part E — `14` Canonical Neutral & Spawned Sub-Entities (`map_neutral_props_atlas` / Faction Unit Atlases — `0` Entity Slots Wasted on Static `TilePacked4B` Rubble)
+| # | Canonical ID | Tiles / Frame (`px`) | Atlas Scope | Simulation & Combat Role |
+| :-: | :--- | :-: | :--- | :--- |
+| 01 | `neutral_ore_standard` | `1×1` / `64×64` | `map_neutral_props_atlas` | `Home ($36k)` / `Natural ($30k)` supply node (`3` gather slots, §4.6.A) |
+| 02 | `neutral_ore_rich` | `1×1` / `64×64` | `map_neutral_props_atlas` | `Contested Rich ($45k, +25% gather)` supply node (`3` gather slots) |
+| 03 | `tech_oil_derrick` | `2×2` / `112×112` | `map_neutral_props_atlas` | Capturable neutral economy structure (`$20/s`) |
+| 04 | `tech_data_uplink` | `2×2` / `112×112` | `map_neutral_props_atlas` | Capturable neutral sensor/telemetry relay |
+| 05 | `neutral_bridge_span` | `2×2` seg / `112×112` | `map_neutral_props_atlas` | Destructible bridge span (`2,500 HP`) & Engineer repair target (`$500/12s`) |
+| 06 | `neutral_hydro_dam` | `4×2` / `208×192` | `map_neutral_props_atlas` | Breachable hydro dam triggering deterministic `240t` `BFS` flood wave |
+| 07 | `civ_garrison_2x2` | `2×2` / `112×112` | `map_neutral_props_atlas` | Civilian building (`3` squads garrison, `5000 bps` cover DR, `ClearsCover` vulnerable) |
+| 08 | `civ_garrison_3x3` | `3×3` / `160×144` | `map_neutral_props_atlas` | Urban civilian block (`3` squads garrison, `1.5x` scaled fireports) |
+| 09 | `sub_salvage_crate` | `—` / `32×32` | `map_neutral_props_atlas` | Vehicle wreck drop collected by `HFS` units for cash & tier plating |
+| 10 | `sub_pegasus_micro_drone` | `—` / `32×32` (`16`-dir) | `atc_units_atlas` | Autonomous micro-drone spawned by `atc_pegasus_drone_carrier` |
+| 11 | `sub_eclipse_holo_decoy` | `—` / `64×64` (`16`-dir) | `hfs_units_atlas` | Zero-damage targetable tank illusion (`200t`) from `hfs_eclipse_holo_tank` |
+| 12 | `sub_eclipse_loiter_warhead` | `—` / `32×32` (`16`-dir) | `hfs_units_atlas` | Targetable loitering SW warhead (`CIWS`/`EMP` interceptable up to `-45%`) |
+| 13 | `sub_cluster_mine` | `—` / `32×32` | `map_neutral_props_atlas` | Stealthed mine for `VID Cluster_Mine_Drop` & `Perimeter_Minefield` upgrade |
+| 14 | `sub_airborne_dropship` | `—` / `80×80` (`16`-dir) | `atc_units_atlas` | `High-Alt` targetable transport aircraft for `ATC HighAlt_Airborne_Drop` |
+
+### Superweapons, `BuildingTag` Infiltration, `9` Doctrines & `3`-Tier General Powers
+- **Superweapons (`Limit 1`, `$4,500`, `240s`, `<=45%` mitigation)**:
   - `ATC` **`atc_solaris_orbital_lance`**: `SweepingBeam` (`3.0s`, `6t` line, `2,200` `Helion_Arc_Energy` + `70t` `EMP`; `Bastion/Shroud` domes attenuate DPS `-40%`).
   - `VID` **`vid_tremor_siege_salvo`**: `StaggeredSalvo` (`3` cruise warheads, `8t` radius, `2,400` `Artillery_HE_Siege` + `240t` `HazmatZone`; `CIWS/SAM` intercepts up to `1` warhead = `-33%`).
-  - `HFS` **`hfs_eclipse_tectonic_swarm`**: `SpawnLoiterers` (seismic breach + `12` loitering warheads, `7t` radius, `2,100` mixed dmg + `80t` `EMP`; `CIWS/EMP` shoots down warheads up to `-45%`).
+  - `HFS` **`hfs_eclipse_tectonic_swarm`**: `SpawnLoiterers` (seismic breach + `12` `sub_eclipse_loiter_warhead` entities, `7t` radius, `2,100` mixed dmg + `80t` `EMP`; `CIWS/EMP` shoots down warheads up to `-45%`).
 - **`BuildingTag` Infiltration**: `Power` -> `Total Blackout` (`350t`, `-15°` droop); `Refinery` -> `25%` cash steal (`$2,000` cap); `Superweapon` -> `-90s` (`1,800t`) rewind; `Production` -> `+1` Veteran rank (`120s`); `StrategyCenter` -> `20s` full reveal + XP.
 - **`9` Doctrines (`Pick 1`, `$1,200`, `600t`)**: `ATC` (`Optic_Overdrive`, `Drone_Mesh_Link`, `Rapid_Airlift`), `VID` (`Reactive_Glacis`, `Siege_Calibration`, `Grid_Overclock`), `HFS` (`Subterranean_Logistics`, `Scrap_Metallurgy`, `Ghost_Frequency`).
 - **`3`-Tier Commander XP Powers (`Max 5 XP`, live `Visual`/`UAV` required)**: T1 (`1 pt`, `1,800t`): `Tactical_Recon_Sweep`, `Field_Repair_Drones`; T2 (`2 pts`, `3,000t`): `ATC Precision_Glide_Strike`, `VID Cluster_Mine_Drop`, `HFS Tunnel_Ambush_Pod`; T3 (`2 pts`, `4,200t`): `ATC HighAlt_Airborne_Drop`, `VID Bastion_Overdrive_Surge`, `HFS EMP_Swarm_Overload`.
@@ -460,7 +531,7 @@ struct LockstepCommandView {
     std::span<const uint32_t> unit_ids{};
 };
 
-// --- 4. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction (v4.1) ---
+// --- 4. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction (v4.2) ---
 struct RenderEntityPacked {
     uint32_t entity_id{};
     uint16_t archetype_bucket_id{};
@@ -575,8 +646,8 @@ public:
 ```text
 RTSGame/
 ├── README.md                       # Quickstart & 3-Wave / 18-Sub-Session Execution Index
-├── AGENTS.md                       # Agent Constitution (v4.1 Non-Negotiable Rules & Commit Discipline)
-├── docs/SPEC.md                    # This normative v4.1 Specification
+├── AGENTS.md                       # Agent Constitution (v4.2 Non-Negotiable Rules & Commit Discipline)
+├── docs/SPEC.md                    # This normative v4.2 Specification
 ├── prompts/M01..M10_*.md           # 10 milestone execution prompts (3 Waves / 18 Sub-Sessions)
 ├── scripts/preflight_env.sh        # Checks CMake, Clang/GCC, objdump, clang-tidy, Godot, optional NDK/Go/Docker
 ├── CMakeLists.txt                  # core_sim_third_party, core_sim (-mgeneral-regs-only), sim_bridge_gdext, verifier_cpp, core_sim_tests
@@ -585,13 +656,13 @@ RTSGame/
 ├── core_sim/                       # Pure C++20 simulation (math, data, traits, world, pathfinding, combat, ai, scenario, serialization)
 ├── core_sim_tests/                 # GoogleTest suite (Fixed64, Save/Reload, Zero-Alloc, Signature Traits, BFS fairness, 2-Tier AI-vs-AI)
 ├── verifier_cpp/                   # Headless C++20 arbitration CLI (invoked as bounded subprocess by Go)
-├── sim_bridge_gdext/               # godot-cpp 4.4.1-stable GDExtension (Zero-alloc ExtractRenderState, 2.5D Pixel MultiMesh, FoW, GreyboxPixelAtlasFactory)
+├── sim_bridge_gdext/               # godot-cpp 4.4.1-stable GDExtension (Zero-alloc ExtractRenderState, Match-Scoped 2.5D Pixel MultiMesh + FORMAT_RGBA8 LUT, FoW, GreyboxPixelAtlasFactory)
 ├── android_plugin_kotlin/          # Godot v2 Kotlin Android Plugin (.aar: Thermal SDK>=29 + Play Integrity)
-├── godot_client/                   # Godot 4.4.1-stable 2.5D Orthographic project (Vulkan Mobile + GLES3 fallback, Thin GDScript UI, IMatchTransport, APK/PAD config)
-├── data/                           # asset_manifest.json, balance_matrix.json, factions/{atc,vid,hfs}.json, 4 maps, 7 scenarios, i18n
+├── godot_client/                   # Godot 4.4.1-stable 2.5D 30° Dimetric project (Vulkan Mobile + GLES3 fallback, res:// ASTC+ETC2 / Lossless Mask, Thin GDScript UI)
+├── data/                           # asset_manifest.json, sockets_m02_tables.json (M02a), balance_matrix.json, factions/{atc,vid,hfs}.json, 4 maps, 7 scenarios, i18n
 ├── relay_server_go/                # Go WSS/TLS 1.3 (10Hz, HashCheckpoint reconnect, subprocess verifier pool, Fail-Closed Integrity)
 ├── supabase/                       # local_supabase_auth_shim.sql + migrations/*.sql (RLS, server-only ELO, UGC, Account Deletion)
-└── tools/                          # validate_ruleset.py, check_determinism_ast.py, pixel_bake_pipeline/ (Voxel/Low-Poly & Sprite-Stack -> Diffuse+Normal+TeamMask+Pivot JSON)
+└── tools/                          # validate_ruleset.py, check_determinism_ast.py, pixel_bake_pipeline/ (bake_manifest.json + 10-Atlas Shelf-Packer + FORMAT_RGBA8 FrameRect LUT)
 ```
 
 ### 2-Tier CI `AI-vs-AI` Balance Gate (`M07`)

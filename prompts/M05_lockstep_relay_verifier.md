@@ -1,7 +1,7 @@
 # MILESTONE 05 (`P0`) — `10 Hz` Lockstep `IMatchTransport`, `relay_server_go/`, `HashCheckpoint` Reconnect & Isolated `verifier_cpp`
 
 > **Wave 3 — Milestone `M05` (Runs AFTER `M09c`, proving full single-player game before multiplayer infrastructure)**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 1, 7, 8) and inspect `core_sim/serialization/` and `sim_bridge_gdext/` before editing.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 1, 7, 8) and inspect `core_sim/serialization/` and `sim_bridge_gdext/` before editing.
 
 ## 1. Role & Goal
 Build the complete hardened Lockstep multiplayer stack: unified 3-mode `IMatchTransport` (`LocalLoopback` / `LanDirect` / `WssRelay`), Go relay/matchmaking server (`relay_server_go/` with `WSS/TLS 1.3 TCP_NODELAY`, `2 MB` buffers, `32 KB` `SNAPSHOT_CHUNK`, **`HashCheckpoint`-verified tamper-proof reconnect**, Fail-Closed `//go:build dev_mock_attestation`), standalone C++20 `verifier_cpp/` invoked strictly as a **`RLIMIT_CPU/AS`-bounded Subprocess Pool (zero `cgo`)** with `NO_CONTEST` bug-safety, and local `docker-compose.yml` (`postgres:16-alpine` + `local_supabase_auth_shim.sql`).

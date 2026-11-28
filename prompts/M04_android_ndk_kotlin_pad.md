@@ -1,7 +1,7 @@
 # MILESTONE 04 (`P0`) — Android `targetSdk 36` (`16KB` ELF), Kotlin Plugin, `PAD <= 940 MB` & Real-Device Sanity Gate
 
 > **Wave 1 — Milestone `M04` (+ Mandatory 15-Minute Real-Phone Gate)**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 0, 1, 2, 3, 9) and inspect `sim_bridge_gdext/`, `godot_client/`, and `.github/workflows/ci.yml` before editing.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 0, 1, 2, 3, 9) and inspect `sim_bridge_gdext/`, `godot_client/`, and `.github/workflows/ci.yml` before editing.
 
 ## 1. Role & Goal
 Establish the full Android `arm64-v8a` phone & emulator pipeline (`targetSdk 36`, `minSdk 26`, `appCategory="game"`, `16KB` ELF page alignment via `NDK r28b+`, **`Vulkan Mobile` primary + automatic `GLES3` fallback**), implement the official Godot v2 Kotlin Android Plugin (`android_plugin_kotlin/`) with Thermal API & Play Integrity (with clean Desktop/quick-export fallback), ship **BOTH** (a) **direct `.apk` export + `adb install`** for rapid real-phone / emulator testing (supporting `arm64-v8a` + optional `x86_64` debug ABI for `x86_64` emulators) AND (b) **Google Play Asset Delivery (`PAD` `.aab`)** (`Base <= 160 MB`, `install-time` packs `<= 500 MB`, total **`<= 940 MB`**), wire automated verification in `.github/workflows/ci.yml`, and execute the mandatory **15-Minute Real-Device Android Sanity Gate** before expanding into Wave 2 & Wave 3.

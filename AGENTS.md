@@ -1,39 +1,41 @@
-# AGENTS.md — IRON HORIZON: TACTICAL COMMAND (`v4.1` Engineering Constitution)
+# AGENTS.md — IRON HORIZON: TACTICAL COMMAND (`v4.2` Engineering Constitution)
 
-> **Normative Source of Truth**: Read [docs/SPEC.md](docs/SPEC.md) (`v4.1`) completely before creating or modifying code. Every rule below is **non-negotiable** across all `3` Waves and `18` Sub-Sessions.
+> **Normative Source of Truth**: Read [docs/SPEC.md](docs/SPEC.md) (`v4.2`) completely before creating or modifying code. Every rule below is **non-negotiable** across all `3` Waves and `18` Sub-Sessions.
 
 ---
 
 ## 1. Strict Layer Isolation
 - **`core_sim/`**: Pure C++20 static library. **ZERO Godot headers, ZERO OS/filesystem/network I/O, ZERO global mutable state.**
   - Only permitted third-party dependencies: audited vendored **`third_party/lz4/`** and **`third_party/xxhash/`**, isolated into a separate CMake static library **`core_sim_third_party`**.
-- **`sim_bridge_gdext/`**: Official pinned `godot-cpp` (`godot-4.4.1-stable`) GDExtension. Never holds raw pointers into `core_sim` ECS internals; communicates strictly through `ISimulationWorld` and pre-allocated double-buffered `RenderFrameBuffer` (`v4.1`).
+- **`sim_bridge_gdext/`**: Official pinned `godot-cpp` (`godot-4.4.1-stable`) GDExtension. Never holds raw pointers into `core_sim` ECS internals; communicates strictly through `ISimulationWorld` and pre-allocated double-buffered `RenderFrameBuffer` (`v4.2`).
 - **`godot_client/`**: Thin `GDScript` UI, Menus, Lobby HTTP/WS glue, Android Plugin singleton calls, Camera/Touch FSM. **`0` per-unit `GDScript` loops.**
 
-## 2. 3-Part Zero-FP Determinism Gate (`core_sim/`)
+## 2. 3-Part Zero-FP Determinism Gate & Entity-Center Sockets (`core_sim/`)
 `clang-tidy` alone does NOT ban floating-point types. Determinism inside `core_sim/(include|src)/` is enforced by ALL THREE gates simultaneously:
 1. **`tools/check_determinism_ast.py`**: Fails CI on any `float`, `double`, `long double`, `<cmath>`, `std::unordered_map`, `std::unordered_set`, `std::rand`, `std::chrono`, or pointer-address sorting inside `core_sim/(include|src)/`.
 2. **Compiler Hard-Ban + Binary Audit**: Compile target `core_sim` with **`PRIVATE` `-mgeneral-regs-only`** (GCC/Clang `x86_64` & `arm64`, keeping `third_party/{lz4,xxhash}` C units `lz4.c`/`xxhash.c` in `core_sim_third_party` without `-mgeneral-regs-only`, and never leaking `-mgeneral-regs-only` via `PUBLIC` to `godot-cpp` or GoogleTest), and verify `libcore_sim.a` via **`objdump`/`llvm-objdump`** proving **`0` floating-point instructions** (`x86_64` x87/SSE/AVX and `arm64` FP/NEON).
 3. **Scoped `clang-tidy -Werror`**: `HeaderFilterRegex: 'core_sim/(include|src)/.*'` (excluding `third_party/`) for bugprone/concurrency/type checks.
-- **Pure-Integer JSON Only**: Every JSON file under `data/` (including `balance_matrix.json`, `factions/*.json`, `maps/*.json`, `scenarios/*.json`, and `asset_manifest.json` pixel/bps coordinates) uses pure integers (`_bps`, `_cm`, `_cm_per_sec`, `_ticks`, `_px`), enforced by `tools/validate_ruleset.py` and `core_sim/include/iron_horizon/data/pure_int_json.hpp`.
+- **Pure-Integer JSON & Entity-Center `[0,0,0]` Socket Law**: Every JSON file under `data/` (including `sockets_m02_tables.json` authored in `M02a`, `balance_matrix.json`, `factions/*.json`, `maps/*.json`, `scenarios/*.json`, and `asset_manifest.json`) uses pure integers (`_bps`, `_cm`, `_cm_per_sec`, `_ticks`, `_px`), with **all unit/building sockets measured strictly relative to Entity Center `[0, 0, 0]`** (never corner-origin!). Tool-only configs with hex colors (`tools/pixel_bake_pipeline/bake_manifest.json`) stay outside `data/`.
+- **Closed `149/149` Canonical Entity Registry**: `48` faction structures + `87` faction units + `14` neutral/sub-entities (`0` entity slots wasted on static `TilePacked4B.cover_flood` rubble).
 - **Stateless `LazyFlowField`**: Keyed strictly by `(DestinationTile, PassabilityMask, ClearanceTier, ChunkTerrainVersion)` with zero history or PRNG usage.
 - **Tick Ceilings (`600` entities)**: `<= 1.2 ms` local reference benchmark (`x86_64`), `<= 2.5 ms` Mid-Tier Android (`Snapdragon 778G`), **`<= 3.0 ms`** shared Cloud CI safety ceiling, and strictly **`0` heap allocations** during `StepTick`.
 
-## 3. Zero-Alloc Viewer-Filtered Render Bridge (`v4.1`)
+## 3. Zero-Alloc Viewer-Filtered Render Bridge (`v4.2`)
 - `prev_frame` and `curr_frame` (`RenderFrameBuffer`) are pre-allocated **once at match start** and swapped every `20 Hz` tick.
 - `ISimulationWorld::ExtractRenderState(viewer_slot, out)` MUST execute with **`0` heap allocations (`0` calls to `operator new`)** and populate all `8` fixed-capacity spans (`entities[1024]`, `projectiles[384]`, `radar_blips[600]`, `fow_r8_grid[w*h]`, `vfx_events[512]`, `audio_events[128]`, `production_queues[32]`, `tactical_pings[16]`), `hud`, and `scenario_hud` strictly filtered against `viewer_slot`'s `SensorGrid4Hz` & `PerPlayerGhostMap`.
 - `RenderEntityPacked::flags` strictly separates `Bit3: LowPowerDim` (`50%` emissive dim, no droop) from `Bit4: TotalBlackoutDroop` (`barrel_droop` / `-15°` powered-down frame).
 
-## 4. `2.5D` Orthographic Isometric Pixel Constraints
-- **Engine & Renderers**: `Godot 4.4.1-stable`, `Node3D` locked orthographic isometric camera (`45°` azimuth, `35.264°`/`30°` pitch), **`Vulkan Mobile` primary (`rendering/renderer/rendering_method="mobile"` & `.mobile="mobile"`) + automatic `GLES3` fallback (`rendering/rendering_device/fallback_to_opengl3=true`)**. All shaders MUST compile cleanly under BOTH `--rendering-method mobile` and `--rendering-driver opengl3` (fail CI on any `SHADER ERROR`/`SCRIPT ERROR`/`ERROR:` log line; never rely solely on `--headless` exit code or Dummy-renderer `0` DC/VRAM counters).
-- **Pixel-Scale Lock**: Canonical `16 px = 1.0 World Meter`, strict **`Nearest-Neighbor`** filtering (`0` bilinear blur, `0` mixels).
-- **Pre-Allocated `MultiMesh` Buckets**: `Infantry = 256`, `VehicleHull = 192`, `VehicleTurret = 192`, `Air/Naval = 96`, `Building = 96`, `Projectiles = 384`. Hardware `Z-Buffer` handles depth occlusion against `TilePacked4B` 3D heightfield terrain, bridges, and flood water.
+## 4. `2.5D` True `2:1` Dimetric Pixel & `10`-Atlas Constraints
+- **Engine, `30.00°` Pitch & Renderers**: `Godot 4.4.1-stable`, `Node3D` locked **True `2:1` Dimetric Orthographic Camera (`45.00°` azimuth / `4500 cdeg`, `30.00°` pitch / `3000 cdeg` — never `35.264°`!)**, **`Vulkan Mobile` primary (`rendering/renderer/rendering_method="mobile"` & `.mobile="mobile"`) + automatic `GLES3` fallback (`rendering/rendering_device/fallback_to_opengl3=true`)**. All shaders MUST compile cleanly under BOTH `--rendering-method mobile` and `--rendering-driver opengl3` (fail CI on any `SHADER ERROR`/`SCRIPT ERROR`/`ERROR:` log line).
+- **Unclipped Pixel-Scale Lock**: Canonical `16 px = 1.0 World Meter` (`Tile = 48×24 px` base), strict **`Nearest-Neighbor`** filtering (`0` mixels). Unclipped structure frames: `1×1 = 64×64`, `2×2 = 112×112`, `3×3 = 160×144`, `4×4 = 208×192` px.
+- **Match-Scoped Per-Atlas `MultiMesh` + `FORMAT_RGBA8` `FrameRect LUT`**: `10` logical Shelf-Packed atlases (`{atc,vid,hfs}_{units,buildings,naval}_atlas` + `map_neutral_props_atlas`). Only active match factions load into VRAM (`1v1` skips the 3rd faction, dry maps skip `*_naval_atlas`). Each loaded atlas pass uses a `1×1` quad `MultiMesh` scaled per-instance via `Transform3D` from a **`2048×2` lossless `FORMAT_RGBA8` 2-texel `FrameRect LUT`** (`16 KB`/atlas — `100%` `Vulkan` + `GLES3` compatible; never `Image::FORMAT_RGBA16UI`, which does not exist in Godot `4.4.1`).
+- **Dual `res://` Import + Lossless Mask**: `Diffuse` & `Normal` import via Godot `res://` (`ASTC 4×4` + `ETC2` fallback — never ASTC-only `.ktx2` paths); `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) stays **lossless `RGBA8`** to prevent `4×4` block bleed.
 - **Explicit Bans**:
   - **ZERO per-unit `Node3D` or `PhysicsServer3D` bodies.**
-  - **ZERO `RGBA16F VAT`** (infantry use `8`-dir animated sprite sheets: `4` clips × `4–6` frames).
+  - **ZERO `RGBA16F VAT`** (infantry use `8`-dir animated sprite sheets: `4` clips × `4` frames = `128` frames).
   - **ZERO `ImmediateMesh`** (all tactical overlays use instanced `MultiMesh` or ground projection shaders).
   - **ZERO mid-match `multimesh_allocate_data` calls.**
-- **Art Pipeline**: Layer 1 C++ `GreyboxPixelAtlasFactory` (Day-1 procedural `Diffuse + Normal + TeamMask`); Layer 2 `tools/pixel_bake_pipeline/` outputting `Diffuse + Normal + TeamColorMask + Pivot JSON` into `pad_pixel_pack/` via `data/asset_manifest.json` with zero code changes.
+- **Art Pipeline & Reversed Dependency**: `M02a` writes `data/sockets_m02_tables.json` from `SPEC.md` §4.6; `M03b` ships C++ `GreyboxPixelAtlasFactory`; `M09a` authors `tools/pixel_bake_pipeline/bake_manifest.json`, validates socket parity against `M02a`, and outputs `10` Shelf-Packed atlas bundles + `data/asset_manifest.json` with zero C++ changes.
 - **Render & Storage Caps**:
   - Mid Tier (`3–4 GB RAM`, Vulkan/GLES3): `60 FPS`, **`<= 140` Draw Calls**, **`< 256 MB` VRAM**.
   - High Tier (`8 GB+ RAM`): `60 FPS`, **`<= 180` Draw Calls**, **`< 384 MB` VRAM**.

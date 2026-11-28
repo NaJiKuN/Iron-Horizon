@@ -1,7 +1,7 @@
 # MILESTONE 06 (`P1`) — `4`-Layer Adaptive AI & `OfficialMapBuilder` (`4` Multi-Preset Maps + BFS Fairness Gate)
 
 > **Wave 1 Finale — Milestone `M06` (Runs immediately AFTER `M04` Real-Device Gate, delivering full playable phone Skirmish before Wave 2)**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.1` Sections 1, 2, 4, 6, 8) and inspect `core_sim/pathfinding/` and `core_sim/data/` before editing.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 1, 2, 4, 5, 6, 8) and inspect `core_sim/pathfinding/` and `core_sim/data/` before editing.
 
 ## 1. Role & Goal
 Build the faction-agnostic **`4`-Layer Adaptive AI (`AiCommander4Layer`)** and the deterministic **`OfficialMapBuilder`** generating all **`4` official multi-preset maps** in canonical `TilePacked4B` + `LZ4` format with verified `BFS` fairness (`<=2` tiles path delta & `<=5%` resource value delta) and `Canonical MapHash (SHA-256)`. Completing M06 BEFORE M07 ensures the `AI-vs-AI` balance gate in M07 runs on real AI and real maps.
