@@ -17,31 +17,28 @@ certs/
 play-integrity-credentials.json
 google-services.json
 
-# --- C++ / CMake / Native Build Artifacts ---
-build/
-build-*/
-cmake-build-*
-out/
-_deps/
-CMakeFiles/
-CMakeCache.txt
-compile_commands.json
-*.o
-*.obj
-*.a
-*.lib
+# --- Rust / Cargo Workspace Artifacts (NEVER ignore Cargo.lock!) ---
+target/
+!Cargo.lock
+*.rlib
+*.rmeta
 *.so
 *.so.*
 *.dll
 *.dylib
 *.exe
 *.pdb
+*.dSYM/
 
 # --- Godot 4.4.1 Cache, Imports & Exported Packs ---
 .godot/
 *.import
 *.translation
 *.pck
+godot_client/bin/*.so
+godot_client/bin/*.dll
+godot_client/bin/*.dylib
+godot_client/bin/android/
 godot_client/android/build/build/
 godot_client/android/build/.gradle/
 godot_client/export_presets.local.cfg
@@ -56,25 +53,10 @@ android_plugin_kotlin/.gradle/
 android_plugin_kotlin/build/
 local.properties
 
-# --- Go / Relay Server Binaries ---
-relay_server_go/bin/
-relay_server_go/relay
-*.test
-coverage.out
-
 # --- Node.js / PixelForge MCP ---
 node_modules/
 npm-debug.log*
 .npm/
-
-# --- Python / Pixel Bake Tooling ---
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
-.pytest_cache/
-.mypy_cache/
 
 # --- Temporary / OS / IDE Files ---
 *.log

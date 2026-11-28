@@ -1,6 +1,6 @@
 # IRON HORIZON: TACTICAL COMMAND — MASTER ARCHITECTURE & GAME DESIGN SPECIFICATION (v4.2)
 
-> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all `10` standalone Milestone execution prompts (`3` Waves / `19` Sub-Sessions & `19` clean commits, `prompts/M01_*.md` through `prompts/M10_*.md`) and `AGENTS.md`. Every architectural invariant, C++20 ABI contract, binary layout, gameplay formula, socket coordinate, and `149/149` entity blueprint below is normative.
+> **Usage**: This document is the single source of truth (`docs/SPEC.md`) referenced by all `10` standalone Milestone execution prompts (`3` Waves / `19` Sub-Sessions & `19` clean commits, `prompts/M01_*.md` through `prompts/M10_*.md`) and `AGENTS.md`. Every architectural invariant, Rust (`Edition 2024`, `#[repr(C)]`) ABI contract, binary layout, gameplay formula, socket coordinate, and `149/149` entity blueprint below is normative.
 
 ---
 
@@ -11,18 +11,20 @@
   "package_id": "com.ironhorizon.tacticalcommand",
   "spec_version": "4.2",
   "engine": "Godot 4.4.1-stable (Pinned Release Tag — Vulkan Mobile primary + Compatibility GLES3 fallback; Node3D Orthographic 2.5D)",
-  "godot_cpp_tag": "godot-4.4.1-stable",
+  "rust_toolchain": "stable (Edition 2024, pinned via rust-toolchain.toml with rustfmt, clippy, llvm-tools-preview; Cargo.lock committed)",
+  "godot_rust_gdext": "godot (gdext v0.5+, features = [\"api-4-4\", \"experimental-threads\"], entry_symbol = \"gdext_rust_init\")",
   "visual_architecture": "2.5D True 2:1 Dimetric Orthographic (30.00 deg Pitch; 48x24 px Tile Diamond; 24 px Integer Elevation Step; 3D Pixel-Textured Heightfield/Bridges/Water + Match-Scoped Pre-rendered 2D Pixel Art MultiMesh Atlases with FORMAT_RGBA8 FrameRect LUT, View-Space Normal & Lossless TeamMask)",
-  "simulation_runtime": "C++20 Headless Deterministic Core + Official godot-cpp GDExtension + Thin GDScript UI",
+  "simulation_runtime": "Unified Rust Cargo Workspace: #![no_std] + #![forbid(unsafe_code)] Deterministic Core (crates/wire_protocol + crates/core_sim) + godot-rust GDExtension (crates/sim_bridge_gdext) + Thin GDScript UI",
+  "backend_and_tooling": "Async Rust WSS/TLS 1.3 Relay (crates/relay_server_rs: tokio + axum/tokio-tungstenite + pure-Rust rustls [default-features=false + rustls-rustcrypto/rustls-pure, 0 OpenSSL/C] + tokio-postgres/sqlx) + Standalone Verifier CLI (crates/verifier_rs) + Unified Build/Audit/Bake CLI (crates/xtask)",
   "android_native_plugin": "Godot v2 Kotlin Android Plugin (.aar via Gradle using compileOnly Godot lib) with Safe Desktop/Quick-Export Fallback",
-  "android_ndk": "r28b+ (-DANDROID_STL=c++_static -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384; custom 16KB SCons libgodot_android.so or official 16KB template for Play Store release)",
+  "android_ndk": "r28b+ via cargo-ndk (minSdk 26; RUSTFLAGS='-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384'; zero libc++_shared.so dependency; custom 16KB SCons libgodot_android.so or official 16KB template for Play Store release)",
   "android_gradle_jdk": "JDK 17 (/usr/lib/jvm/java-17-openjdk-amd64) for stock Godot 4.4.1 template, OR Gradle 8.11.1+ / AGP 8.9+ + JDK 21 for compileSdk 36 & 16KB zipalign",
   "android_abi": "arm64-v8a (Release/Phones) + optional x86_64 (Local Emulator Debug)",
   "min_android_sdk": 26,
   "target_android_sdk": 36,
   "android_app_category": "game",
   "hardware_floor": "Budget-to-Mid Android (3-4 GB RAM, Vulkan 1.1+ or GLES3 Mobile GPU)",
-  "dev_workflow": "Desktop-First (Linux/WSL or Windows CMake + Godot Desktop + xvfb-run Mesa lavapipe/llvmpipe) + Preflight Script + Direct ADB .apk Phone/Emulator Test + Real-Device Android Gate after M04 + GitHub Actions CI",
+  "dev_workflow": "Desktop-First (Linux/WSL or Windows Cargo Workspace + cargo xtask + Godot Desktop + xvfb-run Mesa lavapipe/llvmpipe) + Preflight Script + Direct ADB .apk Phone/Emulator Test + Real-Device Android Gate after M04 + GitHub Actions CI",
   "sim_tick_rate_hz": 20,
   "sim_tick_budget_local_ms": 1.2,
   "sim_tick_budget_ci_ms": 3.0,
@@ -64,43 +66,46 @@
 ## 1. PRIORITY HIERARCHY & NON-NEGOTIABLE ARCHITECTURAL INVARIANTS
 
 ### Priority Hierarchy
-- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) C++20 determinism (`Fixed64` saturated `Mul/Div` with `__extension__ unsigned __int128` and `Div({0},{0})=={0}`, CLZ `Sqrt`, `Sin/Cos/Atan2`, enforced by the **3-part Zero-FP Gate**), zero-alloc double-buffered `10`-span `ExtractRenderState` (`v4.2`), `TilePacked4B` + `TerrainGrid` side-table parity, entity-center `[0,0,0]` socket tables, `targetSdk 36` + `16KB` ELF alignment (`-DANDROID_STL=c++_static`), `2.5D` `30.00°` Dimetric `48×24 px` Pixel (`Vulkan Mobile` + `GLES3` fallback verified via `xvfb-run` Mesa `lavapipe`/`llvmpipe`) frame/VRAM/draw-call budgets (`<=140` DC / `<256 MB` VRAM Mid), collision-free Touch FSM, `CommandHeader (36B) + unit_ids[<=200]` (`30` opcodes, `<= 16 cmds` & `<= 2048 B/turn/player`) Lockstep protocol, `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect with **client & server periodic `Lz4Snapshot` retention**, `CmdAttackGhostFootprint` fog gate, Fail-Closed `//go:build dev_mock_attestation`, **checkpoint-resumed `verifier_cpp` bounded Subprocess Pool**, and `0` code stubs.
+- **`P0` — Release-Blocking Invariants**: Bit-exact cross-architecture (`x86_64 == arm64`) `#![no_std]` + `#![forbid(unsafe_code)]` Rust determinism (`Fixed64` saturated `mul`/`div` using native `i128`/`u128` with `div(ZERO, ZERO) == ZERO`, CLZ `leading_zeros()` `sqrt`, `sin`/`cos`/`atan2`, enforced by the **3-Part Rust Zero-FP & Determinism Gate**), zero-alloc double-buffered `10`-slice `extract_render_state` (`v4.2`, verified via `#[global_allocator] CountingAllocator`), `TilePacked4B` + `TerrainGrid` side-table parity, entity-center `[0,0,0]` socket tables, `targetSdk 36` + `16KB` ELF alignment via `cargo-ndk` (`zero libc++_shared.so` dependency), `2.5D` `30.00°` Dimetric `48×24 px` Pixel (`Vulkan Mobile` + `GLES3` fallback verified via `xvfb-run` Mesa `lavapipe`/`llvmpipe`) frame/VRAM/draw-call budgets (`<=140` DC / `<256 MB` VRAM Mid), collision-free Touch FSM, shared `#![no_std]` `crates/wire_protocol` (`CommandHeader 36B + unit_ids[<=200]`, `30` opcodes, `<= 16 cmds` & `<= 2048 B/turn/player`, explicit `to_le_bytes`/`from_le_bytes`, zero client/server wire duplication), `HashCheckpoint`-verified `2 MB` chunked `WSS` reconnect with **client & server periodic `Lz4Snapshot` retention**, `CmdAttackGhostFootprint` fog gate, Fail-Closed `#[cfg(feature = "dev_mock_attestation")]` (`default = []`), **checkpoint-resumed `verifier_rs` bounded Subprocess Pool (`RLIMIT_CPU`/`RLIMIT_AS`)**, and `0` code stubs.
 - **`P1` — Full `v1.0` Gameplay & Content**: Data-driven `FactionRegistry` (`149/149` closed canonical entities = `87` faction units [`60` base + `18` `"extends"` variants + `9` exclusive prototypes] + `48` faction structures [`45` buildable + `3` HQs] + `14` neutral/sub-entities; `3` Superweapons; `9` Doctrines; `9` Sub-Commanders; `3`-Tier General Powers; `3` Building Upgrades; `5` Baseline Counter Floor pillars), SAGE-style composable `Trait/Module` engine, full Tech Tree, `7x8` verified counter matrix, `4` official maps (Bridges, Hydro Dams, Naval), `4`-layer Adaptive AI (pre-allocated zero-alloc command buffer), `ScenarioRunner` + `7` scenarios, `Protected <=24ch` `Opus 48 kHz` audio engine, and Ranked/Custom/LAN multiplayer.
-- **`P2` — Secondary Polish & Tooling**: Touch Map Editor (`20`-step Undo/Redo + `IronHorizonMapEditorBridge` GDExtension), `2D` Tactical `Codex`, cosmetic Faction Mastery trims, and automated headless `2.5D` pixel-art baking tooling (`tools/pixel_bake_pipeline/`).
+- **`P2` — Secondary Polish & Tooling**: Touch Map Editor (`20`-step Undo/Redo + `IronHorizonMapEditorBridge` GDExtension), `2D` Tactical `Codex`, cosmetic Faction Mastery trims, and automated headless `2.5D` pixel-art baking tooling (`cargo xtask pixel-bake` & `pack-pad` in `crates/xtask` + `tools/pixel_bake_pipeline/`).
 
 ### 7 Absolute Architectural Invariants
-1. **Strict Layer Isolation (`core_sim/` -> `sim_bridge_gdext/` -> `godot_client/`) & Canonical Coordinate/Angle Law**:
-   - `core_sim/` is a pure C++20 static library with **zero Godot headers, zero OS/filesystem/network I/O, and zero mutable global/static state** (`IMatchTransport` lives in `sim_bridge_gdext/src/net/`, never in `core_sim/`!). Its only permitted third-party dependencies are two audited vendored C libraries in `third_party/`: **`lz4`** and **`xxhash`**.
-   - Simulation ticks at **`20 Hz` (`50 ms`/tick; `20 ticks = 1.0s`)**. Online Lockstep command turns execute at **`10 Hz` (`100 ms = 2 SimTicks`)**: Lockstep Turn `k` applies its validated `LockstepCommandView` batch deterministically at the start of **SimTick `2*k`** (and an empty command span on SimTick `2*k + 1`); `HashCheckpoint[T]` (`T = 0, 100, 200, ...`) hashes at **`CurrentTick() == 2*T`** (immediately after SimTick `2*T - 1` completes and before Turn `T` executes; `T = 0` hashes post-init at `CurrentTick() == 0` before SimTick `0`).
+1. **Strict Layer Isolation (`crates/wire_protocol` -> `crates/core_sim` -> `crates/sim_bridge_gdext` -> `godot_client/`), Language Boundaries & Canonical Coordinate/Angle Law**:
+   - **Unified Rust Cargo Workspace (`Cargo.toml`, `Edition 2024`, `Cargo.lock` committed)**: Replaces all C++20, C, CMake, Go, and Python build/bake scripts with `6` workspace crates: `crates/wire_protocol`, `crates/core_sim`, `crates/sim_bridge_gdext`, `crates/verifier_rs`, `crates/relay_server_rs`, and `crates/xtask`. Only irreplaceable domain languages remain within strict boundaries: `GDShader` (`godot_client/shaders/*.gdshader`), minimal `Kotlin` (`android_plugin_kotlin/` with `compileOnly` Godot lib for Android Thermal API & Play Integrity SDK), thin `GDScript` (`godot_client/scripts/*.gd` & `tests/*.gd`), `SQL` (`supabase/`), thin wrapper shell scripts (`scripts/*.sh` invoking `cargo` / `cargo xtask`), and `tools/pixelforge/` MCP configs.
+   - `crates/wire_protocol` is `#![no_std]` + `#![forbid(unsafe_code)]`, shared across client (`sim_bridge_gdext`), simulation (`core_sim`), arbiter (`verifier_rs`), and server (`relay_server_rs`) with **zero wire-protocol duplication**.
+   - `crates/core_sim` is `#![no_std]` + `extern crate alloc;` + `#![forbid(unsafe_code)]` with **zero Godot bindings, zero OS/filesystem/network/time/thread I/O (`std` is absent at the compiler level!), and zero mutable global/static state** (`MatchTransport` lives in `crates/sim_bridge_gdext/src/net/match_transport.rs`, never in `core_sim`!). Its only permitted dependencies are `wire_protocol` and two pure safe-Rust `#![no_std]` crates: **`lz4_flex`** (`default-features = false, features = ["safe-encode", "safe-decode", "checked-decode"]` — omitting `"alloc"` so even `block::compress_into`/`decompress_into` run with `0` heap allocations!) and **`xxhash-rust`** (`default-features = false, features = ["xxh64"]`).
+   - `crates/sim_bridge_gdext` (`cdylib` via `godot` / `gdext` pinned to `api-4-4` for `Godot 4.4.1-stable` and `experimental-threads` as needed) enforces `#![deny(unsafe_code)]` crate-wide, confining the **sole** permitted `#[allow(unsafe_code)]` strictly to a private GDExtension entry-point submodule (`#[allow(unsafe_code)] mod gdext_entry { ... #[gdextension] unsafe impl ExtensionLibrary ... }`) in `src/lib.rs` (covering `#[gdextension]`'s macro-emitted `unsafe impl` and `gdext_rust_init` FFI symbol).
+   - Simulation ticks at **`20 Hz` (`50 ms`/tick; `20 ticks = 1.0s`)**. Online Lockstep command turns execute at **`10 Hz` (`100 ms = 2 SimTicks`)**: Lockstep Turn `k` applies its validated `LockstepCommandView` batch deterministically at the start of **SimTick `2*k`** (and an empty command slice on SimTick `2*k + 1`); `HashCheckpoint[T]` (`T = 0, 100, 200, ...`) hashes at **`current_tick() == 2*T`** (immediately after SimTick `2*T - 1` completes and before Turn `T` executes; `T = 0` hashes post-init at `current_tick() == 0` before SimTick `0`).
    - **Canonical World Scale, Coordinates & `0 cdeg` Angle Convention**:
-     - `1.0 Fixed64` (`kOne = 1LL << 32`) `= 1.0 World Meter = 100 cm`. **`1 Logic Tile = 3.0 Meters = 300 cm`**; **`1 Logical Elevation Tier = 3.0 Meters = 300 cm`**.
+     - `1.0 Fixed64` (`Fixed64::ONE = 1_i64 << 32`) `= 1.0 World Meter = 100 cm`. **`1 Logic Tile = 3.0 Meters = 300 cm`**; **`1 Logical Elevation Tier = 3.0 Meters = 300 cm`**.
      - `core_sim` uses **`Z-up`** coordinates (`+X` = East, `+Y` = South / Structure Front Apron, `+Z` = Altitude Up).
-     - All simulation headings use `int16_t` centidegrees normalized to **`(-18000, +18000]`** matching `Atan2(dy, dx)` directly: **`0 cdeg` = `+X` (East)**, **`+9000 cdeg` = `+Y` (South / Front Apron / Airfield Takeoff Runway)**, **`±18000 cdeg` = `-X` (West)**, **`-9000 cdeg` = `-Y` (North)** (`dx = speed * Cos(yaw)`, `dy = speed * Sin(yaw)`).
+     - All simulation headings use `i16` centidegrees normalized to **`(-18000, +18000]`** matching `atan2(dy, dx)` directly: **`0 cdeg` = `+X` (East)**, **`+9000 cdeg` = `+Y` (South / Front Apron / Airfield Takeoff Runway)**, **`±18000 cdeg` = `-X` (West)**, **`-9000 cdeg` = `-Y` (North)** (`dx = speed * cos(yaw)`, `dy = speed * sin(yaw)`).
      - **Canonical `core_sim` (`Z-up`) -> Godot (`Y-up`, Right-Handed) Mapping**: `X_g = x_cm / 100.0` (East -> `+X`), `Z_g = y_cm / 100.0` (South -> `+Z`), `Y_g = (z_cm / 100.0) * (sqrt(6.0) / 3.0)` (Up -> `+Y`, giving an exact integer **`8 px / logical meter` = `24 px` per `300 cm` tier** under the `30.00°` dimetric camera with zero mixels!), and horizontal rotation `yaw_g_rad = -(yaw_cdeg * PI / 18000.0)` around `+Y_g` relative to `+X_g`.
    - `GDScript` is strictly limited to UI, Menus, Lobby HTTP/WS glue, Android Plugin singleton calls, and Camera/Touch input (**`0` per-unit `GDScript` loops**).
-2. **Compile-Time Determinism & 3-Part Zero-FP Gate**:
-   - `clang-tidy` alone does NOT ship a built-in rule banning `float`/`double`. Determinism inside `core_sim/` (excluding `third_party/`) is therefore enforced by a **3-part automated gate**:
-     1. `tools/check_determinism_ast.py` (Python/Clang AST & token gate) failing CI on any `float`, `double`, `long double`, floating-point literal, `<cmath>`, `std::unordered_map`, `std::unordered_set`, `std::rand`, `std::chrono`, `std::mt19937`, `std::mt19937_64`, `std::random_device`, `std::uniform_int_distribution`, `std::uniform_real_distribution`, `<random>`, `std::hash`, OS/IO/threading headers (`<iostream>`, `<fstream>`, `<filesystem>`, `<cstdio>`, `<stdio.h>`, `<sys/socket.h>`, `<netinet/in.h>`, `<unistd.h>`, `<thread>`, `<mutex>`, `<atomic>`), mutable global/function-local `static` or `thread_local` variables, or pointer-address sorting inside `core_sim/(include|src)/`.
-     2. Compiler hard-ban flags on the `core_sim` target (`PRIVATE` scoping mandatory so `godot-cpp`/GoogleTest consumers can still use floats, with vendored `third_party/{lz4,xxhash}` isolated into `core_sim_third_party` without FP-ban flags): **`-mgeneral-regs-only`** on GCC (`x86_64` & `arm64`) and Clang `arm64` (falling back to `-mno-implicit-float` if a Clang `arm64` STL rejects `long double`), and **`-mno-sse -mno-sse2 -mno-avx -mno-mmx`** on Clang `x86_64` (because Clang `x86_64` with libstdc++ rejects uninstantiated `long double` declarations inside `<limits>`/`<span>` under `-mgeneral-regs-only`, whereas `-mno-sse -mno-sse2 -mno-avx -mno-mmx` compiles all C++20 STL headers cleanly with `0` SIMD/FP codegen and hard-errors on SSE float ABI!), paired with `objdump`/`llvm-objdump` verification in CI proving `0` floating-point instructions (`x86_64` x87/SSE/AVX and `arm64` FP/NEON) in `libcore_sim.a`.
-     3. Scoped `clang-tidy -Werror` (`HeaderFilterRegex: 'core_sim/(include|src)/.*'`) for bugprone/concurrency/type checks.
-   - Use `Xoshiro256**` PRNG and `EntityId`-sorted dense Sparse-Sets.
+2. **Compile-Time Determinism & 3-Part Rust Zero-FP Gate**:
+   - Determinism inside `crates/core_sim` and `crates/wire_protocol` is enforced simultaneously by a **3-part automated Rust gate**:
+     1. **Structural Compiler Isolation & Clippy Lints**: Enforce `#![no_std]` + `extern crate alloc;` + `#![forbid(unsafe_code)]` (making `std::fs`, `std::net`, `std::time`, `std::thread`, `std::collections::{HashMap, HashSet}`, and `static mut` impossible at the compiler level) AND `#![deny(clippy::float_arithmetic, clippy::float_cmp, clippy::float_cmp_const, clippy::lossy_float_literal)]`, verified across the workspace via `cargo clippy --workspace --all-targets -- -D warnings`.
+     2. **Real `syn` AST Audit (`cargo xtask check-determinism`)**: Parses every `.rs` file in `crates/core_sim/src/**/*.rs` and `crates/wire_protocol/src/**/*.rs` into a full `syn` syntax tree and fails CI immediately on ANY occurrence of: `f32`, `f64`, floating-point literals (`1.5`, `1.0`, `1e3`), casts `as f32`/`as f64`, `core::f32`/`core::f64` paths, architecture-sized `isize` anywhere or `usize` in `struct`/`enum` fields, `type` aliases, `const`/`static` items, `fn`/`trait` signatures, `let` type annotations, or arithmetic/bitwise/shift operands (mandating explicit fixed-width `u32`/`i32`/`u64`/`i64`/`u128`/`i128` for 100% cross-architecture parity, while permitting narrow `as usize` strictly inside slice/array indexing/slicing/`.get(...)` expressions and immediate `.len() as u32`/`as u64` narrowing), pointer-address comparisons/sorting, `HashMap`/`HashSet`, or interior-mutable static/global state (`Atomic*`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `UnsafeCell`, `Cell`, `RefCell`, `thread_local!`).
+     3. **Binary Disassembly Audit (`cargo xtask check-zero-fp-obj` via multi-target `llvm-objdump -d`)**: Uses `llvm-objdump -d` (from `rustup`'s `llvm-tools-preview` sysroot or Android NDK — never host-only x86 GNU `objdump`, which cannot disassemble `aarch64` objects!) to inspect compiled `.o` object members inside `libcore_sim*.rlib` on BOTH `x86_64-unknown-linux-gnu` and `aarch64-linux-android`, proving **`> 0` disassembled instructions** and **`0` scalar or vector floating-point arithmetic/conversion/comparison instructions** within `core_sim` symbols — strictly banning `x86_64` x87/SSE/AVX float ops (`fadd*`, `fsub*`, `fmul*`, `fdiv*`, `fsqrt*`, `fcom*`, `fucom*`, `fld*`, `fst*`, `v?add(ss|sd|ps|pd)`, `v?sub(ss|sd|ps|pd)`, `v?mul(ss|sd|ps|pd)`, `v?div(ss|sd|ps|pd)`, `v?sqrt(ss|sd|ps|pd)`, `v?min(ss|sd|ps|pd)`, `v?max(ss|sd|ps|pd)`, `v?u?comi(ss|sd)`, `v?cmp(ss|sd|ps|pd)`, `v?cvtsi2s(s|d)`, `v?cvtt?s(s|d)2si`, `v?cvts(s|d)2s(d|s)`, `v?cvtps2pd`, `v?cvtpd2ps`, `v?cvtdq2p(s|d)`, `v?cvttp(s|d)2dq`, `v?fmadd*`, `v?fmsub*`, `v?round*`) and `aarch64` FP/NEON float ops (`fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`, `fmadd`, `fmsub`, `fnmadd`, `fnmsub`, `fnmul`, `fneg`, `fabs`, `fmin*`, `fmax*`, `fcmp*`, `fccmp*`, `fcsel`, `fcvt*`, `scvtf`, `ucvtf`, `frint*`, `frecpe`, `frsqrte`) while accurately permitting pure integer/byte block-copy instructions (`movups`/`movaps`/`movdqu`/`movdqa`/`xorps`/`pxor` on `x86_64` and `movi`/`ldp`/`stp` on `aarch64`) emitted by LLVM for integer struct `memcpy`/`memset`.
+   - Use `Xoshiro256StarStar` PRNG and `EntityId`-sorted dense Sparse-Sets (`alloc::collections::BTreeMap`/`BTreeSet` when ordered maps/sets are needed).
    - **`LazyFlowField` Stateless Cache Invariant**: Flow-field vectors are strictly a pure deterministic function of **`(DestinationTile, PassabilityMask, ClearanceTier, ChunkTerrainVersion)`** with zero history or PRNG usage—preventing cross-domain corruption and guaranteeing bit-identical hashes across warm caches and snapshot reloads.
-   - All simulation JSON files under `data/` contain **pure integers only** (`_bps` where `10000 = 1.00x`, `_cm`, `_cm_per_sec`, `_ticks`, `_px`, `_cdeg`), enforced by `tools/validate_ruleset.py` in CI and `core_sim/data/pure_int_json.hpp` at parse time.
-3. **Zero-Allocation Viewer-Filtered Render Bridge (`ExtractRenderState`)**:
-   - `sim_bridge_gdext` NEVER holds raw pointers into `core_sim` ECS internals. Instead, it pre-allocates two fixed-capacity `RenderFrameBuffer` structs (`prev_frame`, `curr_frame`) **once at match start** and swaps them every sim tick via `ISimulationWorld::ExtractRenderState(viewer_slot, curr_frame, inspected_entity_id)` with **Zero Heap Allocation per Tick (`0 malloc/free`)** across all **`10` fixed-capacity spans** (`entities`, `projectiles`, `radar_blips`, `fow_r8_grid`, `vfx_events`, `audio_events`, `production_queues`, `tactical_pings`, `waypoint_segments`, `rally_points`), `hud`, and `scenario_hud`.
+   - All simulation JSON files under `data/` contain **pure integers only** (`_bps` where `10000 = 1.00x`, `_cm`, `_cm_per_sec`, `_ticks`, `_px`, `_cdeg`), enforced by `cargo xtask validate-ruleset` in CI and `crates/core_sim/src/data/pure_int_json.rs` at parse time.
+3. **Zero-Allocation Viewer-Filtered Render Bridge (`extract_render_state` + `CountingAllocator`)**:
+   - `sim_bridge_gdext` NEVER holds raw pointers into `core_sim` ECS internals. Instead, it pre-allocates two fixed-capacity `RenderFrameArena` buffers (`prev_frame`, `curr_frame`) **once at match start**, swaps them in `O(1)` via `core::mem::swap` every sim tick, and calls `SimulationWorld::extract_render_state(viewer_slot, &mut curr_buf, inspected_entity_id)` with **Zero Heap Allocation per Tick (`0` `alloc`/`realloc` calls proven via `#[global_allocator] CountingAllocator` in `crates/core_sim/tests/`)** across all **`10` fixed-capacity slices** (`entities`, `projectiles`, `radar_blips`, `fow_r8_grid`, `vfx_events`, `audio_events`, `production_queues`, `tactical_pings`, `waypoint_segments`, `rally_points`), `hud`, and `scenario_hud`.
    - Filtering occurs inside `core_sim` against `viewer_slot`'s `SensorGrid4Hz` & `PerPlayerGhostMap`, making visual Fog-of-War leaks structurally impossible.
 4. **Shared `TilePacked4B` Binary Terrain Contract & `TerrainGrid` Side-Tables**:
-   - Every map tile is packed into exactly **`4` bytes (`TilePacked4B`)** shared bit-for-bit between `core_sim/pathfinding/terrain_grid` and Godot's chunk terrain/water/bridge/flood generator (encoding elevation, passability, ramp/bridge orientation in `biome_slope`, clamped visual flood step, and bridge ID).
-   - `TerrainGrid` pairs `TilePacked4B` with deterministic runtime side-tables (serialized/rebuilt in `Lz4Snapshot`): **per-domain clearance grids** (`Ground`, `Naval`, `Amphibious`), **dual-layer `BridgeSpanRecord[16]`** (separate `deck_elevation` vs `water_elevation` underneath, axis `N-S/E-W`, deck vs under-water passability), and **multi-dam `uint16_t flood_wave_step[w*h]`** + `DamBreachState[4]` eliminating 4-bit flood-step overflow on large/multi-dam maps.
+   - Every map tile is packed into exactly **`4` bytes (`TilePacked4B`, `#[repr(C)]`)** shared bit-for-bit between `crates/core_sim/src/pathfinding/terrain_grid.rs` and Godot's chunk terrain/water/bridge/flood generator (encoding elevation, passability, ramp/bridge orientation in `biome_slope`, clamped visual flood step, and bridge ID).
+   - `TerrainGrid` pairs `TilePacked4B` with deterministic runtime side-tables (serialized/rebuilt in `Lz4Snapshot`): **per-domain clearance grids** (`Ground`, `Naval`, `Amphibious`), **dual-layer `BridgeSpanRecord[16]`** (separate `deck_elevation` vs `water_elevation` underneath, axis `N-S/E-W`, deck vs under-water passability), and **multi-dam `u16 flood_wave_step[w*h]`** + `DamBreachState[4]` eliminating 4-bit flood-step overflow on large/multi-dam maps.
 5. **SAGE-Style Composable `Trait/Module` Architecture (Zero Hardcoded Faction Switches)**:
-   - Zero hardcoded faction `enum`/`switch` anywhere in `core_sim/`, `AI`, or `HUD`. Every unique faction mechanic (`Helion` beam cascade, `Arc-Rail` chain jump, `Breacher` self-detonation, `Chameleon` cloak, `Fireport`, `Salvage`, `TBM Tunnel`, `RadarSpoof`, `HoloDecoy`, `SubterraneanBurrow`, `DroneBaySpawner`, `SweepingBeam`, `StaggeredSalvo`, `SpawnLoiterers`, `CyberOverride`) is implemented as a faction-agnostic C++20 `Trait` configured solely via pure-integer JSON fields.
+   - Zero hardcoded faction `enum`/`match` anywhere in `core_sim`, `AI`, or `HUD`. Every unique faction mechanic (`Helion` beam cascade, `Arc-Rail` chain jump, `Breacher` self-detonation, `Chameleon` cloak, `Fireport`, `Salvage`, `TBM Tunnel`, `RadarSpoof`, `HoloDecoy`, `SubterraneanBurrow`, `DroneBaySpawner`, `SweepingBeam`, `StaggeredSalvo`, `SpawnLoiterers`, `CyberOverride`) is implemented as a faction-agnostic Rust `Trait` handler in `TraitRegistry` configured solely via pure-integer JSON fields.
 6. **Zero Per-Unit Scene Nodes & Match-Scoped Per-Atlas 2.5D Pixel `MultiMesh` Buckets**:
    - Never instantiate `Node3D` or `PhysicsServer3D` bodies for units, projectiles, or debris.
    - Units, turrets, buildings, neutral/sub-entities, and projectiles render inside `Node3D` via **camera-aligned/orthographic `MultiMesh` horizontally split 2-row (`6`-vertex, `4`-triangle) pixel sprite meshes** whose middle seam sits at the entity's ground-contact pivot (`y_local_m == 0.0`) using a **`FORMAT_RGBA8` 2-texel `FrameRect LUT`** (`2048×2` lossless `ImageTexture` = `16 KiB`/atlas), with piecewise orthographic view-ray depth offset and true hardware **`Z-Buffer` depth testing** against 3D heightfield terrain, bridges, and flood water.
    - **Match-Scoped & Map-Scoped Atlas Bucketing (`1` `MultiMesh` per Loaded Atlas Pass — Mirror/4v4 Safe Capacities)**: Every `MultiMeshInstance3D` binds `1` loaded atlas with generous pre-allocated instance pools preventing silent unit drop in `4v4` mirror matches (`{faction}_units_atlas`: Hull/Infantry pass `2048` incl. `1..5` squad expansion + Z-biased Turret pass `600`; `{faction}_buildings_atlas`: `256`; map-scoped `{faction}_naval_atlas`: `256`; `map_neutral_props_atlas`: `384`; `Projectiles`: `384`; total instance buffers `< 1.2 MiB` VRAM). **All Amphibious units (`#18`) reside in `{faction}_units_atlas` (NOT `*_naval_atlas`)** so they still render on dry maps. **Unused factions in `1v1` and all `*_naval_atlas` packs on dry maps are NEVER loaded into VRAM.** Zero mid-match reallocations; update `visible_instance_count` and `visible = (count > 0)`.
 7. **2-Layer Automated Pixel Art & Audio Pipeline (`AssetManifest` + `10`-Atlas Shelf-Packer)**:
-   - Layer 1 (Code-Ready Day-1): C++ `GreyboxPixelAtlasFactory` generates crisp, silhouette-distinct procedural pixel atlases (`Diffuse + Normal + Lossless Mask + FORMAT_RGBA8 FrameRect LUT`) locked strictly to the sole canonical **`48×24 px` `2:1` tile diamond** (`S = 16 / √2 ≈ 11.3137 px/m`, `24 px` integer elevation tier: `24×24` infantry, `32×32` UAV/FPV/mines/crates, `48×48` light/amphib/`1×1` turret, `64×64` MBT/artillery/harvester/MCR/gunship/jet[`16×3` bank]/escort, `80×80` colossus/prototype/capital ship, and unclipped `1`-dir structures **`1×1 = 64×64`, `2×2 = 112×112`, `3×3 = 160×144`, `4×4 & 4×2 = 208×192` px**).
-   - Layer 2 (Automated Studio-Grade Pixel Factory): `tools/pixel_bake_pipeline/` reads `tools/pixel_bake_pipeline/bake_manifest.json` (kept **outside `data/`**) and cross-validates against `data/sockets_m02_tables.json` (authored in `M02a`), shelf-packing all `149` canonical entities (`2 px` padding) from a locked **`30.00°` (`3000 cdeg`) `2:1` dimetric orthographic rig** into **`10` logical atlases** with **`mipmaps/generate=false`** mandatory on every atlas. `Diffuse` & `Normal` import via Godot `res://` VRAM compression (**`ASTC 4×4` + `ETC2` for Mobile AND `S3TC/BPTC` for Desktop** — never ASTC-only `.ktx2` paths!), while `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) and `FrameRect LUT` remain **lossless `RGBA8`** so `Emissive` never bleeds into `TeamColor` across `4×4` compression blocks!
+   - Layer 1 (Code-Ready Day-1): Rust `GreyboxPixelAtlasFactory` (in `crates/sim_bridge_gdext`) generates crisp, silhouette-distinct procedural pixel atlases (`Diffuse + Normal + Lossless Mask + FORMAT_RGBA8 FrameRect LUT`) locked strictly to the sole canonical **`48×24 px` `2:1` tile diamond** (`S = 16 / √2 ≈ 11.3137 px/m`, `24 px` integer elevation tier: `24×24` infantry, `32×32` UAV/FPV/mines/crates, `48×48` light/amphib/`1×1` turret, `64×64` MBT/artillery/harvester/MCR/gunship/jet[`16×3` bank]/escort, `80×80` colossus/prototype/capital ship, and unclipped `1`-dir structures **`1×1 = 64×64`, `2×2 = 112×112`, `3×3 = 160×144`, `4×4 & 4×2 = 208×192` px**).
+   - Layer 2 (Automated Studio-Grade Pixel Factory): `cargo xtask pixel-bake` (`crates/xtask`, powered by the pure-Rust `image` crate) reads `tools/pixel_bake_pipeline/bake_manifest.json` (kept **outside `data/`**) and cross-validates against `data/sockets_m02_tables.json` (authored in `M02a`), shelf-packing all `149` canonical entities (`2 px` padding) from a locked **`30.00°` (`3000 cdeg`) `2:1` dimetric orthographic rig** into **`10` logical atlases** with **`mipmaps/generate=false`** mandatory on every atlas. `Diffuse` & `Normal` import via Godot `res://` VRAM compression (**`ASTC 4×4` + `ETC2` for Mobile AND `S3TC/BPTC` for Desktop** — never ASTC-only `.ktx2` paths!), while `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) and `FrameRect LUT` remain **lossless `RGBA8`** so `Emissive` never bleeds into `TeamColor` across `4×4` compression blocks!
 
 ---
 
@@ -119,16 +124,16 @@
 - **Renderer Compatibility (`Vulkan Mobile` Primary + `GLES3` Fallback & Real GPU Shader CI Gate)**: Default renderer is `Vulkan Mobile` (`rendering/renderer/rendering_method="mobile"` and `rendering/renderer/rendering_method.mobile="mobile"`). Enable Godot `4.4.1`'s automatic fallback to `gl_compatibility` (`OpenGL ES 3.0`) via **`rendering/rendering_device/fallback_to_opengl3=true`** so budget devices without Vulkan 1.1+ (including local Android emulators where `ro.hardware.vulkan.version` is absent) and older GPUs boot and play reliably without shader crashes. Automated shader & GPU render gates MUST execute under **`xvfb-run -a`** with **`--audio-driver Dummy`** (preventing ALSA `ERR_CANT_OPEN` errors on headless Linux hosts) using Mesa software Vulkan **`lavapipe`** (`--rendering-method mobile`, NO `--headless`) and Mesa software OpenGL **`llvmpipe`** (`LIBGL_ALWAYS_SOFTWARE=1`, `--rendering-driver opengl3 --rendering-method gl_compatibility`, NO `--headless`) so real SPIR-V/GLSL shader compilation and `RenderingServer.get_rendering_info` draw-call/VRAM budgets are verified (`--headless` Dummy renderer is strictly a secondary fallback when Xvfb/Mesa is unavailable and MUST emit an explicit warning).
 - **Simulation Tick Budget (`600` active entities)**:
   - **Local Reference Benchmark (`x86_64`)**: `<= 1.2 ms` (non-flaky local perf gate) and **`<= 2.5 ms`** on Mid-Tier Android (`Snapdragon 778G`).
-  - **Shared Cloud CI Gate (GitHub Actions)**: `<= 3.0 ms` safety ceiling + strict **`0` heap allocations** and bit-exact `SplitSubHashes` determinism (prevents flaky CI on noisy virtualized runners); `MaxCatchUpTicksPerFrame = 3` normal / `8` reconnect catch-up.
+  - **Shared Cloud CI Gate (GitHub Actions)**: `<= 3.0 ms` safety ceiling + strict **`0` heap allocations** (`CountingAllocator`) and bit-exact `SplitSubHashes` determinism (prevents flaky CI on noisy virtualized runners); `MaxCatchUpTicksPerFrame = 3` normal / `8` reconnect catch-up.
 - **Thermal + `p95` Governor**: Polls `IronHorizonAndroidPlugin.getCurrentThermalStatus()` (`SDK_INT >= 29`, automatic `p95` frame-time fallback on Desktop/API 26–28) with `5s` step-down / `15s` step-up hysteresis scaling cosmetic pixel VFX, debris, dynamic explosion lights, and 3D terrain/water pass cost while preserving crisp `Nearest-Neighbor` unit readability and `Persistent Tactical Zones`.
 
 ### Google Play Asset Delivery (`PAD`) Storage Budget (`<= 940 MB`, 100% Offline Ready)
-- **External `.pck` Split Architecture (`Base <= 160 MB`)**: To stay strictly below the `160 MB` Base `.aab` cap, `godot_client/export_presets.cfg` excludes `res://assets_baked/pixel_packs/*` and `res://assets_baked/audio_packs/*` from `main.pck`. Instead, `tools/pixel_bake_pipeline/pack_pixel_pad.py` and `scripts/build_android_pad.sh` export **`pixel_pack.pck`** (into `pad_pixel_pack/src/main/assets/`) and **`audio_pack.pck`** (into `pad_audio_pack/src/main/assets/`) as external Godot resource packs loaded at boot via **`ProjectSettings.load_resource_pack(...)`** from the Android `AssetPackManager` install-time asset path (or local `res://`/`user://` fallback on Desktop & direct `.apk`).
-- **Android 16KB ELF & Gradle/JDK Policy**: `sim_bridge_gdext` (and `godot-cpp` Android build) MUST link with **`-DANDROID_STL=c++_static`** + **`-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`** (`NDK r28b+`) to avoid ABI conflicts with the older `libc++_shared.so` (NDK r23) inside stock Godot `4.4.1-stable`. Local dev `.apk` builds may use stock Godot `4.4.1-stable` template with **JDK 17** (`/usr/lib/jvm/java-17-openjdk-amd64`), emitting a clear non-fatal warning if stock `libgodot_android.so` is `0x1000`-aligned; final Play Store `.aab` releases MUST either build a custom 16KB-aligned `libgodot_android.so` template via `SCons` (`NDK r28b+`) or upgrade to an official 16KB Godot release template, AND upgrade the Gradle Override to **Gradle `8.11.1+` / AGP `8.9+`** (supporting `compileSdk 36`, JDK 21, and 16KB `zipalign`). `android_plugin_kotlin` MUST declare the Godot plugin library as **`compileOnly`**.
+- **External `.pck` Split Architecture (`Base <= 160 MB`)**: To stay strictly below the `160 MB` Base `.aab` cap, `godot_client/export_presets.cfg` excludes `res://assets_baked/pixel_packs/*` and `res://assets_baked/audio_packs/*` from `main.pck`. Instead, `cargo xtask pack-pad` and `scripts/build_android_pad.sh` export **`pixel_pack.pck`** (into `pad_pixel_pack/src/main/assets/`) and **`audio_pack.pck`** (into `pad_audio_pack/src/main/assets/`) as external Godot resource packs loaded at boot via **`ProjectSettings.load_resource_pack(...)`** from the Android `AssetPackManager` install-time asset path (or local `res://`/`user://` fallback on Desktop & direct `.apk`).
+- **Android 16KB ELF via `cargo-ndk` & Gradle/JDK Policy**: `crates/sim_bridge_gdext` MUST cross-compile via **`cargo-ndk`** (`NDK r28b+`, `minSdk 26`) for `aarch64-linux-android` (and optional `x86_64-linux-android` for local emulators) passing **`RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"`**, verified via `llvm-readelf -l` (`PT_LOAD Align >= 0x4000` on all `libsim_bridge_gdext*.so`) AND `llvm-readelf -d` (**zero `NEEDED` dependency on `libc++_shared.so`** — completely eliminating C++ STL ABI collisions with stock Godot `4.4.1-stable`!). Local dev `.apk` builds may use stock Godot `4.4.1-stable` template with **JDK 17** (`/usr/lib/jvm/java-17-openjdk-amd64`), emitting a clear non-fatal warning if stock `libgodot_android.so` is `0x1000`-aligned; final Play Store `.aab` releases MUST either build a custom 16KB-aligned `libgodot_android.so` template via `SCons` (`NDK r28b+`) or upgrade to an official 16KB Godot release template, AND upgrade the Gradle Override to **Gradle `8.11.1+` / AGP `8.9+`** (supporting `compileSdk 36`, JDK 21, and 16KB `zipalign`). `android_plugin_kotlin` MUST declare the Godot plugin library as **`compileOnly`**.
 
 | Delivery Module | Hard Cap | Contents & Compression |
 | :--- | :-: | :--- |
-| **Base `.aab` Module (`<=200 MB` Play Cap)** | **`160 MB`** | `Godot 4.4.1-stable` `arm64-v8a` runtime (custom 16KB `SCons` `libgodot_android.so` or official 16KB template for Play Store) + `libsim_bridge_gdext.so` (`-DANDROID_STL=c++_static`, `16KB` ELF) + Kotlin `.aar` (`compileOnly` Godot) + `main.pck` (shaders, pure-int JSONs, `GreyboxPixelAtlasFactory`, UI/SDF atlases; excludes `assets_baked/{pixel,audio}_packs/*`) |
+| **Base `.aab` Module (`<=200 MB` Play Cap)** | **`160 MB`** | `Godot 4.4.1-stable` `arm64-v8a` runtime (custom 16KB `SCons` `libgodot_android.so` or official 16KB template for Play Store) + `libsim_bridge_gdext.so` (`cargo-ndk`, `16KB` ELF, `0` `libc++_shared.so`) + Kotlin `.aar` (`compileOnly` Godot) + `main.pck` (shaders, pure-int JSONs, `GreyboxPixelAtlasFactory`, UI/SDF atlases; excludes `assets_baked/{pixel,audio}_packs/*`) |
 | **Install-Time Pack: `pad_pixel_pack/` (`pixel_pack.pck`)** | **`220 MB`** | External `pixel_pack.pck` (`ProjectSettings.load_resource_pack`) holding pre-rendered `Diffuse + Normal + Lossless Mask + FrameRect LUT` Pixel Atlases (`87` unit defs reusing parent hull atlases for `18` `"extends"` variants, `48` faction structures [`45` buildable + `3` HQs], `14` neutral/sub-entities), `4` pixel-textured 3D biomes, bridges/dams, VFX flipbooks (`mipmaps/generate=false`, `ASTC 4×4 + ETC2` mobile / `S3TC+BPTC` desktop) |
 | **Install-Time Pack: `pad_audio_pack/` (`audio_pack.pck`)** | **`260 MB`** | External `audio_pack.pck` (`ProjectSettings.load_resource_pack`) holding `Opus 48 kHz 64–96 kbps` voice (`3` TAC-COMs, `9` Sub-Commanders, units), `3` adaptive faction music suites (`Ogg Vorbis 160 kbps`), `IMA-ADPCM/PCM` combat SFX |
 | **Fast-Follow / On-Demand Packs (`v1.1+`)** | **`300 MB`** | Reserved for `Nexus` 4th Faction & future expansion biome/campaign packs |
@@ -159,7 +164,7 @@
      - **`48×24 px` is the sole canonical tile diamond** (`64×32 Optional HD` removed). A `3.0m × 3.0m` tile rotated `45°` has horizontal diagonal `3√2 m`, yielding effective orthographic projection scale **`S = 48 / (3√2) = 16 / √2 ≈ 11.3137 px/m`** (`1 screen px = √2 / 16 m` on camera-aligned quads).
      - **Integer-Pixel Elevation Step (`24 px` / Tier)**: Because raw `3.0m * cos(30°) * S = 29.394 px` would cause fractional-pixel shimmer, `sim_bridge_gdext` scales logical `core_sim` `Z` (`elevation_step_cm = 300`) to Godot `Y_g = (z_cm / 100.0) * (√6 / 3)` (`≈ 2.4495 m` per tier), projecting to **exactly `8 px / logical meter` = `24 px` exact integer height per elevation tier** (`Tier 0..3` = `0 / 24 / 48 / 72 px`; `Low-Alt 450 cm` = `+36 px`; `High-Alt 900 cm` = `+72 px`) — **100% grid-aligned with zero mixels**!
      - *Units & Sub-Entities*: Infantry `[24×24]` (`8` dirs × `4` clips × `4` frames = `128` frames, **zero `RGBA16F VAT`**); UAV/FPV/Mines/Crates/Warheads `[32×32]`; Light Vehicles/Amphib/`1×1` Turrets `[48×48]`; MBT/Artillery/Harvester/MCR/Gunship/Strike Jet (`16` dirs × `3` roll-bank states `flat/left/right` driven by `RenderEntityPacked::roll_cdeg`)/Naval Escort `[64×64]`; Tier-3 Colossus/Exclusive Prototype/Capital Ship/Airborne Dropship `[80×80]`.
-     - *Structures (Unclipped `1`-Dir `2:1` Footprint + Roof Height)*: `1×1 = [64×64]`, `2×2 = [112×112]`, `3×3 = [160×144]`, `4×4 & 4×2 = [208×192]` px (`1` canonical direction + `4` damage states + optional lightweight animated overlay quad; `16`-dir separated turret + `barrel_droop` frame on defensive turrets; fits `15` land structures + turrets into `2048×1024` at `~1.33 MiPx / 2.10 MiPx` with `uint8_t` LUT sizes `<= 208 <= 255`).
+     - *Structures (Unclipped `1`-Dir `2:1` Footprint + Roof Height)*: `1×1 = [64×64]`, `2×2 = [112×112]`, `3×3 = [160×144]`, `4×4 & 4×2 = [208×192]` px (`1` canonical direction + `4` damage states + optional lightweight animated overlay quad; `16`-dir separated turret + `barrel_droop` frame on defensive turrets; fits `15` land structures + turrets into `2048×1024` at `~1.33 MiPx / 2.10 MiPx` with `u8` LUT sizes `<= 208 <= 255`).
    - **`10`-Atlas Shelf-Packing (`2 px` Padding), `mipmaps/generate=false` & Exact VRAM Budget**:
      - Logical atlases: `{atc,vid,hfs}_buildings_atlas` (`2048×1024`, `2 MiPx` each), `{atc,vid,hfs}_units_atlas` (`2048×2048`, `4 MiPx` each — **includes `#18` Amphibious Assault units so dry maps still render them!**), **Map-Scoped** `{atc,vid,hfs}_naval_atlas` (`2048×1024`, `2 MiPx` each, holding `#10` Shipyard + `#19/#20` strictly `Naval` ships, unloaded on dry maps), and `map_neutral_props_atlas` (`2048×1024`, `2 MiPx`). **Match-Scoped Faction Rule**: Only atlases for factions active in the match load into VRAM (`1v1` skips the 3rd faction entirely!).
      - **Mandatory `mipmaps/generate=false`, Dual Mobile+Desktop Compression & Lossless Mask**: Every pixel atlas MUST disable mipmaps (`mipmaps/generate=false`) to prevent atlas-edge bleed AND prevent `+33.3%` VRAM bloat. `Diffuse` and `Normal` import via Godot `res://` VRAM compression with BOTH **`rendering/textures/vram_compression/import_etc2_astc=true`** (`ASTC 4×4` on `Vulkan Mobile` + `ETC2` fallback on `GLES3`) AND **`rendering/textures/vram_compression/import_s3tc_bptc=true`** (`BPTC/S3TC` on Desktop — preventing uncompressed `312 MiB` desktop VRAM blowup!) at **`1 B/px`** each (`Diffuse = 1 B/px`, `Normal = 1 B/px`). `Mask` (`R=TeamColor, G=Emissive, B=Metallic, A=ContactAO`) stays **lossless `RGBA8` (`4 B/px`)** to guarantee zero `4×4` block bleed between `Emissive` and `TeamColor` and preserve `1px` dark outlines (`#12161E`).
@@ -302,7 +307,7 @@
 - **Tier 2 (`Drone/EW Hub` — requires `War Factory`)**: `Infiltrator`, `Recon UAV`, `FPV Swarm`, `Siege/Spec Unit`, `Tactical Airfield` (`Gunship, Strike Jet`), `SAM EMCON Site`.
 - **Tier 3 (`Strategy Center` — requires `Drone/EW Hub`)**: `Commando Hero (Limit 1)`, `Tier-3 Colossus`, `Capital Ship`, `Sub-Commander Exclusive Prototype`, `Late-Econ (Max 3)`, `Tactical Dome`, `Doctrines (Pick 1)`, `Superweapon (Limit 1)`.
 
-### `5` Mandatory Baseline Counter Floor Pillars (Verified by `validate_ruleset.py` & `M07a`)
+### `5` Mandatory Baseline Counter Floor Pillars (Verified by `cargo xtask validate-ruleset` & `M07a`)
 Every base faction AND every one of the `9` Sub-Commanders MUST retain full roster coverage across ALL `5` pillars (no Sub-Commander variant swap may delete a pillar!):
 1. **Anti-Armor (`AT`) Pillar**: `>= 1` Tier-1/1.5 unit with `ATGM_TopAttack` or `AT_Kinetic_AP` (`>= 12500 bps` vs `Heavy_Armor`).
 2. **Dual-Altitude Anti-Air (`AA`) Pillar**: `>= 1` Tier-1/1.5 mobile `Flak_SAM_AA` unit engaging BOTH `Low-Alt` and `High-Alt` airframes (`MANPADS` + `Mobile SAM`).
@@ -448,9 +453,9 @@ Every base faction AND every one of the `9` Sub-Commanders MUST retain full rost
    - **`DrawFormation` Isolated**: Left-thumb **`Form` hold-pill** + right-thumb swipe `(start -> end)`, OR **2-finger parallel drag while units are selected**, showing live slot preview markers.
    - **Collapsible Context HUD**: `<application android:appCategory="game">`, `display/window/handheld/orientation=4` (`sensorLandscape`), `screen/immersive_mode=true`, `SafeArea`, `48dp` targets, decoupled `AR RTL` vs `HUD Handedness`, bottom-right contextual drawer keeping **`>=72%` open viewport**.
 2. **`4`-Layer Adaptive AI, `4` Official Multi-Preset Maps & Map Editor GDExtension API**:
-   - `AiCommander4Layer` (`Influence-Map Macro`, `30s Counter-Telemetry`, `Multi-Axis Combined Arms` incl. Naval/Air/Tunnels, `Micro`) across `5×5` difficulty/personality profiles, owning a **pre-allocated fixed-capacity `FixedAiCommandBuffer`** (`16` `CommandHeader`s + `512` `uint32_t` unit IDs + `16` `LockstepCommandView`s) so AI command generation performs **strictly `0` heap allocations during `StepTick`**.
-   - `OfficialMapBuilder` (`4` maps validated by `BFS` fairness `<=2` tiles & `<=5%` value + `Canonical MapHash SHA-256`): `official_metro_crossing` (`192×192`, `1v1/2v2`, dual repairable bridges), `official_scorched_wadi` (`128×128`, `1v1`, dry), `official_highland_hydro_dam` (`192×192`, `1v1/2v2`, breachable hydro dam + flood basin), `official_archipelago_strait` (`256×256`, `2v2/4v4`, full land/air/sea).
-   - **`IronHorizonMapEditorBridge` (`sim_bridge_gdext/`, `M10b`)**: Exposes native C++ `TilePacked4B` editing (`create_blank_map`, `load_map_json`, `apply_tile_delta_batch`, `apply_symmetry_mirror`), live `BfsMapFairnessValidator` (`validate_bfs_fairness`), `LZ4` + `SHA-256` `CanonicalMapHasher` export (`export_lz4_map_json <= 256 KB`), and `1-Tap Playtest` (`launch_playtest_match`) to `map_editor_controller.gd`.
+   - `AiCommander4Layer` (`Influence-Map Macro`, `30s Counter-Telemetry`, `Multi-Axis Combined Arms` incl. Naval/Air/Tunnels, `Micro`) across `5×5` difficulty/personality profiles, owning a **pre-allocated fixed-capacity `FixedAiCommandBuffer`** (`[CommandHeader; 16]` + `[u32; 512]` flat `unit_ids` arena + `16` command slice descriptors) so AI command generation performs **strictly `0` heap allocations during `step_tick`** (verified via `CountingAllocator`).
+   - `OfficialMapBuilder` (`4` maps validated by `BFS` fairness `<=2` tiles & `<=5%` value + `Canonical MapHash SHA-256`, generated via `cargo xtask gen-official-maps`): `official_metro_crossing` (`192×192`, `1v1/2v2`, dual repairable bridges), `official_scorched_wadi` (`128×128`, `1v1`, dry), `official_highland_hydro_dam` (`192×192`, `1v1/2v2`, breachable hydro dam + flood basin), `official_archipelago_strait` (`256×256`, `2v2/4v4`, full land/air/sea).
+   - **`IronHorizonMapEditorBridge` (`crates/sim_bridge_gdext/`, `M10b`)**: Exposes native Rust `TilePacked4B` editing (`create_blank_map`, `load_map_json`, `apply_tile_delta_batch`, `apply_symmetry_mirror`), live `BfsMapFairnessValidator` (`validate_bfs_fairness`), `LZ4` + `SHA-256` `CanonicalMapHasher` export (`export_lz4_map_json <= 256 KB`), and `1-Tap Playtest` (`launch_playtest_match`) to `map_editor_controller.gd`.
 3. **Deterministic `ScenarioRunner` & `7` Complete Scenarios**:
    - Pure-integer triggers (`TickReached`, `AreaEntered`, `EntityCountBelow`, `BuildingDestroyedOrCaptured`, `CashReached`) & actions (`SpawnUnits`, `RevealZone`, `PlayTacComCue`, `SetObjectiveState`, `GrantGeneralPower`, `HighlightHudControl`, `EndMatch`), serialized in `Lz4Snapshot`.
    - Scenarios: `tutorial_00.json`, `camp_atc_01.json`, `camp_vid_01.json`, `camp_hfs_01.json`, `chal_air_bastion.json`, `chal_iron_juggernaut.json`, `chal_swarm_frontier.json`.
@@ -459,159 +464,49 @@ Every base faction AND every one of the `9` Sub-Commanders MUST retain full rost
 
 ## 7. HARDENED `10 HZ` LOCKSTEP, LOCAL DOCKER STACK & FAIL-CLOSED SECURITY
 
-1. **3-Mode Unified `IMatchTransport` (`sim_bridge_gdext/src/net/match_transport.hpp` — Zero Net Code in `core_sim/`)**:
+1. **3-Mode Unified `MatchTransport` (`crates/sim_bridge_gdext/src/net/match_transport.rs` — Zero Net Code in `core_sim`, Shared `crates/wire_protocol`)**:
    - **`LocalLoopback`**: Zero-latency offline Skirmish / Campaign / Tutorial (`1` tick = `50ms`).
    - **`LanDirect`**: UDP broadcast discovery + direct `TCP_NODELAY` Lockstep (`1` turn = `100ms`).
-   - **`WssRelay`**: `WSS/TLS 1.3 (TCP_NODELAY)`, `2 MB` Godot `WebSocketPeer` buffers, `32 KB` `SNAPSHOT_CHUNK` framing, `10 Hz` turns (`100–300ms` dynamic `delayChangeEffectiveTurnId`), enforced per-player turn limits (**`<= 16 cmds/turn` AND `<= 2048 bytes/turn`** on `10 Hz` turn command batches, preventing 4v4 bandwidth amplification DoS). All relay control & snapshot messages (`HASH_CHECKPOINT`, `SNAPSHOT_UPLOAD_REQ`, `SNAPSHOT_CHUNK`, `SNAPSHOT_HASH_MISMATCH`, `MATCH_ENDED`) are **transport-level relay envelope messages (`relay_server_go/internal/protocol/`)**, strictly separate from the `30` `core_sim` `CommandOpcode`s (`kMaxPlayerTurnBytes = 2048` applies strictly to `10 Hz` player turn command batches, never to server-requested `32 KB` snapshot chunks!). Local WSS integration tests use `scripts/gen_dev_tls_cert.sh` / ephemeral test CA injected via `TLSOptions.client(dev_ca)` (never disabling TLS verification in production!).
+   - **`WssRelay`**: `WSS/TLS 1.3 (TCP_NODELAY)`, `2 MB` Godot `WebSocketPeer` buffers, `32 KB` `SNAPSHOT_CHUNK` framing, `10 Hz` turns (`100–300ms` dynamic `delayChangeEffectiveTurnId`), enforced per-player turn limits (**`<= 16 cmds/turn` AND `<= 2048 bytes/turn`** on `10 Hz` turn command batches via shared `#![no_std]` `crates/wire_protocol`, preventing 4v4 bandwidth amplification DoS with zero wire-format duplication between client and server). All relay control & snapshot messages (`HASH_CHECKPOINT`, `SNAPSHOT_UPLOAD_REQ`, `SNAPSHOT_CHUNK`, `SNAPSHOT_HASH_MISMATCH`, `MATCH_ENDED`) are **transport-level relay envelope messages (`crates/relay_server_rs/src/protocol/`)**, strictly separate from the `30` `core_sim` `CommandOpcode`s (`MAX_PLAYER_TURN_BYTES = 2048` applies strictly to `10 Hz` player turn command batches, never to server-requested `32 KB` snapshot chunks!). Local WSS integration tests use `scripts/gen_dev_tls_cert.sh` / pure-Rust test CA (`rcgen` `default-features = false` + `rustls`, zero `ring`/`aws-lc-rs` C deps) injected via `TLSOptions.client(dev_ca)` (never disabling TLS verification in production!).
 2. **`HashCheckpoint`-Verified Tamper-Proof Reconnect & Client+Server Periodic `Lz4Snapshot` Retention**:
    - **Exact Turn/Checkpoint Cadence & Dual Retention (Clients + Server)**:
-     - Lockstep Turn `k` applies commands at SimTick `2*k` (and empty command span on SimTick `2*k + 1`). Every `100` turns (`T = 0, 100, 200, ...`, including **Turn `0` post-init `HashCheckpoint[0]`**!), all active peers compute `ComputeHashes().world` at **`CurrentTick() == 2*T`** (immediately after SimTick `2*T - 1` completes and before Turn `T` executes; `CurrentTick() == 0` for `T = 0`), send the `8`-byte hash to `relay_server_go` to establish a **Server-Certified Consensus `HashCheckpoint[T]`**, AND **every active client captures & retains a `2`-slot ring buffer of `Lz4Snapshot`s synchronized with `HashCheckpoint[T]`** (so any elected donor always holds the exact `Lz4Snapshot` matching `HashCheckpoint[T]` even after advancing past `T`).
-     - **Server-Side Periodic `Lz4Snapshot` Ring Buffer & Full Turn-Log Retention (`relay_server_go`)**: Upon unanimous consensus for each `HashCheckpoint[T]` (`T = 0, 100, 200, ...`), `relay_server_go` sends a server-authorized `SNAPSHOT_UPLOAD_REQ(turn_T)` to **`1` elected active peer** (lowest-RTT with round-robin uploader rotation across consecutive checkpoints so the `2` ring-buffer slots diversify across distinct peers, failing over on timeout/oversize) to upload the `32 KB`-chunked `Lz4Snapshot[T]` (strictly bounded by **`ws_snapshot_max_bytes = 1,048,576` B (`1 MiB`) / `<= 32` chunks**; **unsolicited uploads from non-elected peers or stale turns MUST be dropped immediately**!). `relay_server_go` retains `(turn_T, HashCheckpoint[T], uploader_slot, lz4_bytes)` in a per-room **`2`-slot bounded ring buffer (`<= 2 MiB`/room)** AND retains the compact **full match turn command log (`Turn 0 .. T_now`) + initial match metadata + `HashCheckpoint[0..T]`** through `MATCH_ENDED` (freed on room close once any pending verification finishes) so BOTH **checkpoint-resumed `verifier_cpp` arbitration / Turn-0 fallback** AND **server-cached reconnect fallback** always have complete history!
+     - Lockstep Turn `k` applies commands at SimTick `2*k` (and empty command slice on SimTick `2*k + 1`). Every `100` turns (`T = 0, 100, 200, ...`, including **Turn `0` post-init `HashCheckpoint[0]`**!), all active peers compute `compute_hashes().world` at **`current_tick() == 2*T`** (immediately after SimTick `2*T - 1` completes and before Turn `T` executes; `current_tick() == 0` for `T = 0`), send the `8`-byte hash to `relay_server_rs` to establish a **Server-Certified Consensus `HashCheckpoint[T]`**, AND **every active client captures & retains a `2`-slot ring buffer of `Lz4Snapshot`s synchronized with `HashCheckpoint[T]`** (so any elected donor always holds the exact `Lz4Snapshot` matching `HashCheckpoint[T]` even after advancing past `T`).
+     - **Server-Side Periodic `Lz4Snapshot` Ring Buffer & Full Turn-Log Retention (`crates/relay_server_rs`)**: Upon unanimous consensus for each `HashCheckpoint[T]` (`T = 0, 100, 200, ...`), `relay_server_rs` (`tokio` + `axum`/`tokio-tungstenite` + pure-Rust `rustls`/`tokio-rustls` [`default-features = false` + `rustls-rustcrypto`/`rustls-pure` `CryptoProvider`, disabling `aws-lc-rs`/`ring` for `0` OpenSSL/C in `cargo tree -e all`] + `tokio-postgres`/`sqlx`) sends a server-authorized `SNAPSHOT_UPLOAD_REQ(turn_T)` to **`1` elected active peer** (lowest-RTT with round-robin uploader rotation across consecutive checkpoints so the `2` ring-buffer slots diversify across distinct peers, failing over on timeout/oversize) to upload the `32 KB`-chunked `Lz4Snapshot[T]` (strictly bounded by **`ws_snapshot_max_bytes = 1,048,576` B (`1 MiB`) / `<= 32` chunks**; **unsolicited uploads from non-elected peers or stale turns MUST be dropped immediately**!). `relay_server_rs` retains `(turn_T, HashCheckpoint[T], uploader_slot, lz4_bytes)` in a per-room **`2`-slot bounded ring buffer (`<= 2 MiB`/room)** AND retains the compact **full match turn command log (`Turn 0 .. T_now`) + initial match metadata + `HashCheckpoint[0..T]`** through `MATCH_ENDED` (freed on room close once any pending verification finishes) so BOTH **checkpoint-resumed `verifier_rs` arbitration / Turn-0 fallback** AND **server-cached reconnect fallback** always have complete history!
    - **Reconnect Edge Cases (Pre-Turn-100, Standard + Server-Cached Fallback, End-of-Match)**:
      - *Disconnect before Turn `100`*: Reconnects cleanly via `<15s` pure Delta turn-log replay from `T_last_acked`, or `<=60s` Snapshot reconnect from **`HashCheckpoint[0]`** (from donor or server-retained `Lz4Snapshot[0]`) + live turn replay `0..T_now`.
-     - *Standard Reconnect (`T >= 100`) & Server-Cached Fallback*: Lowest-RTT active donor streams its client-retained `32 KB`-chunked `Lz4Snapshot` for `T`; if the donor disconnects, stalls, or fails hash verification (or if peers drop concurrently within the `60s` grace window), `relay_server_go` automatically fails over to an alternate active donor or streams its **server-retained `Lz4Snapshot[T]`** directly. In **all** paths (donor OR server-cached), the reconnecting client verifies **`ComputeHashes().world == HashCheckpoint[T]`** before resuming (neutralizing `1v1` tampered-snapshot cheating! On mismatch, the reconnecting client sends untrusted transport report `SNAPSHOT_HASH_MISMATCH`: `relay_server_go` performs bounded failover — **`<= 2` retries per reconnect attempt** across alternate donor / server-retained slot / prior certified slot `T - 100` / `HashCheckpoint[0]` — and **NEVER issues an anti-cheat flag, Ranked penalty, or permanent snapshot eviction solely on an unverified client claim**, optionally queuing the disputed snapshot bytes for authoritative `verifier_cpp` audit!) and replays buffered turns `T..T_now` at `MaxCatchUpTicksPerFrame = 8` (`60s`/`2`-pause `Grief-Pause` cap; `Slow-Peer >10s`).
-     - *Disconnect at/near End-of-Match*: If `match_outcome != InProgress` occurs during disconnect/transfer, `relay_server_go` certifies terminal `HashCheckpoint[T_end]`, cancels pending chunk transfer cleanly via `MATCH_ENDED`, and routes contested verdicts to `verifier_cpp`.
-3. **Isolated `verifier_cpp` Subprocess Pool (Zero `cgo`), Checkpoint-Resumed Arbitration & Bug-Safe Policy**:
-   - `relay_server_go` NEVER links `cgo`; it invokes `verifier_cpp` via an **isolated bounded Subprocess Pool** with strict OS limits (`RLIMIT_CPU`, `RLIMIT_AS`), rate-limiting per player, and **early stop at the first diverging `HashCheckpoint`**.
-   - **Checkpoint-Resumed Fast Verification (Avoiding Turn-0 Replays on Late-Game Desyncs)**: On desync at checkpoint `T_div`, `relay_server_go` passes its server-retained pre-divergence `Lz4Snapshot` ring-buffer candidates (`T_base < T_div`, newest certified consensus slot first) alongside `(ruleset, map, initial_seed, HashCheckpoint log, full turn command stream 0..T_div)` to `verifier_cpp`. Before trusting any candidate `Lz4Snapshot[T_base]`, **`verifier_cpp` MUST load it via `ReadLz4Snapshot` and prove `CurrentTick() == 2*T_base` AND `ComputeHashes().world == HashCheckpoint[T_base]`** (matching the unanimous pre-divergence consensus hash!). Once proven, `verifier_cpp` resumes directly from Turn `T_base` and replays ONLY `T_base..T_div` (`<= 100` turns / `<= 200` ticks when resuming from the immediately preceding checkpoint), eliminating Turn-0 replay bottlenecks on late-game matches. If a candidate snapshot fails deserialization or hash verification (e.g., a malicious peer uploaded a tampered checkpoint snapshot), **`verifier_cpp` (as sole authoritative arbiter)** emits **`SNAPSHOT_TAMPER_DETECTED`** (with `uploader_slot` telemetry, prompting permanent eviction & anti-cheat logging) and automatically falls back to the earlier certified ring-buffer slot (uploaded by another peer via rotation) or full deterministic Turn `0` / initial-seed replay from the retained `0..T_div` command log—still stopping at the first diverging checkpoint.
+     - *Standard Reconnect (`T >= 100`) & Server-Cached Fallback*: Lowest-RTT active donor streams its client-retained `32 KB`-chunked `Lz4Snapshot` for `T`; if the donor disconnects, stalls, or fails hash verification (or if peers drop concurrently within the `60s` grace window), `relay_server_rs` automatically fails over to an alternate active donor or streams its **server-retained `Lz4Snapshot[T]`** directly. In **all** paths (donor OR server-cached), the reconnecting client verifies **`current_tick() == 2*T && compute_hashes().world == HashCheckpoint[T]`** before resuming (neutralizing `1v1` tampered-snapshot cheating! On mismatch, the reconnecting client sends untrusted transport report `SNAPSHOT_HASH_MISMATCH`: `relay_server_rs` performs bounded failover — **`<= 2` retries per reconnect attempt** across alternate donor / server-retained slot / prior certified slot `T - 100` / `HashCheckpoint[0]` — and **NEVER issues an anti-cheat flag, Ranked penalty, or permanent snapshot eviction solely on an unverified client claim**, optionally queuing the disputed snapshot bytes for authoritative `verifier_rs` audit!) and replays buffered turns `T..T_now` at `MaxCatchUpTicksPerFrame = 8` (`60s`/`2`-pause `Grief-Pause` cap; `Slow-Peer >10s`).
+     - *Disconnect at/near End-of-Match*: If `match_outcome != InProgress` occurs during disconnect/transfer, `relay_server_rs` certifies terminal `HashCheckpoint[T_end]`, cancels pending chunk transfer cleanly via `MATCH_ENDED`, and routes contested verdicts to `verifier_rs`.
+3. **Isolated `verifier_rs` Subprocess Pool (`RLIMIT_CPU`/`RLIMIT_AS`), Checkpoint-Resumed Arbitration & Bug-Safe Policy**:
+   - `relay_server_rs` NEVER runs untrusted match verification directly inside its async Tokio worker threads; it invokes the standalone `#![forbid(unsafe_code)]` `verifier_rs` CLI binary via an **isolated bounded Subprocess Pool** with strict OS resource limits (`RLIMIT_CPU`, `RLIMIT_AS` enforced cleanly via `prlimit` or isolated `rlimit` wrapper + wall-clock timeout), rate-limiting per player, and **early stop at the first diverging `HashCheckpoint`**.
+   - **Checkpoint-Resumed Fast Verification (Avoiding Turn-0 Replays on Late-Game Desyncs)**: On desync at checkpoint `T_div`, `relay_server_rs` passes its server-retained pre-divergence `Lz4Snapshot` ring-buffer candidates (`T_base < T_div`, newest certified consensus slot first) alongside `(ruleset, map, initial_seed, HashCheckpoint log, full turn command stream 0..T_div)` to `verifier_rs`. Before trusting any candidate `Lz4Snapshot[T_base]`, **`verifier_rs` MUST load it via `read_lz4_snapshot` and prove `current_tick() == 2*T_base` AND `compute_hashes().world == HashCheckpoint[T_base]`** (matching the unanimous pre-divergence consensus hash!). Once proven, `verifier_rs` resumes directly from Turn `T_base` and replays ONLY `T_base..T_div` (`<= 100` turns / `<= 200` ticks when resuming from the immediately preceding checkpoint), eliminating Turn-0 replay bottlenecks on late-game matches. If a candidate snapshot fails deserialization or hash verification (e.g., a malicious peer uploaded a tampered checkpoint snapshot), **`verifier_rs` (as sole authoritative arbiter)** emits **`SNAPSHOT_TAMPER_DETECTED`** (with `uploader_slot` telemetry, prompting permanent eviction & anti-cheat logging) and automatically falls back to the earlier certified ring-buffer slot (uploaded by another peer via rotation) or full deterministic Turn `0` / initial-seed replay from the retained `0..T_div` command log—still stopping at the first diverging checkpoint.
    - If `H_A == H_truth && H_B != H_truth` -> `B` receives Ranked Loss + anti-cheat flag. If **`H_A != H_truth && H_B != H_truth`** -> **`NO_CONTEST`** + anonymized bug dump (never punishing innocent players for engine bugs).
-4. **Fail-Closed Attestation & Local `postgres:16-alpine` Docker Stack**:
-   - `DevMockAttestationGate` is strictly compiled only under **`//go:build dev_mock_attestation`**. Standard production builds (`go build`) compile ONLY `PlayIntegrityAttestationGate` (**compile-time Fail-Closed**).
-   - `docker-compose.yml` launches `relay_server_go` + `verifier_cpp` + **`postgres:16-alpine`** initialized with **`supabase/local_supabase_auth_shim.sql`** (creating `auth.users`, `auth.uid()`, `authenticated`, **`CREATE ROLE service_role NOLOGIN BYPASSRLS;`**, and `GRANT USAGE ON SCHEMA public TO authenticated, service_role;` + default/table DML `GRANT`s for `service_role`, matching real Supabase!) followed by sorted **`supabase/migrations/*.sql`** (`M05` ships self-contained **`000_match_verification_log.sql`** defining `match_verification_log(match_id, verdict, diverging_turn, resumed_from_checkpoint_turn, tampered_snapshot_uploaders JSONB, bug_dump_ref, created_at)` with `service_role`-only write RLS so `M05` runs independently of `M10a` and aligns 100% with `M10a` DB writes; `M10a` adds `001_profiles_and_elo.sql`, `002_ugc_maps_and_moderation.sql`, and `003_account_deletion_rpc.sql` where `request_account_deletion()` is declared **`SECURITY DEFINER SET search_path = public, auth`**).
+4. **Compile-Time Fail-Closed Attestation & Local `postgres:16-alpine` Docker Stack**:
+   - `DevMockAttestationGate` is strictly compiled only under Cargo feature **`#[cfg(feature = "dev_mock_attestation")]`** (with **`default = []`** in `crates/relay_server_rs/Cargo.toml`). Standard production builds (`cargo build --release -p relay_server_rs`) compile ONLY `PlayIntegrityAttestationGate` (**compile-time Fail-Closed**).
+   - `docker-compose.yml` launches `relay_server_rs` + `verifier_rs` + **`postgres:16-alpine`** initialized with **`supabase/local_supabase_auth_shim.sql`** (creating `auth.users`, `auth.uid()`, `authenticated`, **`CREATE ROLE service_role NOLOGIN BYPASSRLS;`**, and `GRANT USAGE ON SCHEMA public TO authenticated, service_role;` + default/table DML `GRANT`s for `service_role`, matching real Supabase!) followed by sorted **`supabase/migrations/*.sql`** (`M05` ships self-contained **`000_match_verification_log.sql`** defining `match_verification_log(match_id, verdict, diverging_turn, resumed_from_checkpoint_turn, tampered_snapshot_uploaders JSONB, bug_dump_ref, created_at)` with `service_role`-only write RLS so `M05` runs independently of `M10a` and aligns 100% with `M10a` DB writes; `M10a` adds `001_profiles_and_elo.sql`, `002_ugc_maps_and_moderation.sql`, and `003_account_deletion_rpc.sql` where `request_account_deletion()` is declared **`SECURITY DEFINER SET search_path = public, auth`**).
 
 ---
 
-## 8. NORMATIVE C++20 ABI CONTRACTS (`core_sim/include/`)
+## 8. NORMATIVE RUST ABI CONTRACTS (`crates/wire_protocol` & `crates/core_sim`)
 
-```cpp
-#pragma once
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <span>
+### 8.1 Shared `#![no_std]` Wire Protocol (`crates/wire_protocol/src/lib.rs`)
+```rust
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::float_arithmetic,
+    clippy::float_cmp,
+    clippy::float_cmp_const,
+    clippy::lossy_float_literal
+)]
 
-namespace iron_horizon::sim {
+pub const MAX_PLAYER_TURN_COMMANDS: u32 = 16;
+pub const MAX_PLAYER_TURN_BYTES: u32 = 2048; // Hard anti-DoS cap per player per 100ms turn (4v4 safe)
+pub const MAX_SELECTION_UNIT_IDS: u16 = 200;
 
-// --- 1. Saturated Q32.32 Fixed64 (Bit-identical across __int128 fast path & portable 64-bit limbs) ---
-struct Fixed64 {
-    int64_t raw{};
-    static constexpr int64_t kOne = 1LL << 32; // 1.0 == 1.0 World Meter (1 Tile == 3.0m)
-    static constexpr Fixed64 FromMeters(int32_t m) noexcept { return {static_cast<int64_t>(m) << 32}; }
-    static constexpr Fixed64 FromCm(int32_t cm) noexcept { return {(static_cast<int64_t>(cm) << 32) / 100LL}; }
-    static constexpr Fixed64 FromBps(int32_t bps) noexcept { return {(static_cast<int64_t>(bps) << 32) / 10000LL}; }
-
-    static constexpr Fixed64 Mul(Fixed64 a, Fixed64 b) noexcept {
-        const bool neg = (a.raw < 0) ^ (b.raw < 0);
-        const int64_t clamp_val = neg ? std::numeric_limits<int64_t>::min() : std::numeric_limits<int64_t>::max();
-        const uint64_t ua = a.raw < 0 ? 0ULL - static_cast<uint64_t>(a.raw) : static_cast<uint64_t>(a.raw);
-        const uint64_t ub = b.raw < 0 ? 0ULL - static_cast<uint64_t>(b.raw) : static_cast<uint64_t>(b.raw);
-#if defined(__SIZEOF_INT128__)
-        __extension__ typedef unsigned __int128 u128;
-        const u128 prod = (static_cast<u128>(ua) * static_cast<u128>(ub)) >> 32;
-        if (neg) return prod >= 0x8000000000000000ULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(0ULL - static_cast<uint64_t>(prod))};
-        return prod > 0x7FFFFFFFFFFFFFFFULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(prod)};
-#else
-        const uint64_t a_hi = ua >> 32, a_lo = ua & 0xFFFFFFFFULL;
-        const uint64_t b_hi = ub >> 32, b_lo = ub & 0xFFFFFFFFULL;
-        const uint64_t p_hh = a_hi * b_hi;
-        if (p_hh > 0x80000000ULL) return {clamp_val};
-        uint64_t res = p_hh << 32;
-        const uint64_t p_hl = a_hi * b_lo, p_lh = a_lo * b_hi, p_ll_hi = (a_lo * b_lo) >> 32;
-        if (p_hl > std::numeric_limits<uint64_t>::max() - res) return {clamp_val};
-        res += p_hl;
-        if (p_lh > std::numeric_limits<uint64_t>::max() - res) return {clamp_val};
-        res += p_lh;
-        if (p_ll_hi > std::numeric_limits<uint64_t>::max() - res) return {clamp_val};
-        res += p_ll_hi;
-        if (neg) return res >= 0x8000000000000000ULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(0ULL - res)};
-        return res > 0x7FFFFFFFFFFFFFFFULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(res)};
-#endif
-    }
-
-    static constexpr Fixed64 Div(Fixed64 a, Fixed64 b) noexcept {
-        if (b.raw == 0) {
-            if (a.raw == 0) return {0};
-            return {a.raw < 0 ? std::numeric_limits<int64_t>::min() : std::numeric_limits<int64_t>::max()};
-        }
-        const bool neg = (a.raw < 0) ^ (b.raw < 0);
-        const int64_t clamp_val = neg ? std::numeric_limits<int64_t>::min() : std::numeric_limits<int64_t>::max();
-        const uint64_t ua = a.raw < 0 ? 0ULL - static_cast<uint64_t>(a.raw) : static_cast<uint64_t>(a.raw);
-        const uint64_t ub = b.raw < 0 ? 0ULL - static_cast<uint64_t>(b.raw) : static_cast<uint64_t>(b.raw);
-#if defined(__SIZEOF_INT128__)
-        __extension__ typedef unsigned __int128 u128;
-        const u128 q128 = (static_cast<u128>(ua) << 32) / ub;
-        if (neg) return q128 >= 0x8000000000000000ULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(0ULL - static_cast<uint64_t>(q128))};
-        return q128 > 0x7FFFFFFFFFFFFFFFULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(q128)};
-#else
-        uint64_t rem = ua >> 32, lo = ua << 32, q = 0;
-        if (rem >= ub) return {clamp_val};
-        for (int i = 0; i < 64; ++i) {
-            const uint64_t hi_bit = rem >> 63;
-            rem = (rem << 1) | (lo >> 63); lo <<= 1; q <<= 1;
-            if (hi_bit || rem >= ub) { rem -= ub; q |= 1ULL; }
-        }
-        if (neg) return q >= 0x8000000000000000ULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(0ULL - q)};
-        return q > 0x7FFFFFFFFFFFFFFFULL ? Fixed64{clamp_val} : Fixed64{static_cast<int64_t>(q)};
-#endif
-    }
-
-    static constexpr Fixed64 Sqrt(Fixed64 x) noexcept {
-        if (x.raw <= 0) return {0};
-        uint64_t hi = static_cast<uint64_t>(x.raw) >> 32, lo = static_cast<uint64_t>(x.raw) << 32;
-        int iters = 64;
-        if (hi == 0) { hi = lo; lo = 0; iters = 32; }
-        const int skip_pairs = std::countl_zero(hi) / 2;
-        if (skip_pairs > 0) {
-            const int shift = skip_pairs * 2;
-            hi = (hi << shift) | (lo >> (64 - shift)); lo <<= shift; iters -= skip_pairs;
-        }
-        uint64_t rem = 0, root = 0;
-        for (int i = 0; i < iters; ++i) {
-            rem = (rem << 2) | (hi >> 62);
-            hi = (hi << 2) | (lo >> 62); lo <<= 2;
-            const uint64_t cand = (root << 2) | 1ULL;
-            root <<= 1;
-            if (rem >= cand) { rem -= cand; root |= 1ULL; }
-        }
-        return {static_cast<int64_t>(root)};
-    }
-};
-
-// --- 2. Canonical 4-Byte Packed Tile Layout + TerrainGrid Side-Tables ---
-// Paired in TerrainGrid with:
-//   - Per-domain clearance grids: clearance_ground[w*h], clearance_naval[w*h], clearance_amphib[w*h] (uint8_t 0..2)
-//   - Dual-layer BridgeSpanRecord[16] (indexed by res_bridge[4..7] when has_bridge==1): deck_elev, water_elev, axis, intact, entity_id
-//   - Multi-dam flood side-tables: uint16_t flood_wave_step[w*h], uint8_t flood_source_dam_id[w*h], DamBreachState[4] (no 4-bit overflow!)
-struct TilePacked4B {
-    uint8_t nav_elev{};      // [0..1] base_elev(0..3), [2..5] passability(G/N/A/Build), [6..7] deck_elev(if has_bridge) else ground_clear_hint(0..2)
-    uint8_t biome_slope{};   // [0..2] biome_splat(0..7), [3..4] slope(0=Flat,1=Ramp,2=Cliff,3=BridgeDeck), [5..7] orient_or_var (Ramp:[5..6] N/E/S/W; Bridge:[5] N-S/E-W + [6..7] deck_delta; Flat/Cliff: var 0..7)
-    uint8_t cover_flood{};   // [0..1] cover(None/Rubble/Bunker/Civ), [2] flood_basin, [3] flooded, [4..7] visual_wave_step_clamped(0..15)
-    uint8_t res_bridge{};    // [0..1] res_type(None/Std/Rich/Tech), [2] has_bridge, [3] intact, [4..7] bridge_or_struct_id(0..15)
-};
-static_assert(sizeof(TilePacked4B) == 4);
-
-struct BridgeSpanRecord {
-    uint8_t  bridge_id{};        // 0..15 matching TilePacked4B::res_bridge[4..7]
-    uint8_t  deck_elevation{};   // 1..3 (ground deck layer)
-    uint8_t  water_elevation{};  // 0..2 (navigable water layer underneath)
-    uint8_t  axis_and_flags{};   // Bit0: axis (0=N-S, 1=E-W), Bit1: intact, Bit2: water_navigable_under
-    uint32_t span_entity_id{};   // Linked neutral_bridge_span EntityId
-};
-
-struct DamBreachState {
-    uint8_t  dam_id{};           // 0..3 (supports up to 4 independent dams)
-    uint8_t  is_breached{};      // 0=Intact, 1=Breached
-    uint16_t max_wave_step{};    // Full uint16_t BFS depth (zero 4-bit overflow)
-    uint32_t breached_tick{};    // Tick when breached (0 if intact)
-    uint32_t dam_entity_id{};    // Linked neutral_hydro_dam EntityId
-};
-
-// --- 3. Canonical 36-Byte Wire Command Header (30 Opcodes) + Non-Owning CommandView ---
-inline constexpr uint32_t kMaxPlayerTurnCommands = 16;
-inline constexpr uint32_t kMaxPlayerTurnBytes    = 2048; // Hard anti-DoS cap per player per 100ms turn (4v4 safe)
-
-enum class CommandOpcode : uint8_t {
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CommandOpcode {
+    #[default]
     NoOp = 0, Move = 1, AttackMove = 2, AttackEntity = 3, AttackGhostFootprint = 4,
     AttackGround = 5, DrawFormation = 6, Stop = 7, SetStance = 8, RetreatToRepair = 9,
     InteractTarget = 10, Evacuate = 11, UseUnitAbility = 12, ToggleEmcon = 13,
@@ -619,210 +514,573 @@ enum class CommandOpcode : uint8_t {
     SellStructure = 18, EnqueueOrCancelUnit = 19, SetRallyPoint = 20,
     BuyBuildingUpgrade = 21, ResearchDoctrine = 22, CastGeneralPower = 23,
     LaunchSuperweapon = 24, TacticalPing = 25, PauseOrResume = 26, Surrender = 27,
-    PauseProduction = 28, UnlockGeneralPower = 29
+    PauseProduction = 28, UnlockGeneralPower = 29,
+}
+const _: () = assert!(core::mem::size_of::<CommandOpcode>() == 1);
+
+impl CommandOpcode {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::NoOp), 1 => Some(Self::Move), 2 => Some(Self::AttackMove),
+            3 => Some(Self::AttackEntity), 4 => Some(Self::AttackGhostFootprint),
+            5 => Some(Self::AttackGround), 6 => Some(Self::DrawFormation), 7 => Some(Self::Stop),
+            8 => Some(Self::SetStance), 9 => Some(Self::RetreatToRepair),
+            10 => Some(Self::InteractTarget), 11 => Some(Self::Evacuate),
+            12 => Some(Self::UseUnitAbility), 13 => Some(Self::ToggleEmcon),
+            14 => Some(Self::ToggleOvercharge), 15 => Some(Self::DeployOrPackMcr),
+            16 => Some(Self::PlaceScaffold), 17 => Some(Self::CancelScaffold),
+            18 => Some(Self::SellStructure), 19 => Some(Self::EnqueueOrCancelUnit),
+            20 => Some(Self::SetRallyPoint), 21 => Some(Self::BuyBuildingUpgrade),
+            22 => Some(Self::ResearchDoctrine), 23 => Some(Self::CastGeneralPower),
+            24 => Some(Self::LaunchSuperweapon), 25 => Some(Self::TacticalPing),
+            26 => Some(Self::PauseOrResume), 27 => Some(Self::Surrender),
+            28 => Some(Self::PauseProduction), 29 => Some(Self::UnlockGeneralPower),
+            _ => None,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandHeader {
+    pub turn_id: u32,
+    pub player_slot: u8,
+    pub opcode: CommandOpcode,
+    pub flags: u16,            // Bit 0: AppendWaypoint, Bit 1: PerBuildingRallyOverride / PauseToggle
+    pub primary_id: u32,       // Building EntityId, Prototype HashId, Category ID, or Upgrade/Power HashId
+    pub target_entity_id: u32, // Validated against (Visual | Radar) for enemy targets; else NoOp
+    pub target_x_cm: i32,      // Move / PlaceScaffold / AttackGround / DrawFormation start X
+    pub target_y_cm: i32,      // Move / PlaceScaffold / AttackGround / DrawFormation start Y
+    pub aux_x_cm: i32,         // DrawFormation end X, PlaceScaffold facing (0..3), or queue_delta
+    pub aux_y_cm: i32,         // DrawFormation end Y, Stance enum, or Ability slot
+    pub sel_count: u16,        // 0..=200 selected u32 unit IDs immediately following on wire
+    pub reserved: u16,
+}
+const _: () = assert!(core::mem::size_of::<CommandHeader>() == 36);
+
+impl CommandHeader {
+    pub const WIRE_BYTES: u32 = 36;
+
+    pub fn to_le_bytes(&self) -> [u8; 36] {
+        let mut out = [0_u8; 36];
+        out[0..4].copy_from_slice(&self.turn_id.to_le_bytes());
+        out[4] = self.player_slot;
+        out[5] = self.opcode as u8;
+        out[6..8].copy_from_slice(&self.flags.to_le_bytes());
+        out[8..12].copy_from_slice(&self.primary_id.to_le_bytes());
+        out[12..16].copy_from_slice(&self.target_entity_id.to_le_bytes());
+        out[16..20].copy_from_slice(&self.target_x_cm.to_le_bytes());
+        out[20..24].copy_from_slice(&self.target_y_cm.to_le_bytes());
+        out[24..28].copy_from_slice(&self.aux_x_cm.to_le_bytes());
+        out[28..32].copy_from_slice(&self.aux_y_cm.to_le_bytes());
+        out[32..34].copy_from_slice(&self.sel_count.to_le_bytes());
+        out[34..36].copy_from_slice(&self.reserved.to_le_bytes());
+        out
+    }
+
+    pub fn from_le_bytes(buf: &[u8; 36]) -> Option<Self> {
+        let opcode = CommandOpcode::from_u8(buf[5])?;
+        let sel_count = u16::from_le_bytes([buf[32], buf[33]]);
+        if sel_count > MAX_SELECTION_UNIT_IDS {
+            return None;
+        }
+        Some(Self {
+            turn_id: u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]),
+            player_slot: buf[4],
+            opcode,
+            flags: u16::from_le_bytes([buf[6], buf[7]]),
+            primary_id: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+            target_entity_id: u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]),
+            target_x_cm: i32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]),
+            target_y_cm: i32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]),
+            aux_x_cm: i32::from_le_bytes([buf[24], buf[25], buf[26], buf[27]]),
+            aux_y_cm: i32::from_le_bytes([buf[28], buf[29], buf[30], buf[31]]),
+            sel_count,
+            reserved: u16::from_le_bytes([buf[34], buf[35]]),
+        })
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LockstepCommandView<'a> {
+    pub hdr: CommandHeader,
+    pub unit_ids: &'a [u32],
+}
+```
+
+### 8.2 Deterministic `#![no_std]` Simulation ABI (`crates/core_sim/src/lib.rs`)
+```rust
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::float_arithmetic,
+    clippy::float_cmp,
+    clippy::float_cmp_const,
+    clippy::lossy_float_literal
+)]
+
+extern crate alloc;
+
+pub use wire_protocol::{
+    CommandHeader, CommandOpcode, LockstepCommandView, MAX_PLAYER_TURN_BYTES,
+    MAX_PLAYER_TURN_COMMANDS, MAX_SELECTION_UNIT_IDS,
 };
 
-struct CommandHeader {
-    uint32_t turn_id{};
-    uint8_t  player_slot{};
-    CommandOpcode opcode{CommandOpcode::NoOp};
-    uint16_t flags{};            // Bit 0: AppendWaypoint, Bit 1: PerBuildingRallyOverride / PauseToggle
-    uint32_t primary_id{};       // Building EntityId, Prototype HashId, Category ID, or Upgrade/Power HashId
-    uint32_t target_entity_id{}; // Validated against (Visual | Radar) for enemy targets; else NoOp
-    int32_t  target_x_cm{};      // Move / PlaceScaffold / AttackGround / DrawFormation start X
-    int32_t  target_y_cm{};      // Move / PlaceScaffold / AttackGround / DrawFormation start Y
-    int32_t  aux_x_cm{};         // DrawFormation end X, PlaceScaffold facing (0..3), or queue_delta
-    int32_t  aux_y_cm{};         // DrawFormation end Y, Stance enum, or Ability slot
-    uint16_t sel_count{};        // 0..200 selected uint32_t unit IDs immediately following on wire
-    uint16_t reserved{};
-};
-static_assert(sizeof(CommandHeader) == 36);
+// --- 1. Saturated Q32.32 Fixed64 (Native Rust i128/u128 + CLZ leading_zeros() Sqrt, 0 FP) ---
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Fixed64 {
+    pub raw: i64,
+}
+const _: () = assert!(core::mem::size_of::<Fixed64>() == 8);
 
-struct LockstepCommandView {
-    CommandHeader hdr{};
-    std::span<const uint32_t> unit_ids{};
-};
+impl Fixed64 {
+    pub const ZERO: Self = Self { raw: 0 };
+    pub const ONE: Self = Self { raw: 1_i64 << 32 }; // 1.0 == 1.0 World Meter (1 Tile == 3.0m)
 
-// --- 4. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction (v4.2 — 10 Spans) ---
-// All headings are int16_t centidegrees in (-18000, +18000]: 0=+X East, +9000=+Y South, +-18000=-X West, -9000=-Y North.
-struct RenderEntityPacked {
-    uint32_t entity_id{};
-    uint16_t archetype_bucket_id{};
-    uint8_t  owner_slot{};
+    pub const fn from_meters(m: i32) -> Self { Self { raw: (m as i64) << 32 } }
+    pub const fn from_cm(cm: i32) -> Self { Self { raw: ((cm as i64) << 32) / 100 } }
+    pub const fn from_bps(bps: i32) -> Self { Self { raw: ((bps as i64) << 32) / 10_000 } }
+
+    pub const fn mul(self, rhs: Self) -> Self {
+        let neg = (self.raw < 0) ^ (rhs.raw < 0);
+        let ua = self.raw.unsigned_abs() as u128;
+        let ub = rhs.raw.unsigned_abs() as u128;
+        let prod = (ua * ub) >> 32;
+        if neg {
+            if prod >= 0x8000_0000_0000_0000_u128 {
+                Self { raw: i64::MIN }
+            } else {
+                Self { raw: (0_u64.wrapping_sub(prod as u64)) as i64 }
+            }
+        } else if prod > (i64::MAX as u128) {
+            Self { raw: i64::MAX }
+        } else {
+            Self { raw: prod as i64 }
+        }
+    }
+
+    pub const fn div(self, rhs: Self) -> Self {
+        if rhs.raw == 0 {
+            if self.raw == 0 {
+                return Self::ZERO;
+            }
+            return Self { raw: if self.raw < 0 { i64::MIN } else { i64::MAX } };
+        }
+        let neg = (self.raw < 0) ^ (rhs.raw < 0);
+        let ua = self.raw.unsigned_abs() as u128;
+        let ub = rhs.raw.unsigned_abs() as u128;
+        let q128 = (ua << 32) / ub;
+        if neg {
+            if q128 >= 0x8000_0000_0000_0000_u128 {
+                Self { raw: i64::MIN }
+            } else {
+                Self { raw: (0_u64.wrapping_sub(q128 as u64)) as i64 }
+            }
+        } else if q128 > (i64::MAX as u128) {
+            Self { raw: i64::MAX }
+        } else {
+            Self { raw: q128 as i64 }
+        }
+    }
+
+    pub const fn sqrt(self) -> Self {
+        if self.raw <= 0 {
+            return Self::ZERO;
+        }
+        let ux = self.raw as u64;
+        let mut hi = ux >> 32;
+        let mut lo = ux << 32;
+        let mut iters: u32 = 64;
+        if hi == 0 {
+            hi = lo;
+            lo = 0;
+            iters = 32;
+        }
+        let skip_pairs: u32 = hi.leading_zeros() / 2;
+        if skip_pairs > 0 {
+            let shift: u32 = skip_pairs * 2;
+            hi = (hi << shift) | (lo >> (64 - shift));
+            lo <<= shift;
+            iters -= skip_pairs;
+        }
+        let mut rem: u64 = 0;
+        let mut root: u64 = 0;
+        let mut i: u32 = 0;
+        while i < iters {
+            rem = (rem << 2) | (hi >> 62);
+            hi = (hi << 2) | (lo >> 62);
+            lo <<= 2;
+            let cand = (root << 2) | 1;
+            root <<= 1;
+            if rem >= cand {
+                rem -= cand;
+                root |= 1;
+            }
+            i += 1;
+        }
+        Self { raw: root as i64 }
+    }
+}
+
+// --- 2. Canonical 4-Byte Packed Tile Layout + TerrainGrid Side-Tables ---
+// Paired in TerrainGrid with:
+//   - Per-domain clearance grids: clearance_ground[w*h], clearance_naval[w*h], clearance_amphib[w*h] (u8 0..2)
+//   - Dual-layer BridgeSpanRecord[16] (indexed by res_bridge[4..7] when has_bridge==1): deck_elev, water_elev, axis, intact, entity_id
+//   - Multi-dam flood side-tables: u16 flood_wave_step[w*h], u8 flood_source_dam_id[w*h], DamBreachState[4] (no 4-bit overflow!)
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TilePacked4B {
+    pub nav_elev: u8,    // [0..1] base_elev(0..3), [2..5] passability(G/N/A/Build), [6..7] deck_elev(if has_bridge) else ground_clear_hint(0..2)
+    pub biome_slope: u8, // [0..2] biome_splat(0..7), [3..4] slope(0=Flat,1=Ramp,2=Cliff,3=BridgeDeck), [5..7] orient_or_var (Ramp:[5..6] N/E/S/W; Bridge:[5] N-S/E-W + [6..7] deck_delta; Flat/Cliff: var 0..7)
+    pub cover_flood: u8, // [0..1] cover(None/Rubble/Bunker/Civ), [2] flood_basin, [3] flooded, [4..7] visual_wave_step_clamped(0..15)
+    pub res_bridge: u8,  // [0..1] res_type(None/Std/Rich/Tech), [2] has_bridge, [3] intact, [4..7] bridge_or_struct_id(0..15)
+}
+const _: () = assert!(core::mem::size_of::<TilePacked4B>() == 4);
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BridgeSpanRecord {
+    pub bridge_id: u8,       // 0..15 matching TilePacked4B::res_bridge[4..7]
+    pub deck_elevation: u8,  // 1..3 (ground deck layer)
+    pub water_elevation: u8, // 0..2 (navigable water layer underneath)
+    pub axis_and_flags: u8,  // Bit0: axis (0=N-S, 1=E-W), Bit1: intact, Bit2: water_navigable_under
+    pub span_entity_id: u32, // Linked neutral_bridge_span EntityId
+}
+const _: () = assert!(core::mem::size_of::<BridgeSpanRecord>() == 8);
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct DamBreachState {
+    pub dam_id: u8,        // 0..3 (supports up to 4 independent dams)
+    pub is_breached: u8,   // 0=Intact, 1=Breached
+    pub max_wave_step: u16, // Full u16 BFS depth (zero 4-bit overflow)
+    pub breached_tick: u32, // Tick when breached (0 if intact)
+    pub dam_entity_id: u32, // Linked neutral_hydro_dam EntityId
+}
+const _: () = assert!(core::mem::size_of::<DamBreachState>() == 12);
+
+// --- 3. Zero-Heap-Alloc Double-Buffered Viewer-Filtered Render Extraction (v4.2 — 10 Slices) ---
+// All headings are i16 centidegrees in (-18000, +18000]: 0=+X East, +9000=+Y South, +-18000=-X West, -9000=-Y North.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderEntityPacked {
+    pub entity_id: u32,
+    pub archetype_bucket_id: u16,
+    pub owner_slot: u8,
     // flags: Bit0: FrozenGhost, Bit1: CloakedFriendly, Bit2: EmpDisabled, Bit3: LowPowerDim,
     //        Bit4: TotalBlackoutDroop, Bit5: DiscontinuousTeleport (snap interp!), Bit6: HitFlash, Bit7: TargetMarked
-    uint8_t  flags{};
-    int32_t  pos_x_cm{}, pos_y_cm{}, pos_z_cm{};
-    int16_t  hull_yaw_cdeg{}, turret_yaw_cdeg{}, pitch_cdeg{}, roll_cdeg{};
-    uint16_t hp_ratio_bps{}, build_progress_bps{};
-    uint8_t  squad_alive{}, veterancy_rank{}, anim_clip{}, anim_frame{};
+    pub flags: u8,
+    pub pos_x_cm: i32,
+    pub pos_y_cm: i32,
+    pub pos_z_cm: i32,
+    pub hull_yaw_cdeg: i16,
+    pub turret_yaw_cdeg: i16,
+    pub pitch_cdeg: i16,
+    pub roll_cdeg: i16,
+    pub hp_ratio_bps: u16,
+    pub build_progress_bps: u16,
+    pub squad_alive: u8,
+    pub veterancy_rank: u8,
+    pub anim_clip: u8,
+    pub anim_frame: u8,
     // custom_state: [0..1] stance, [2] emcon_active, [3] overcharge_active,
     //               [4..5] ammo_or_cargo_tier (0..3), [6] recoil_triggered, [7] salvage_or_shield_active
-    uint8_t  custom_state{};
-    uint8_t  reserved[3]{};
-};
+    pub custom_state: u8,
+    pub reserved: [u8; 3],
+}
+const _: () = assert!(core::mem::size_of::<RenderEntityPacked>() == 40);
 
-struct RenderProjectilePacked {
-    uint32_t projectile_id{};
-    uint16_t weapon_archetype_id{};
-    uint8_t  owner_slot{};
-    uint8_t  flags{};            // Bit0: HighAltOrdnance, Bit1: Interceptable, Bit2: BallisticArc, Bit3: BeamActive
-    int32_t  pos_x_cm{}, pos_y_cm{}, pos_z_cm{};
-    int16_t  yaw_cdeg{}, pitch_cdeg{};
-    uint16_t intercept_hp_ratio_bps{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderProjectilePacked {
+    pub projectile_id: u32,
+    pub weapon_archetype_id: u16,
+    pub owner_slot: u8,
+    pub flags: u8, // Bit0: HighAltOrdnance, Bit1: Interceptable, Bit2: BallisticArc, Bit3: BeamActive
+    pub pos_x_cm: i32,
+    pub pos_y_cm: i32,
+    pub pos_z_cm: i32,
+    pub yaw_cdeg: i16,
+    pub pitch_cdeg: i16,
+    pub intercept_hp_ratio_bps: u16,
+    pub reserved: u16,
+}
+const _: () = assert!(core::mem::size_of::<RenderProjectilePacked>() == 28);
 
-struct ProductionQueueSlot {
-    uint32_t producer_entity_id{};
-    uint32_t prototype_hash_id{};
-    uint8_t  category{};         // 0=Base, 1=Defense, 2=Infantry, 3=Vehicle, 4=Air, 5=Naval
-    uint8_t  queued_count{};
-    uint8_t  is_paused{};
-    uint8_t  reserved{};
-    uint16_t progress_bps{};
-    uint16_t remaining_ticks{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProductionQueueSlot {
+    pub producer_entity_id: u32,
+    pub prototype_hash_id: u32,
+    pub category: u8, // 0=Base, 1=Defense, 2=Infantry, 3=Vehicle, 4=Air, 5=Naval
+    pub queued_count: u8,
+    pub is_paused: u8,
+    pub reserved: u8,
+    pub progress_bps: u16,
+    pub remaining_ticks: u16,
+}
+const _: () = assert!(core::mem::size_of::<ProductionQueueSlot>() == 16);
 
-struct TacticalPingEvent {
-    uint8_t  ping_type{};        // 0=Attack, 1=Defend, 2=Warning, 3=Rally, 4=Superweapon
-    uint8_t  owner_slot{};
-    uint16_t remaining_ticks{};
-    int32_t  x_cm{}, y_cm{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TacticalPingEvent {
+    pub ping_type: u8, // 0=Attack, 1=Defend, 2=Warning, 3=Rally, 4=Superweapon
+    pub owner_slot: u8,
+    pub remaining_ticks: u16,
+    pub x_cm: i32,
+    pub y_cm: i32,
+}
+const _: () = assert!(core::mem::size_of::<TacticalPingEvent>() == 12);
 
-struct RenderWaypointSegment {
-    uint32_t entity_id{};
-    uint8_t  order_type{};       // 0=Move, 1=AttackMove, 2=AttackTarget, 3=RetreatRepair, 4=Interact
-    uint8_t  seq_index{};
-    uint16_t reserved{};
-    int32_t  x0_cm{}, y0_cm{}, x1_cm{}, y1_cm{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderWaypointSegment {
+    pub entity_id: u32,
+    pub order_type: u8, // 0=Move, 1=AttackMove, 2=AttackTarget, 3=RetreatRepair, 4=Interact
+    pub seq_index: u8,
+    pub reserved: u16,
+    pub x0_cm: i32,
+    pub y0_cm: i32,
+    pub x1_cm: i32,
+    pub y1_cm: i32,
+}
+const _: () = assert!(core::mem::size_of::<RenderWaypointSegment>() == 24);
 
-struct RenderRallyPoint {
-    uint32_t producer_entity_id{}; // 0 if unified category rally point
-    uint8_t  category{};           // 2=Infantry, 3=Vehicle, 4=Air, 5=Naval
-    uint8_t  is_per_building_override{};
-    uint16_t reserved{};
-    int32_t  origin_x_cm{}, origin_y_cm{}, target_x_cm{}, target_y_cm{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderRallyPoint {
+    pub producer_entity_id: u32, // 0 if unified category rally point
+    pub category: u8,            // 2=Infantry, 3=Vehicle, 4=Air, 5=Naval
+    pub is_per_building_override: u8,
+    pub reserved: u16,
+    pub origin_x_cm: i32,
+    pub origin_y_cm: i32,
+    pub target_x_cm: i32,
+    pub target_y_cm: i32,
+}
+const _: () = assert!(core::mem::size_of::<RenderRallyPoint>() == 24);
 
-struct ScenarioObjectiveView {
-    uint32_t objective_hash_id{};
-    uint8_t  state{};            // 0=Hidden, 1=Active, 2=Completed, 3=Failed
-    uint8_t  is_bonus{};
-    uint16_t progress_current{};
-    uint16_t progress_target{};
-    uint16_t reserved{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScenarioObjectiveView {
+    pub objective_hash_id: u32,
+    pub state: u8, // 0=Hidden, 1=Active, 2=Completed, 3=Failed
+    pub is_bonus: u8,
+    pub progress_current: u16,
+    pub progress_target: u16,
+    pub reserved: u16,
+}
+const _: () = assert!(core::mem::size_of::<ScenarioObjectiveView>() == 12);
 
-struct ScenarioHudState {
-    uint32_t active_scenario_hash{};
-    uint32_t highlight_control_hash{}; // 0 if none (Tutorial HUD callout)
-    uint8_t  objective_count{};        // 0..8
-    uint8_t  reserved[3]{};
-    ScenarioObjectiveView objectives[8]{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScenarioHudState {
+    pub active_scenario_hash: u32,
+    pub highlight_control_hash: u32, // 0 if none (Tutorial HUD callout)
+    pub objective_count: u8,         // 0..=8
+    pub reserved: [u8; 3],
+    pub objectives: [ScenarioObjectiveView; 8],
+}
+const _: () = assert!(core::mem::size_of::<ScenarioHudState>() == 108);
 
-struct SimVfxEvent   { uint16_t vfx_id{}; uint8_t owner_slot{}; uint8_t flags{}; int32_t x0_cm{}, y0_cm{}, z0_cm{}, x1_cm{}, y1_cm{}, z1_cm{}; };
-struct SimAudioEvent { uint16_t cue_id{}; uint8_t bus_id{}; uint8_t priority{}; int32_t x_cm{}, y_cm{}; uint32_t source_entity_id{}; };
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SimVfxEvent {
+    pub vfx_id: u16,
+    pub owner_slot: u8,
+    pub flags: u8,
+    pub x0_cm: i32,
+    pub y0_cm: i32,
+    pub z0_cm: i32,
+    pub x1_cm: i32,
+    pub y1_cm: i32,
+    pub z1_cm: i32,
+}
+const _: () = assert!(core::mem::size_of::<SimVfxEvent>() == 28);
 
-struct SuperweaponTimerView {
-    uint8_t  owner_slot{};
-    uint8_t  state{};            // 0=None, 1=Charging, 2=PausedLowPower, 3=Ready
-    uint16_t archetype_id{};
-    uint32_t remaining_ticks{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SimAudioEvent {
+    pub cue_id: u16,
+    pub bus_id: u8,
+    pub priority: u8,
+    pub x_cm: i32,
+    pub y_cm: i32,
+    pub source_entity_id: u32,
+}
+const _: () = assert!(core::mem::size_of::<SimAudioEvent>() == 16);
 
-struct SelectedEntityTelemetry {
-    uint32_t entity_id{};        // 0 if none or hidden by FoW
-    uint16_t archetype_id{};
-    uint8_t  owner_slot{};
-    uint8_t  armor_class{};
-    int32_t  hp_current{}, hp_max{};
-    uint16_t weapon0_id{}, weapon1_id{};
-    uint8_t  veterancy_rank{}, squad_alive{}, squad_max{}, ammo_current{};
-    uint8_t  ammo_max{}, cargo_used{}, cargo_cap{}, stance{};
-    uint8_t  ability_count{}, flags{};
-    uint16_t ability_cooldown_ticks[2]{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SuperweaponTimerView {
+    pub owner_slot: u8,
+    pub state: u8, // 0=None, 1=Charging, 2=PausedLowPower, 3=Ready
+    pub archetype_id: u16,
+    pub remaining_ticks: u32,
+}
+const _: () = assert!(core::mem::size_of::<SuperweaponTimerView>() == 8);
 
-struct PlayerHudTelemetry {
-    int32_t  cash{}, power_produced{}, power_consumed{};
-    uint8_t  power_state{};      // 0 = Normal, 1 = LowPower, 2 = TotalBlackout
-    uint8_t  commander_xp_points{};
-    uint8_t  active_doctrine_id{};
-    uint8_t  unlocked_powers_mask{}; // Bitmask of unlocked T1/T2/T3 General Powers
-    uint32_t xp_progress_pts{};
-    uint16_t entity_count{}, entity_cap{};
-    uint16_t power_cooldown_ticks[6]{}; // Remaining CD ticks per General Power slot
-    uint32_t superweapon_remaining_ticks{}; // Viewer's own SW countdown (convenience mirror)
-    uint8_t  active_superweapon_count{};    // 0..8 match-wide viewer-visible SW timers
-    uint8_t  match_outcome{};               // 0=InProgress, 1=Victory, 2=Defeat, 3=DrawNoContest
-    uint8_t  match_end_reason{};            // 0=None, 1=Elimination, 2=Surrender, 3=ScenarioObjective, 4=DesyncNoContest
-    uint8_t  reserved{};
-    uint16_t anti_hide_reveal_ticks{};      // Countdown to 1800t anti-hide reveal if 0 completed structures
-    uint16_t reserved2{};
-    SuperweaponTimerView    superweapons[8]{};
-    SelectedEntityTelemetry selected_entity{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectedEntityTelemetry {
+    pub entity_id: u32, // 0 if none or hidden by FoW
+    pub archetype_id: u16,
+    pub owner_slot: u8,
+    pub armor_class: u8,
+    pub hp_current: i32,
+    pub hp_max: i32,
+    pub weapon0_id: u16,
+    pub weapon1_id: u16,
+    pub veterancy_rank: u8,
+    pub squad_alive: u8,
+    pub squad_max: u8,
+    pub ammo_current: u8,
+    pub ammo_max: u8,
+    pub cargo_used: u8,
+    pub cargo_cap: u8,
+    pub stance: u8,
+    pub ability_count: u8,
+    pub flags: u8,
+    pub ability_cooldown_ticks: [u16; 2],
+    pub reserved: u16,
+}
+const _: () = assert!(core::mem::size_of::<SelectedEntityTelemetry>() == 36);
 
-// Packed uint32_t radar_blips bit layout:
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayerHudTelemetry {
+    pub cash: i32,
+    pub power_produced: i32,
+    pub power_consumed: i32,
+    pub power_state: u8, // 0 = Normal, 1 = LowPower, 2 = TotalBlackout
+    pub commander_xp_points: u8,
+    pub active_doctrine_id: u8,
+    pub unlocked_powers_mask: u8, // Bitmask of unlocked T1/T2/T3 General Powers
+    pub xp_progress_pts: u32,
+    pub entity_count: u16,
+    pub entity_cap: u16,
+    pub power_cooldown_ticks: [u16; 6],     // Remaining CD ticks per General Power slot
+    pub superweapon_remaining_ticks: u32,   // Viewer's own SW countdown (convenience mirror)
+    pub active_superweapon_count: u8,       // 0..=8 match-wide viewer-visible SW timers
+    pub match_outcome: u8,                  // 0=InProgress, 1=Victory, 2=Defeat, 3=DrawNoContest
+    pub match_end_reason: u8,               // 0=None, 1=Elimination, 2=Surrender, 3=ScenarioObjective, 4=DesyncNoContest
+    pub reserved: u8,
+    pub anti_hide_reveal_ticks: u16,        // Countdown to 1800t anti-hide reveal if 0 completed structures
+    pub reserved2: u16,
+    pub superweapons: [SuperweaponTimerView; 8],
+    pub selected_entity: SelectedEntityTelemetry,
+}
+const _: () = assert!(core::mem::size_of::<PlayerHudTelemetry>() == 148);
+
+// Packed u32 radar_blips bit layout:
 //   [0..8]   tile_x (0..511), [9..17] tile_y (0..511), [18..20] owner_slot (0..7; ignored when relation==3 Neutral so 4v4 slot 7 never collides),
 //   [21..24] blip_type (0=Ground,1=Heavy,2=AirLow,3=AirHigh,4=Naval,5=Structure,6=Superweapon,7=TbmDrill,8=RadarSpoof,9=Harvester),
 //   [25..26] relation (0=Self,1=Ally,2=Enemy,3=Neutral), [27] is_stealth_detected, [28..31] reserved
 
-// Pre-allocated once at match start (prev_frame, curr_frame) -> swapped each tick with 0 heap allocations!
-struct RenderFrameBuffer {
-    uint32_t tick{};
-    uint16_t fow_width{};               // Exact map width in tiles (e.g., 128, 192, 256)
-    uint16_t fow_height{};              // Exact map height in tiles
-    uint32_t visible_entity_count{};
-    uint32_t projectile_count{};
-    uint32_t radar_blip_count{};
-    uint32_t vfx_event_count{};
-    uint32_t audio_event_count{};
-    uint32_t production_queue_count{};
-    uint32_t tactical_ping_count{};
-    uint32_t waypoint_segment_count{};
-    uint32_t rally_point_count{};
-    PlayerHudTelemetry hud{};
-    ScenarioHudState   scenario_hud{};
-    std::span<RenderEntityPacked>     entities;           // Pre-allocated capacity: 1024 (live + frozen ghosts)
-    std::span<RenderProjectilePacked> projectiles;        // Pre-allocated capacity: 384 (interpolated missiles/shells)
-    std::span<uint32_t>               radar_blips;        // Pre-allocated capacity: 600 (packed bit layout above)
-    std::span<uint8_t>                fow_r8_grid;        // Pre-allocated capacity: fow_width * fow_height (0/128/255)
-    std::span<SimVfxEvent>            vfx_events;         // Pre-allocated capacity: 512
-    std::span<SimAudioEvent>          audio_events;       // Pre-allocated capacity: 128
-    std::span<ProductionQueueSlot>    production_queues;  // Pre-allocated capacity: 32
-    std::span<TacticalPingEvent>      tactical_pings;     // Pre-allocated capacity: 16
-    std::span<RenderWaypointSegment>  waypoint_segments;  // Pre-allocated capacity: 256
-    std::span<RenderRallyPoint>       rally_points;       // Pre-allocated capacity: 32
-};
+// Backed by two pre-allocated RenderFrameArena buffers (prev_frame, curr_frame) swapped via core::mem::swap each tick with 0 heap allocations!
+#[repr(C)]
+pub struct RenderFrameBuffer<'a> {
+    pub tick: u32,
+    pub fow_width: u16,  // Exact map width in tiles (e.g., 128, 192, 256)
+    pub fow_height: u16, // Exact map height in tiles
+    pub visible_entity_count: u32,
+    pub projectile_count: u32,
+    pub radar_blip_count: u32,
+    pub vfx_event_count: u32,
+    pub audio_event_count: u32,
+    pub production_queue_count: u32,
+    pub tactical_ping_count: u32,
+    pub waypoint_segment_count: u32,
+    pub rally_point_count: u32,
+    pub hud: PlayerHudTelemetry,
+    pub scenario_hud: ScenarioHudState,
+    pub entities: &'a mut [RenderEntityPacked],          // Pre-allocated capacity: 1024 (live + frozen ghosts)
+    pub projectiles: &'a mut [RenderProjectilePacked],   // Pre-allocated capacity: 384 (interpolated missiles/shells)
+    pub radar_blips: &'a mut [u32],                      // Pre-allocated capacity: 600 (packed bit layout above)
+    pub fow_r8_grid: &'a mut [u8],                       // Pre-allocated capacity: fow_width * fow_height (0/128/255)
+    pub vfx_events: &'a mut [SimVfxEvent],               // Pre-allocated capacity: 512
+    pub audio_events: &'a mut [SimAudioEvent],           // Pre-allocated capacity: 128
+    pub production_queues: &'a mut [ProductionQueueSlot], // Pre-allocated capacity: 32
+    pub tactical_pings: &'a mut [TacticalPingEvent],     // Pre-allocated capacity: 16
+    pub waypoint_segments: &'a mut [RenderWaypointSegment], // Pre-allocated capacity: 256
+    pub rally_points: &'a mut [RenderRallyPoint],        // Pre-allocated capacity: 32
+}
 
-struct SplitSubHashes {
-    uint64_t world{}, entities{}, economy{}, projectiles{}, sensors{}, prng{}, terrain{};
-};
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SplitSubHashes {
+    pub world: u64,
+    pub entities: u64,
+    pub economy: u64,
+    pub projectiles: u64,
+    pub sensors: u64,
+    pub prng: u64,
+    pub terrain: u64,
+}
+const _: () = assert!(core::mem::size_of::<SplitSubHashes>() == 56);
 
-class ISimulationWorld {
-public:
-    virtual ~ISimulationWorld() = default;
-    virtual uint32_t CurrentTick() const noexcept = 0;
-    virtual uint16_t MapWidth() const noexcept = 0;
-    virtual uint16_t MapHeight() const noexcept = 0;
-    virtual std::span<const TilePacked4B> GetTerrainTiles() const noexcept = 0;
-    virtual std::span<const BridgeSpanRecord> GetBridgeSpans() const noexcept = 0;
-    virtual std::span<const DamBreachState> GetDamBreachStates() const noexcept = 0;
-    virtual uint32_t GetChunkTerrainVersion(uint16_t chunk_x, uint16_t chunk_y) const noexcept = 0;
-    // Packs each dirty chunk coordinate as (static_cast<uint32_t>(chunk_y) << 16) | chunk_x; 0 heap allocs.
-    virtual size_t CopyDirtyChunks(std::span<uint32_t> out_chunk_coords, uint32_t since_tick) const noexcept = 0;
-    virtual void StepTick(std::span<const LockstepCommandView> turn_cmds) noexcept = 0;
-    virtual void ExtractRenderState(uint8_t viewer_slot, RenderFrameBuffer& out, uint32_t inspected_entity_id = 0) const noexcept = 0;
-    virtual SplitSubHashes ComputeHashes() const noexcept = 0;
-    virtual size_t WriteLz4Snapshot(std::span<uint8_t> dst) const noexcept = 0;
-    virtual bool ReadLz4Snapshot(std::span<const uint8_t> src) noexcept = 0;
-};
+pub trait SimulationWorld {
+    fn current_tick(&self) -> u32;
+    fn map_width(&self) -> u16;
+    fn map_height(&self) -> u16;
+    fn terrain_tiles(&self) -> &[TilePacked4B];
+    fn bridge_spans(&self) -> &[BridgeSpanRecord];
+    fn dam_breach_states(&self) -> &[DamBreachState];
+    fn chunk_terrain_version(&self, chunk_x: u16, chunk_y: u16) -> u32;
+    /// Packs each dirty chunk coordinate as `((chunk_y as u32) << 16) | (chunk_x as u32)`; 0 heap allocs.
+    fn copy_dirty_chunks(&self, out_chunk_coords: &mut [u32], since_tick: u32) -> u32;
+    fn step_tick(&mut self, turn_cmds: &[LockstepCommandView<'_>]);
+    fn extract_render_state(&self, viewer_slot: u8, out: &mut RenderFrameBuffer<'_>, inspected_entity_id: u32);
+    fn compute_hashes(&self) -> SplitSubHashes;
+    fn write_lz4_snapshot(&self, dst: &mut [u8]) -> u32;
+    fn read_lz4_snapshot(&mut self, src: &[u8]) -> bool;
+}
+```
 
-} // namespace iron_horizon::sim
+### 8.3 Zero-Allocation Test Harness (`crates/core_sim/tests/common/counting_alloc.rs`)
+Placed strictly in integration test binaries (`crates/core_sim/tests/`, separate compilation units from `crates/core_sim/src/lib.rs`) so `crates/core_sim` preserves 100% `#![no_std]` + `#![forbid(unsafe_code)]` while proving **`0` `alloc`/`realloc` calls** during `step_tick`, `extract_render_state`, and `copy_dirty_chunks`:
+```rust
+use core::alloc::{GlobalAlloc, Layout};
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::alloc::System;
+
+pub struct CountingAllocator {
+    alloc_calls: AtomicU64,
+    realloc_calls: AtomicU64,
+}
+
+impl CountingAllocator {
+    pub const fn new() -> Self {
+        Self { alloc_calls: AtomicU64::new(0), realloc_calls: AtomicU64::new(0) }
+    }
+    pub fn reset(&self) {
+        self.alloc_calls.store(0, Ordering::SeqCst);
+        self.realloc_calls.store(0, Ordering::SeqCst);
+    }
+    pub fn total_alloc_ops(&self) -> u64 {
+        self.alloc_calls.load(Ordering::SeqCst) + self.realloc_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl Default for CountingAllocator {
+    fn default() -> Self { Self::new() }
+}
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        self.alloc_calls.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        self.realloc_calls.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
 ```
 
 ---
@@ -831,25 +1089,28 @@ public:
 
 ```text
 RTSGame/
-├── .gitignore                      # Protects .env, build/, .godot/, *.import, *.apk/*.aab/*.apks/*.keystore, node_modules/, __pycache__/
+├── .gitignore                      # Protects .env, target/ (keeps Cargo.lock!), .godot/, *.import, *.apk/*.aab/*.apks/*.keystore, node_modules/
+├── rust-toolchain.toml             # Pins stable Rust + rustfmt, clippy, llvm-tools-preview + x86_64/aarch64 Android targets
+├── Cargo.toml & Cargo.lock         # Unified Rust Cargo Workspace (Edition 2024; Cargo.lock committed for deterministic builds)
+├── .cargo/config.toml              # Defines `cargo xtask` alias & workspace target flags
 ├── README.md                       # Quickstart & 3-Wave / 19-Sub-Session Execution Index (19 clean commits)
 ├── AGENTS.md                       # Agent Constitution (v4.2 Non-Negotiable Rules & Commit Discipline)
 ├── docs/SPEC.md                    # This normative v4.2 Specification
 ├── prompts/M01..M10_*.md           # 10 milestone execution prompts (3 Waves / 19 Sub-Sessions)
-├── scripts/preflight_env.sh        # Checks CMake, Clang/GCC, objdump, clang-tidy, Godot, xvfb-run/Mesa, optional NDK/JDK/Go/Docker
-├── CMakeLists.txt                  # core_sim_third_party, core_sim (PRIVATE zero-FP flags), sim_bridge_gdext, verifier_cpp, core_sim_tests
-├── .github/workflows/ci.yml        # 3-part Zero-FP gate, x64==arm64 ctest, xvfb-run Mesa lavapipe/llvmpipe shader gate, 2-tier AI balance, go test, 16KB/PAD gates
-├── third_party/{lz4,xxhash}/       # Audited vendored C libraries (isolated in core_sim_third_party)
-├── core_sim/                       # Pure C++20 simulation (math, data, traits, world, pathfinding, combat, ai, scenario, serialization — ZERO net/OS I/O)
-├── core_sim_tests/                 # GoogleTest suite (Fixed64, Save/Reload, Zero-Alloc, Signature Traits, BFS fairness, 2-Tier AI-vs-AI)
-├── verifier_cpp/                   # Headless C++20 arbitration CLI (checkpoint-resumed from verified Lz4Snapshot[T_base], bounded subprocess by Go)
-├── sim_bridge_gdext/               # godot-cpp 4.4.1-stable GDExtension (Zero-alloc ExtractRenderState, net/match_transport.hpp, IronHorizonMapEditorBridge, Match-Scoped 2.5D MultiMesh + FORMAT_RGBA8 LUT, dynamic FoW, GreyboxPixelAtlasFactory)
-├── android_plugin_kotlin/          # Godot v2 Kotlin Android Plugin (.aar with compileOnly Godot lib: Thermal SDK>=29 + Play Integrity)
-├── godot_client/                   # Godot 4.4.1-stable 2.5D 30° Dimetric project (Vulkan Mobile + GLES3 fallback, res:// ASTC+ETC2+S3TC/BPTC & Lossless Mask, Thin GDScript UI)
+├── scripts/preflight_env.sh        # Thin shell wrapper checking rustc/cargo/clippy/llvm-objdump, Godot, xvfb-run/Mesa, optional cargo-ndk/NDK/JDK/Docker
+├── .github/workflows/ci.yml        # 3-part Rust Zero-FP gate, x64==arm64 cargo test, xvfb-run Mesa lavapipe/llvmpipe shader gate, 2-tier AI balance, relay_server_rs, 16KB/PAD gates
+├── crates/
+│   ├── wire_protocol/              # #![no_std] + #![forbid(unsafe_code)] shared CommandOpcode(30), CommandHeader(36B), LE wire codec (0 client/server duplication)
+│   ├── core_sim/                   # #![no_std] + alloc + #![forbid(unsafe_code)] deterministic engine (lz4_flex, xxhash-rust, Fixed64 i128/u128, ECS, traits, nav, AI, scenarios) + tests/ (CountingAllocator)
+│   ├── sim_bridge_gdext/           # godot-rust (gdext api-4-4) cdylib (IronHorizonSimBridge, net/match_transport.rs, GreyboxPixelAtlasFactory, TerrainChunkBuilder, VFX, IronHorizonMapEditorBridge)
+│   ├── verifier_rs/                # #![forbid(unsafe_code)] standalone CLI arbiter (checkpoint-resumed from verified Lz4Snapshot[T_base] or Turn 0)
+│   ├── relay_server_rs/            # Async Rust WSS/TLS 1.3 (tokio + axum/tokio-tungstenite + pure rustls + sqlx/tokio-postgres, RLIMIT verifier_rs pool, #[cfg(feature = "dev_mock_attestation")])
+│   └── xtask/                      # Unified Rust build/audit/bake CLI: check-determinism (syn AST), check-zero-fp-obj (llvm-objdump), validate-ruleset, gen-official-maps, pixel-bake, pack-pad
+├── android_plugin_kotlin/          # Minimal Godot v2 Kotlin Android Plugin (.aar with compileOnly Godot lib: Thermal SDK>=29 + Play Integrity)
+├── godot_client/                   # Godot 4.4.1-stable 2.5D 30° Dimetric project (Vulkan Mobile + GLES3 fallback, GDShaders, res:// ASTC+ETC2+S3TC/BPTC & Lossless Mask, Thin GDScript UI)
 ├── data/                           # asset_manifest.json, sockets_m02_tables.json (M02a), balance_matrix.json, factions/{atc,vid,hfs}.json, 4 maps, 7 scenarios, i18n
-├── relay_server_go/                # Go WSS/TLS 1.3 (10Hz, HashCheckpoint + 2-slot Lz4Snapshot retention/fallback reconnect, subprocess verifier pool, Fail-Closed Integrity)
 ├── supabase/                       # local_supabase_auth_shim.sql (BYPASSRLS service_role) + migrations/000..003_*.sql (RLS, server-only ELO, UGC, SECURITY DEFINER Account Deletion)
-└── tools/                          # validate_ruleset.py, check_determinism_ast.py, pixelforge/, pixel_bake_pipeline/ (bake_manifest.json + 10-Atlas Shelf-Packer + FORMAT_RGBA8 FrameRect LUT)
+└── tools/                          # pixelforge/ (MCP sprite_presets.json), pixel_bake_pipeline/ (bake_manifest.json & palettes_oklab.json read by `cargo xtask pixel-bake`)
 ```
 
 ### 2-Tier CI `AI-vs-AI` Balance Gate (`M07`)

@@ -1,13 +1,13 @@
 # MILESTONE 08 (`P1`) — Deterministic `ScenarioRunner` & `7` Complete Playable Scenarios
 
 > **Wave 2 — Milestone `M08`**  
-> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 1, 6, 8) and inspect `core_sim/world/` and `godot_client/scripts/hud_controller.gd` before editing.
+> **Read First**: Read [AGENTS.md](../AGENTS.md) and [docs/SPEC.md](../docs/SPEC.md) (`v4.2` Sections 1, 6, 8) and inspect `crates/core_sim/src/world/` and `godot_client/scripts/hud_controller.gd` before editing.
 
 ## 1. Role & Goal
-Implement the pure-integer deterministic **`ScenarioRunner`** inside `core_sim/scenario/` (fully serialized in `Lz4Snapshot` for save/load & replay parity), wire HUD objectives, tutorial callouts, and `TAC-COM` cue events directly into `v4.2` **`RenderFrameBuffer::scenario_hud`** (`ScenarioHudState` + `ScenarioObjectiveView[8]` + `highlight_control_hash`, zero heap allocations), and author all **`7` complete, playable, verified single-player scenarios** (`1` Interactive Tutorial + `3` Faction Campaign Operations + `3` Sub-Commander Tactical Challenges).
+Implement the pure-integer deterministic **`ScenarioRunner`** inside `crates/core_sim/src/scenario/` (fully serialized in `Lz4Snapshot` for save/load & replay parity), wire HUD objectives, tutorial callouts, and `TAC-COM` cue events directly into `v4.2` **`RenderFrameBuffer::scenario_hud`** (`ScenarioHudState` + `[ScenarioObjectiveView; 8]` + `highlight_control_hash`, zero heap allocations), and author all **`7` complete, playable, verified single-player scenarios** (`1` Interactive Tutorial + `3` Faction Campaign Operations + `3` Sub-Commander Tactical Challenges).
 
 ## 2. Exact Scope & Files to Create
-- `core_sim/include/iron_horizon/scenario/scenario_runner.hpp` & `.cpp`:
+- `crates/core_sim/src/scenario/scenario_runner.rs`:
   - Loads pure-integer scenario JSON (`objectives[]`, `triggers[]`, initial starting forces/cash/camera focus/locked tech overrides).
   - Evaluates deterministic `conditions[]` (`TickReached`, `AreaEntered`, `EntityCountBelow`, `EntityCountAtLeast`, `BuildingDestroyedOrCaptured`, `CashReached`, `PowerStateEquals`, `UnitTypeProduced`, `DoctrineResearched`, `BridgeOrDamStateChanged`).
   - Executes deterministic `actions[]` (`SpawnUnits`, `RevealZone`, `PlayTacComCue`, `SetObjectiveState`, `GrantGeneralPower`, `HighlightHudControl`, `SetAiProfile`, `TriggerDamOrBridgeEvent`, `EndMatch`).
@@ -21,17 +21,17 @@ Implement the pure-integer deterministic **`ScenarioRunner`** inside `core_sim/s
   6. `chal_iron_juggernaut.json` (*Challenge: Iron Juggernaut* — Beat `vid_kozlov_heavy_air` on `official_highland_hydro_dam` countering `Korsar` Air-Cruiser & `Goliath` armor push).
   7. `chal_swarm_frontier.json` (*Challenge: Swarm Frontier* — Beat `hfs_rook_tunnel_swarm` on `official_scorched_wadi` defending against forward TBM drills & `FPV` swarms).
 - `godot_client/scripts/scenario_hud_overlay.gd` & Campaign/Challenge Mission Select menu scene — Consumes `RenderFrameBuffer::scenario_hud` (`ScenarioHudState` + `objectives[8]` + `highlight_control_hash`) and `PlayerHudTelemetry::match_outcome` directly from `IronHorizonSimBridge` to display primary/bonus objectives, glowing non-blocking `HighlightHudControl` tutorial callouts, and Mission Victory/Defeat summary screen.
-- `core_sim_tests/test_scenario_runner.cpp` — Headless deterministic playthrough & Save/Reload verification for all `7` scenarios.
+- `crates/core_sim/tests/scenario_runner.rs` — Headless deterministic playthrough & Save/Reload verification for all `7` scenarios.
 
 ## 3. Strict Engineering Constraints
-- Zero floats or runtime Lua/GDScript logic in `ScenarioRunner`—100% deterministic pure-integer C++20 inside `core_sim/scenario/`.
-- Every `unit_id`, `building_id`, `map_id`, and `control_id` referenced in all `7` scenarios must be cross-validated by `tools/validate_ruleset.py` against `FactionRegistry`, `data/maps/`, and HUD control IDs!
+- Zero floats or runtime Lua/GDScript logic in `ScenarioRunner`—100% deterministic `#![no_std]` + `#![forbid(unsafe_code)]` pure-integer Rust inside `crates/core_sim/src/scenario/`.
+- Every `unit_id`, `building_id`, `map_id`, and `control_id` referenced in all `7` scenarios must be cross-validated by `cargo xtask validate-ruleset` against `FactionRegistry`, `data/maps/`, and HUD control IDs!
 
 ## 4. Mandatory Automated Acceptance Gate (Run Before Stopping)
-1. `python3 tools/validate_ruleset.py data/` validates all `7` scenarios with `0` dangling unit/map/control references.
-2. `cmake --build build -j` + **3-Part Zero-FP Gate** (`python3 tools/check_determinism_ast.py core_sim/` + `objdump` `0`-FP check on `libcore_sim.a` + `clang-tidy`) passes cleanly.
-3. `ctest --test-dir build --output-on-failure` passes `ScenarioRunnerTests` and `ExtractRenderStateZeroHeapAlloc`:
-   - Drives `tutorial_00.json` from tick `0` to `Victory` via scripted `LockstepCommandView` inputs verifying every objective, `ScenarioHudState::highlight_control_hash`, `match_outcome`, and `PlayTacComCue` fires on exact expected ticks with `0` heap allocations in `ExtractRenderState`.
+1. `cargo xtask validate-ruleset data/` validates all `7` scenarios with `0` dangling unit/map/control references.
+2. `cargo build --workspace --release` + `cargo build --release -p core_sim --target aarch64-linux-android` + **3-Part Rust Zero-FP Gate** (`cargo clippy --workspace --all-targets -- -D warnings` + `cargo xtask check-determinism` + `cargo xtask check-zero-fp-obj`) pass cleanly.
+3. `cargo test --workspace --release` passes `scenario_runner` and `extract_render_state_zero_heap_alloc`:
+   - Drives `tutorial_00.json` from tick `0` to `Victory` via scripted `LockstepCommandView` inputs verifying every objective, `ScenarioHudState::highlight_control_hash`, `match_outcome`, and `PlayTacComCue` fires on exact expected ticks with **`0` `alloc`/`realloc` calls** (`CountingAllocator`) in `step_tick` and `extract_render_state`.
    - Loads and steps all `7` scenarios for `1,500+` ticks AND asserts `Save/Reload` `Lz4Snapshot` mid-scenario matches continuous execution bit-for-bit (`SplitSubHashes`).
 4. Godot GPU smoke test (`xvfb-run -a` + `--audio-driver Dummy` under Mesa `lavapipe` `--rendering-method mobile` & `llvmpipe` `--rendering-driver opengl3 --rendering-method gl_compatibility`; `--headless` secondary fallback only) opens Campaign/Challenge menu and boots `tutorial_00.json` cleanly with `0` `SHADER ERROR`/`SCRIPT ERROR`/`ERROR:` lines.
 

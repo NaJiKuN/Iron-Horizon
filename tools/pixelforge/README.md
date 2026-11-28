@@ -1,6 +1,6 @@
 # PixelForge MCP Setup (`IRON HORIZON: TACTICAL COMMAND` — `v4.2`)
 
-هذا المجلد يحتوي على إعدادات وقوالب خادم **`pixelforge-mcp@0.3.0`** لتوليد سبرايتات البكسل وبلاطات التضاريس المتوافقة مع معمارية **`2.5D` True `2:1` Dimetric (`30.00°` Pitch, `45.00°` Azimuth, معيّن بلاطة `48×24 px`, مقياس إسقاط `16/√2 px/m`, درجة ارتفاع `24 px`)** عبر Google Gemini قبل تمريرها إلى خط الخبز في `tools/pixel_bake_pipeline/bake_from_sprite_stack.py` (`M09a`).
+هذا المجلد يحتوي على إعدادات وقوالب خادم **`pixelforge-mcp@0.3.0`** لتوليد سبرايتات البكسل وبلاطات التضاريس المتوافقة مع معمارية **`2.5D` True `2:1` Dimetric (`30.00°` Pitch, `45.00°` Azimuth, معيّن بلاطة `48×24 px`, مقياس إسقاط `16/√2 px/m`, درجة ارتفاع `24 px`)** عبر Google Gemini قبل تمريرها إلى خط الخبز في `cargo xtask pixel-bake` (`crates/xtask`، `M09a`).
 
 ---
 
@@ -45,15 +45,15 @@ timeout 5 npx -y pixelforge-mcp@0.3.0 </dev/null
 - **`forge_item_kit`**: توليد حتى `16` أيقونة أو قطعة مرتبطة دفعة واحدة (مثل الصناديق والألغام وأيقونات الـ HUD).
 - **`process_sprite` / `optimize_sprite`**: تنظيف وتقليص السبرايتات.
 
-### قيود إلزامية معالَجة في `sprite_presets.json` و`bake_from_sprite_stack.py`
+### قيود إلزامية معالَجة في `sprite_presets.json` و`cargo xtask pixel-bake`
 1. **قيد المقاسات القياسية `STANDARD_SIZES = [16, 24, 32, 48, 64, 96, 128]`**:
    - يقرّب `pixelforge-mcp` أي قيمة `size > 0` إلى أقرب قيمة في `STANDARD_SIZES` (لذلك لا يُنتج مباشرةً `80×80` أو `112×112` أو `160×144` أو `208×192`).
-   - **الحل المعتمد**: مرّر **`size: 0`** (`pixelforge_size_param: 0`) لكل مقاس خارج `STANDARD_SIZES` لتخطي التقريب، ثم يتولى `tools/pixel_bake_pipeline/bake_from_sprite_stack.py` التصغير الدقيق (`Nearest-Neighbor` / `Box-Quantize`) والتوسيط على الإطار المستهدف.
+   - **الحل المعتمد**: مرّر **`size: 0`** (`pixelforge_size_param: 0`) لكل مقاس خارج `STANDARD_SIZES` لتخطي التقريب، ثم يتولى `cargo xtask pixel-bake` التصغير الدقيق (`Nearest-Neighbor` / `Box-Quantize`) والتوسيط على الإطار المستهدف.
 2. **تعارض `square: true` مع المباني المستطيلة**:
    - مباني `3×3` (`160×144`) و`4×4` (`208×192`) و`4×2` (`208×192`, `neutral_hydro_dam`) غير مربعة — يجب تمرير **`square: false`** لها (مضبوط صراحةً في `sprite_presets.json`).
 3. **حواف `chromakey` وتآكل اللون الزيتوني (`HFS`)**:
    - خلفية `chromakey` (`#00FF00`) في `pixelforge-mcp@0.3.0` تطبق تنعيم ألفا خماسي النقاط (`5-tap`) (وتحقن `forge_animation` طلب حد خارجي بسمك `2-3 px`)، ما قد يترك هالة شبه شفافة أو يأكل دروع `HFS` الزيتونية (`#2F3526`, `#556144`).
-   - **الحل المعتمد**: استخدام **`background: "white"`** (`#FFFFFF`) لسبرايتات `HFS` (يتجاوز الإعداد الافتراضي `"chromakey"` في قوالب الوحدات/المباني؛ يُبقي جميع ألوان `HFS` — شاملاً الحد الداكن `#12161E` عند `alpha=0.929` والرملي `#C2B280` عند `alpha=0.498` — فوق `solidThreshold=0.35` دون تآكل، بعكس `"night"` `#0A0A2E` الذي يؤاكل الحد الداكن `#12161E` عند `alpha=0.348 < 0.35`!)، وتشغيل خط التنظيف في `bake_from_sprite_stack.py` (`alpha_hard_threshold: 192`, `green_despill: true`, وتوحيد الحد الخارجي إلى **`1px #12161E`** بألفا ثنائية صافية).
+   - **الحل المعتمد**: استخدام **`background: "white"`** (`#FFFFFF`) لسبرايتات `HFS` (يتجاوز الإعداد الافتراضي `"chromakey"` في قوالب الوحدات/المباني؛ يُبقي جميع ألوان `HFS` — شاملاً الحد الداكن `#12161E` عند `alpha=0.929` والرملي `#C2B280` عند `alpha=0.498` — فوق `solidThreshold=0.35` دون تآكل، بعكس `"night"` `#0A0A2E` الذي يؤاكل الحد الداكن `#12161E` عند `alpha=0.348 < 0.35`!)، وتشغيل خط التنظيف في `cargo xtask pixel-bake` (`alpha_hard_threshold: 192`, `green_despill: true`, وتوحيد الحد الخارجي إلى **`1px #12161E`** بألفا ثنائية صافية).
 4. **منع تصادم قناع لون الفريق (`Mask.R`) مع إضاءة `ATC` السماوية (`#38BDF8`)**:
    - يُخصَّص **الأرجواني النقي `#FF00FF` حصراً** لمناطق لون الفريق (`Mask.R`)؛ **يُحظر استخدام السماوي (`cyan`)** كمفتاح للون الفريق كي لا يتصادم مع انبعاثات ليزر `ATC` (`#38BDF8 -> Mask.G`).
 
@@ -77,4 +77,4 @@ timeout 5 npx -y pixelforge-mcp@0.3.0 </dev/null
 | السد المائي `4×2` (`neutral_hydro_dam`) | `208×192` | `0` *(تحجيم في `bake`)* | `false` | `assets_raw/sprites/structures/4x2/` |
 | بلاطات التضاريس (`4` بيئات رسمية) | `64×64` | `64` | `—` *(دائماً `1:1` في `forge_tileset`)* | `assets_raw/sprites/terrain/` |
 
-> **ملاحظة هندسية (`AGENTS.md` §2)**: تبقى جميع ملفات إعداد `pixelforge` والألوان السداسية خارج `data/`، بينما يقرأ `tools/pixel_bake_pipeline/bake_from_sprite_stack.py` السبرايتات من `assets_raw/sprites/` لتجميع الأطالس الـ `10` (`mipmaps/generate=false`) وجداول `FORMAT_RGBA8 FrameRect LUT`.
+> **ملاحظة هندسية (`AGENTS.md` §2)**: تبقى جميع ملفات إعداد `pixelforge` والألوان السداسية خارج `data/`، بينما يقرأ `cargo xtask pixel-bake` (`crates/xtask`) السبرايتات من `assets_raw/sprites/` لتجميع الأطالس الـ `10` (`mipmaps/generate=false`) وجداول `FORMAT_RGBA8 FrameRect LUT`.

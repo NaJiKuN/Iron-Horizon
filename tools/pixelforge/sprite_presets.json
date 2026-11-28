@@ -5,8 +5,8 @@
   "output_root": "assets_raw/sprites",
   "pixelforge_constraints": {
     "standard_sizes_px": [16, 24, 32, 48, 64, 96, 128],
-    "non_standard_size_strategy": "Pass size=0 to pixelforge-mcp for targets outside STANDARD_SIZES (80x80, 112x112, 160x144, 208x192) so pixelforge skips snapping, then downscale/center deterministically in tools/pixel_bake_pipeline/bake_from_sprite_stack.py",
-    "chromakey_notes": "pixelforge-mcp chromakey uses HSV #00FF00 green removal with 5-tap semi-transparent alpha edge softening (and buildAnimationPrompt injects a 2-3px outline prompt); bake_from_sprite_stack.py MUST run binary alpha hard-threshold + green despill + 1px #12161E outline normalization. Always prefer factions.<id>.recommended_background over preset default 'chromakey': HFS olive-armor sprites MUST use background='white' (#FFFFFF, yielding alpha >= 0.498 > solidThreshold 0.35 across every HFS color including #12161E outline and #C2B280 sand; NEVER use 'night' #0A0A2E which erodes #12161E dark outlines at alpha=0.348 < 0.35!)."
+    "non_standard_size_strategy": "Pass size=0 to pixelforge-mcp for targets outside STANDARD_SIZES (80x80, 112x112, 160x144, 208x192) so pixelforge skips snapping, then downscale/center deterministically in cargo xtask pixel-bake (crates/xtask)",
+    "chromakey_notes": "pixelforge-mcp chromakey uses HSV #00FF00 green removal with 5-tap semi-transparent alpha edge softening (and buildAnimationPrompt injects a 2-3px outline prompt); cargo xtask pixel-bake MUST run binary alpha hard-threshold + green despill + 1px #12161E outline normalization. Always prefer factions.<id>.recommended_background over preset default 'chromakey': HFS olive-armor sprites MUST use background='white' (#FFFFFF, yielding alpha >= 0.498 > solidThreshold 0.35 across every HFS color including #12161E outline and #C2B280 sand; NEVER use 'night' #0A0A2E which erodes #12161E dark outlines at alpha=0.348 < 0.35!)."
   },
   "camera_spec": {
     "projection": "orthographic_dimetric_2to1",
