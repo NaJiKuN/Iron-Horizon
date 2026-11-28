@@ -13,6 +13,7 @@
   - معمارية القدرات القابلة للتركيب (`SAGE-Style Composable Traits`) — صفر `switch` صلبة للفصائل — مع القائمة المغلقة لـ **`87/87` وحدة** (`60` أساسية + `18` بديلة عبر وراثة `"extends"` + `9` نماذج حصرية) + `45` مبنى + `3` أسلحة خارقة + `9` عقائد + `9` جنرالات فرعيين + مصفوفة `7x8` الموزونة + نظام الصوت `Protected <=24ch`.
   - قواعد الكهرباء على مستويين (`Low Power` مقابل `Total Blackout`)، قواعد التخفي الدقيقة، الطيران (`OrphanLoiter` و`CIWS` ضد ذخائر `High-Alt`)، أنفاق `HFS` الأمامية (`14s` حفر + سعة `12` وزناً)، نظام `SetRallyPoint` الهجين، ومعمارية الشبكة (`IMatchTransport` + `HashCheckpoint` + `verifier_cpp` Subprocess Pool بلا `cgo` + `postgres:16-alpine` + Fail-Closed `//go:build dev_mock_attestation`).
 - **[AGENTS.md](AGENTS.md)** — دستور الوكيل البرمجي (`v4.1`) الذي يثبّت الثوابت المعمارية غير القابلة للتفاوض وانضباط جلسة/التزام `git commit`.
+- **[.mcp.json](.mcp.json)** و**[tools/pixelforge/README.md](tools/pixelforge/README.md)** — إعداد خادم **`pixelforge-mcp`** وقوالب المقاسات والألوان (`tools/pixelforge/sprite_presets.json`) لتوليد سبرايتات البكسل وبلاطات التضاريس المتوافقة مع `2.5D` (`16 px = 1.0m`) عبر Gemini قبل إدخالها في `tools/pixel_bake_pipeline/`.
 - **`prompts/M01..M10_*.md`** — `10` ملفات تنفيذية نظيفة (تتضمن النسختين الجديدتين [M03_godot_25d_pixel_desktop_slice.md](prompts/M03_godot_25d_pixel_desktop_slice.md) و[M09_vfx_audio_pixel_pipeline.md](prompts/M09_vfx_audio_pixel_pipeline.md))، ويحوي كل معلم متعدد الجلسات تقسيماً داخلياً صريحاً يطابق جدول الجلسات الفرعية الـ `18` أدناه.
 
 ---

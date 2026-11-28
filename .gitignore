@@ -41,6 +41,10 @@ debug.keystore
 *.aab
 *.apks
 
+# Environment secrets (pixelforge-mcp, etc.)
+.env
+.env.local
+
 # Temporary & test artifacts
 *.tmp
 *.log

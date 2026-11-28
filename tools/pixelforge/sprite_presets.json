@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "mcp_server": "pixelforge",
+  "package": "pixelforge-mcp@latest",
+  "pixel_scale_px_per_meter": 16,
+  "camera_azimuth_deg": 45,
+  "camera_pitch_mdeg": 30000,
+  "default_background": "chromakey",
+  "default_style": "clean",
+  "output_dirs": {
+    "infantry": "assets_raw/sprites/infantry",
+    "vehicles": "assets_raw/sprites/vehicles",
+    "turrets": "assets_raw/sprites/turrets",
+    "colossi_naval": "assets_raw/sprites/colossi_naval",
+    "buildings": "assets_raw/sprites/buildings",
+    "tilesets": "assets_raw/sprites/tilesets",
+    "vfx": "assets_raw/sprites/vfx"
+  },
+  "categories": {
+    "infantry": {
+      "tool": "forge_animation",
+      "size_px": 24,
+      "directions": 8,
+      "clips": ["Idle", "Sprint", "Fire", "KneelProne"],
+      "frames_per_clip": 4,
+      "background": "chromakey",
+      "prompt_suffix": "orthographic 2.5D isometric RTS pixel art, crisp nearest-neighbor edges, no anti-aliasing, single soldier silhouette, clear team color trim"
+    },
+    "vehicle_hull": {
+      "tool": "forge_sprite",
+      "size_px": 48,
+      "heavy_size_px": 64,
+      "directions": 16,
+      "background": "chromakey",
+      "prompt_suffix": "orthographic 2.5D isometric military RTS vehicle hull without turret, 45 degree azimuth, 30 degree pitch, crisp pixel art, nearest-neighbor, no anti-aliasing"
+    },
+    "vehicle_turret": {
+      "tool": "forge_sprite",
+      "size_px": 48,
+      "colossus_size_px": 80,
+      "directions": 16,
+      "colossus_directions": 32,
+      "background": "chromakey",
+      "prompt_suffix": "orthographic 2.5D isometric military RTS turret only centered on pivot, crisp pixel art, nearest-neighbor, no anti-aliasing"
+    },
+    "colossus_or_naval": {
+      "tool": "forge_sprite",
+      "size_px": 80,
+      "directions": 16,
+      "background": "chromakey",
+      "prompt_suffix": "orthographic 2.5D isometric heavy super-unit or warship RTS pixel art, crisp nearest-neighbor pixels, no anti-aliasing"
+    },
+    "building": {
+      "tool": "forge_sprite",
+      "size_px": 96,
+      "large_size_px": 128,
+      "directions": 1,
+      "snap_directions": 4,
+      "background": "chromakey",
+      "prompt_suffix": "orthographic 2.5D isometric military RTS base structure, 45 degree isometric projection, crisp pixel art, nearest-neighbor, distinct silhouette"
+    },
+    "tileset": {
+      "tool": "forge_tileset",
+      "size_px": 32,
+      "large_size_px": 64,
+      "background": "none",
+      "prompt_suffix": "seamless tileable top-down isometric RTS terrain texture, crisp pixel art, nearest-neighbor"
+    },
+    "vfx_flipbook": {
+      "tool": "forge_animation",
+      "size_px": 32,
+      "large_size_px": 64,
+      "frames": 6,
+      "background": "chromakey",
+      "prompt_suffix": "2.5D isometric military RTS pixel art explosion or energy VFX frame, crisp pixel edges, no blur"
+    }
+  },
+  "factions": {
+    "ATC": {
+      "name": "Atlantic Coalition",
+      "primary_palette": "slate grey and steel blue armor",
+      "accent_palette": "cerulean blue tactical markings",
+      "style_keywords": "angular NATO stealth plating, clean modular military hardware"
+    },
+    "VID": {
+      "name": "Vanguard Iron Directorate",
+      "primary_palette": "dark gunmetal iron and charcoal armor",
+      "accent_palette": "crimson red industrial trim",
+      "style_keywords": "heavy welded sloped armor, brutalist industrial heavy machinery"
+    },
+    "HFS": {
+      "name": "Horizon Free Syndicate",
+      "primary_palette": "desert ochre and weathered bronze armor",
+      "accent_palette": "amber orange hazard stripes",
+      "style_keywords": "asymmetrical agile desert raiders, retrofitted tactical rigs"
+    }
+  }
+}

@@ -90,6 +90,7 @@ fi
 check_opt_cmd "gradle" "required for M04+ Kotlin Android Plugin" "gradle" || true
 check_opt_cmd "go" "required for M05+ Lockstep Relay Server" "go" || true
 check_opt_cmd "docker" "required for M05+/M10 local Postgres/Relay stack" "docker" || true
+check_opt_cmd "npx" "optional for pixelforge-mcp sprite generation (Node.js >= 20)" "npx" || true
 
 echo ""
 if [[ "$MISSING_REQUIRED" -ne 0 ]]; then
