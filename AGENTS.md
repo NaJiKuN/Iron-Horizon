@@ -35,6 +35,7 @@
   - **ZERO `RGBA16F VAT`** (infantry use `8`-dir animated sprite sheets: `4` clips × `4` frames = `128` frames).
   - **ZERO `ImmediateMesh`** (all tactical overlays use instanced `MultiMesh` or ground projection shaders).
   - **ZERO mid-match `multimesh_allocate_data` calls.**
+  - **ZERO Standalone Android `app/` / Jetpack Compose / WebView / `2D Canvas` Substitute Apps**: Every Android `.apk`/`.aab` MUST be exported natively from `godot_client/` by `Godot 4.4.1-stable` packaging `libgodot_android.so` + `libsim_bridge_gdext.android.*.so`, enforcing `window/handheld/orientation=4` (`sensor_landscape`), `screen/immersive_mode=true`, `<application android:appCategory="game">`, and `<activity android:screenOrientation="sensorLandscape">`. Never fabricate a Kotlin/Compose `Canvas` mock UI to stand in for Godot.
 - **Art Pipeline & Reversed Dependency**: `M02a` writes `data/sockets_m02_tables.json` from `SPEC.md` §4.6; `M03b` ships C++ `GreyboxPixelAtlasFactory`; `M09a` authors `tools/pixel_bake_pipeline/bake_manifest.json`, validates socket parity against `M02a`, and outputs `10` Shelf-Packed atlas bundles + `data/asset_manifest.json` with zero C++ changes.
 - **Render & Storage Caps**:
   - Mid Tier (`3–4 GB RAM`, Vulkan/GLES3): `60 FPS`, **`<= 140` Draw Calls**, **`< 256 MB` VRAM**.
