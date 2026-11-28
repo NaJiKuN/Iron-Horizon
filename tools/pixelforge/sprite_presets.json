@@ -1,0 +1,161 @@
+{
+  "schema_version": "4.2",
+  "tool": "pixelforge-mcp",
+  "output_root": "assets_raw/sprites",
+  "camera_spec": {
+    "projection": "orthographic_dimetric_2to1",
+    "azimuth_deg": 45.0,
+    "azimuth_cdeg": 4500,
+    "pitch_deg": 30.0,
+    "pitch_cdeg": 3000,
+    "pixels_per_meter": 16,
+    "tile_diamond_px": [48, 24],
+    "filtering": "nearest_neighbor",
+    "outline_hex": "#12161E",
+    "outline_px": 1
+  },
+  "defaults": {
+    "style": "clean",
+    "background": "chromakey",
+    "model": "nano-banana",
+    "square": true,
+    "prompt_suffix": "2.5D true 2:1 dimetric orthographic RTS game sprite, 30 degree pitch, 45 degree azimuth, crisp nearest-neighbor pixel art, 1px #12161E dark outline, zero anti-aliasing, zero mixels, centered footprint"
+  },
+  "team_color_mask": {
+    "description": "High-contrast neutral cyan/magenta accent zones later converted to lossless RGBA8 Mask.R for Okabe-Ito TeamColor tinting",
+    "okabe_ito_swatches": {
+      "player_1_blue": "#0072B2",
+      "player_2_vermilion": "#D55E00",
+      "player_3_bluish_green": "#009E73",
+      "player_4_amber": "#E69F00",
+      "player_5_sky": "#56B4E9",
+      "player_6_purple": "#CC79A7",
+      "neutral_slate": "#8C96A6"
+    }
+  },
+  "factions": {
+    "atc": {
+      "name": "Aegis Tactical Coalition",
+      "aesthetic": "clean angled composite armor, ceramic white-slate hulls, precision optics, cyan helion emissives",
+      "palette_hex": ["#12161E", "#2D3748", "#64748B", "#CBD5E1", "#E2E8F0", "#38BDF8"],
+      "emissive_hex": "#38BDF8"
+    },
+    "vid": {
+      "name": "Vanguard Iron Directorate",
+      "aesthetic": "heavy sloped reactive iron plating, brutalist industrial steel, twin-barrel silhouettes, amber-orange arc/thermo emissives",
+      "palette_hex": ["#12161E", "#2C2A29", "#57534E", "#8A817C", "#B0A89F", "#F97316"],
+      "emissive_hex": "#F97316"
+    },
+    "hfs": {
+      "name": "Horizon Frontier Syndicate",
+      "aesthetic": "modular desert-frontier tactical rigs, matte olive-ochre chassis, field-welded salvage plating, lime-amber optic sensors",
+      "palette_hex": ["#12161E", "#2F3526", "#556144", "#8D8468", "#C2B280", "#EAB308"],
+      "emissive_hex": "#EAB308"
+    }
+  },
+  "unit_presets": {
+    "infantry": {
+      "size_px": [24, 24],
+      "directions": 8,
+      "clips": ["idle", "sprint", "fire", "kneel_prone"],
+      "frames_per_clip": 4,
+      "tool": "forge_animation",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/units/infantry"
+    },
+    "micro_sub_entity": {
+      "size_px": [32, 32],
+      "directions": 16,
+      "examples": ["uav", "fpv_drone", "mine", "salvage_crate", "loiter_warhead"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/units/micro"
+    },
+    "light_vehicle_or_turret": {
+      "size_px": [48, 48],
+      "directions": 16,
+      "separated_turret": true,
+      "powered_down_droop_deg": -15,
+      "examples": ["recon_rover", "ifv", "amphib_apc", "1x1_turret"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/units/light"
+    },
+    "heavy_vehicle_or_aircraft": {
+      "size_px": [64, 64],
+      "directions": 16,
+      "separated_turret": true,
+      "strike_jet_bank_states": ["flat", "bank_left", "bank_right"],
+      "examples": ["mbt", "artillery", "harvester", "mcr", "gunship", "strike_jet", "naval_escort"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/units/heavy"
+    },
+    "colossus_or_capital_ship": {
+      "size_px": [80, 80],
+      "hull_directions": 16,
+      "turret_directions": 32,
+      "separated_turret": true,
+      "examples": ["tier3_colossus", "exclusive_prototype", "capital_ship", "airborne_dropship"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/units/colossus"
+    }
+  },
+  "structure_presets": {
+    "footprint_1x1": {
+      "frame_px": [64, 64],
+      "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/structures/1x1"
+    },
+    "footprint_2x2": {
+      "frame_px": [112, 112],
+      "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/structures/2x2"
+    },
+    "footprint_3x3": {
+      "frame_px": [160, 144],
+      "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/structures/3x3"
+    },
+    "footprint_4x4": {
+      "frame_px": [208, 192],
+      "damage_states": ["healthy", "damaged_50", "critical_25", "rubble"],
+      "tool": "forge_sprite",
+      "background": "chromakey",
+      "output_dir": "assets_raw/sprites/structures/4x4"
+    }
+  },
+  "terrain_tileset_presets": {
+    "metro_concrete": {
+      "size_px": 64,
+      "biome": "official_metro_crossing",
+      "tool": "forge_tileset",
+      "output_path": "assets_raw/sprites/terrain/metro_concrete.png"
+    },
+    "scorched_wadi_sand": {
+      "size_px": 64,
+      "biome": "official_scorched_wadi",
+      "tool": "forge_tileset",
+      "output_path": "assets_raw/sprites/terrain/scorched_wadi_sand.png"
+    },
+    "highland_rock_grass": {
+      "size_px": 64,
+      "biome": "official_highland_hydro_dam",
+      "tool": "forge_tileset",
+      "output_path": "assets_raw/sprites/terrain/highland_rock_grass.png"
+    },
+    "archipelago_coastal_water": {
+      "size_px": 64,
+      "biome": "official_archipelago_strait",
+      "tool": "forge_tileset",
+      "output_path": "assets_raw/sprites/terrain/archipelago_coastal_water.png"
+    }
+  }
+}
