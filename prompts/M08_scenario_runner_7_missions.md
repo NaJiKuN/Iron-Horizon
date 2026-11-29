@@ -8,7 +8,7 @@ Implement the pure-integer deterministic **`ScenarioRunner`** inside `crates/cor
 
 ## 2. Exact Scope & Files to Create
 - `crates/core_sim/src/scenario/scenario_runner.rs`:
-  - Loads pure-integer scenario JSON (`objectives[]`, `triggers[]`, initial starting forces/cash/camera focus/locked tech overrides).
+  - Loads pure-integer scenario JSON (`objectives[]`, `triggers[]`, initial starting forces/cash/camera focus/locked tech overrides, disabling the Skirmish/Ranked `Deterministic Stalemate Detector` by default unless explicitly opted in via scenario JSON so methodical players in Tutorial/Campaign never hit an unintended stalemate draw, while keeping scenario AI commanders on `M06`'s `((tick as u64) + (player_slot as u64)).is_multiple_of(cadence)` slot-staggered schedule).
   - Evaluates deterministic `conditions[]` (`TickReached`, `AreaEntered`, `EntityCountBelow`, `EntityCountAtLeast`, `BuildingDestroyedOrCaptured`, `CashReached`, `PowerStateEquals`, `UnitTypeProduced`, `DoctrineResearched`, `BridgeOrDamStateChanged`).
   - Executes deterministic `actions[]` (`SpawnUnits`, `RevealZone`, `PlayTacComCue`, `SetObjectiveState`, `GrantGeneralPower`, `HighlightHudControl`, `SetAiProfile`, `TriggerDamOrBridgeEvent`, `EndMatch`).
   - Serializes 100% of trigger-fired flags, objective states, and active HUD highlights inside `Lz4Snapshot` (`<2 KB`) and hashes them inside `SplitSubHashes`.

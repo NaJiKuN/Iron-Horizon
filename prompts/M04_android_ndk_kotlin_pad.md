@@ -48,7 +48,7 @@ Establish the full Android `arm64-v8a` phone & emulator pipeline (`targetSdk 36`
    - Install the exported `.apk` (or `bundletool` universal `.apks`) onto a **physical Android phone** (`arm64-v8a`, Adreno or Mali GPU, `3–4 GB+` RAM) and play a continuous **15-minute `ATC vs VID` match**:
      - Confirm locked **`60 FPS`** (or smooth `45 FPS` on ultra-budget `GLES3` hardware), **`<= 140` Draw Calls**, and **`< 256 MB` VRAM** via live GPU profiling.
      - Confirm crisp `2.5D` orthographic pixel visuals (**`0` mixels**, clean hardware `Z-Buffer` depth over elevations/bridges/water/air, readable `Normal Map` dynamic lighting).
-     - Confirm `TouchInputFSM` ergonomics feel responsive on real glass (`0` Radial-vs-DrawFormation misfires, `48dp` targets, `>= 72%` open viewport, legible `AR RTL` & `EN LTR` HUD).
+     - Confirm `TouchInputFSM` ergonomics feel responsive on real glass (`0` Radial-vs-DrawFormation misfires, `Unit > Structure` & dual-aircraft touch picking accuracy, `1.0s` command confirmation lines, `4–10 Hz` throttled Minimap updates, `48dp` targets, `>= 72%` open viewport, legible `AR RTL` & `EN LTR` HUD).
      - Confirm `0` native crashes, ANRs, or thermal throttling runaway (`IronHorizonAndroidPlugin.getCurrentThermalStatus()` hysteresis verified).
    - Record findings and fix any real-device UX/perf friction before leaving Wave 1.
 
