@@ -81,6 +81,8 @@
       "directions": 8,
       "clips": ["idle", "sprint", "fire", "kneel_prone"],
       "frames_per_clip": 4,
+      "unclipped_transparent_margin_min_px": 1,
+      "primary_vox_note": "Primary Tier-1 infantry & Commando Heroes are procedurally assembled via the Clean-Room 5-Slot Modular Voxel Paper-Doll (headgear_optics, torso_armor, legs_boots, backpack_kit, weapon_prop) + Shared 6-Part Pure-Integer Articulated 128-Frame Pose Rig in crates/xtask/src/vox_pipeline/procedural_vox_gen.rs; forge_animation is strictly optional/auxiliary.",
       "tool": "forge_animation",
       "background": "chromakey",
       "output_dir": "assets_raw/sprites/units/infantry"
