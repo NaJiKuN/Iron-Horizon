@@ -41,7 +41,7 @@ Build the complete `#![no_std]` + `#![forbid(unsafe_code)]` deterministic RTS ga
 
 ## 4. Mandatory Automated Acceptance Gate (Run Before Stopping)
 1. `cargo build --workspace --release` + `cargo build --release -p core_sim --target aarch64-linux-android` + **3-Part Rust Zero-FP Gate** (`cargo clippy --workspace --all-targets -- -D warnings` + `cargo xtask check-determinism` + `cargo xtask check-zero-fp-obj` on `x86_64` & `aarch64`) pass with `0` errors/warnings.
-2. `cargo xtask validate-ruleset data/` passes cleanly.
+2. `cargo xtask validate-ruleset data/` and `cargo xtask check-architecture` (`< 1s` Cargo DAG + `sockets_m02_tables.json` ↔ `vertical_slice_mini.json` ID cross-reference check) pass cleanly.
 3. `cargo test --workspace --release` passes ALL new & prior tests:
    - `visibility_gate_and_ghost_footprint`: Attacking unscouted mobile/structure outside `(Visual|Radar)` becomes `NoOp`; attacking a `Frozen Ghost` marches and reveals `0` info if sold; `extract_render_state` never emits unvisible enemies, hidden enemy projectiles, or `selected_entity` data for unvisible enemies.
    - `extract_render_state_zero_heap_alloc`: Asserts **`0` `alloc`/`realloc` calls** on `CountingAllocator` across `100` consecutive `extract_render_state` + `copy_dirty_chunks` invocations AND validates live population of all **`10` slices** (`entities` w/ `anim_frame` & `Bit5: DiscontinuousTeleport`, `projectiles[<=384]`, `radar_blips[<=600]`, `fow_r8_grid` w/ `fow_width/height`, `vfx_events`, `audio_events`, `production_queues[<=32]`, `tactical_pings[<=16]`, `waypoint_segments[<=256]`, `rally_points[<=32]`), complete `hud` (XP powers, `superweapons[8]`, `match_outcome`, `selected_entity`), and `scenario_hud`.

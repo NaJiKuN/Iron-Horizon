@@ -17,8 +17,10 @@ certs/
 play-integrity-credentials.json
 google-services.json
 
-# --- Rust / Cargo Workspace Artifacts (NEVER ignore Cargo.lock!) ---
+# --- Rust / Cargo Workspace & Smoke Visual Receipt Artifacts (NEVER ignore Cargo.lock!) ---
+# Covers target/ build outputs AND target/smoke_reports/{vulkan_mobile,gles3}_{frame.png,receipt.json}
 target/
+godot_client/target/
 !Cargo.lock
 *.rlib
 *.rmeta
