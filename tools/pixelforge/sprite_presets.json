@@ -2,6 +2,7 @@
   "schema_version": "4.2",
   "tool": "pixelforge-mcp",
   "tool_version_pinned": "0.3.0",
+  "pipeline_role": "auxiliary_2d_icons_terrain_tilesets_and_optional_sprite_overrides (primary Tier-1 art pipeline is MagicaVoxel .vox deterministic orthographic voxel raycaster in crates/xtask)",
   "output_root": "assets_raw/sprites",
   "pixelforge_constraints": {
     "standard_sizes_px": [16, 24, 32, 48, 64, 96, 128],

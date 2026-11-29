@@ -1,6 +1,6 @@
 # PixelForge MCP Setup (`IRON HORIZON: TACTICAL COMMAND` — `v4.2`)
 
-هذا المجلد يحتوي على إعدادات وقوالب خادم **`pixelforge-mcp@0.3.0`** لتوليد سبرايتات البكسل وبلاطات التضاريس المتوافقة مع معمارية **`2.5D` True `2:1` Dimetric (`30.00°` Pitch, `45.00°` Azimuth, معيّن بلاطة `48×24 px`, مقياس إسقاط `16/√2 px/m`, درجة ارتفاع `24 px`)** عبر Google Gemini قبل تمريرها إلى خط الخبز في `cargo xtask pixel-bake` (`crates/xtask`، `M09a`).
+هذا المجلد يحتوي على إعدادات وقوالب خادم **`pixelforge-mcp@0.3.0`** بوصفه **المسار الرديف (`Auxiliary Path`)** لتوليد الأيقونات ثنائية الأبعاد (`HUD`/`Codex`) وبلاطات التضاريس المتصلة (`64×64` عبر `forge_tileset`، إضافةً إلى السبرايتات الاختيارية ثنائية الأبعاد) المتوافقة مع معمارية **`2.5D` True `2:1` Dimetric (`30.00°` Pitch, `45.00°` Azimuth, معيّن بلاطة `48×24 px`, مقياس إسقاط `16/√2 px/m`, درجة ارتفاع `24 px`)** عبر Google Gemini، إلى جانب **خط إنتاج MagicaVoxel (`.vox`، `ephtracy/voxel-model` MIT) الأساسي الأول** في `cargo xtask pixel-bake` (`crates/xtask`، `M09a`).
 
 ---
 
@@ -77,4 +77,4 @@ timeout 5 npx -y pixelforge-mcp@0.3.0 </dev/null
 | السد المائي `4×2` (`neutral_hydro_dam`) | `208×192` | `0` *(تحجيم في `bake`)* | `false` | `assets_raw/sprites/structures/4x2/` |
 | بلاطات التضاريس (`4` بيئات رسمية) | `64×64` | `64` | `—` *(دائماً `1:1` في `forge_tileset`)* | `assets_raw/sprites/terrain/` |
 
-> **ملاحظة هندسية (`AGENTS.md` §2)**: تبقى جميع ملفات إعداد `pixelforge` والألوان السداسية خارج `data/`، بينما يقرأ `cargo xtask pixel-bake` (`crates/xtask`) السبرايتات من `assets_raw/sprites/` لتجميع الأطالس الـ `10` (`mipmaps/generate=false`) وجداول `FORMAT_RGBA8 FrameRect LUT`.
+> **ملاحظة هندسية (`AGENTS.md` §2 & §4)**: تبقى جميع ملفات إعداد `pixelforge` والألوان السداسية خارج `data/`. يعمل `pixelforge-mcp` (`assets_raw/sprites/`) كمسار رديف للأيقونات ثنائية الأبعاد وبلاطات التضاريس (`64×64`) والسبرايتات الاختيارية، بينما يعتمد `cargo xtask pixel-bake` (`crates/xtask` بـ `#![forbid(unsafe_code)]`) على نماذج **MagicaVoxel (`.vox`)** القياسية (`assets_raw/voxels/` أو المولّدة برمجياً بهوية أصلية 100% بمقياس `1 Voxel = 10 cm`) كمصدر أساسي أول لتصيير الأطالس الـ `10` (`mipmaps/generate=false`) وجداول `2048×2 FORMAT_RGBA8 FrameRect LUT`.
