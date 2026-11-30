@@ -759,27 +759,29 @@ fn apply_structural_damage_voxels(voxels: &[VoxelPoint], dmg_tier: u8) -> Vec<Vo
     }
     let mut out = Vec::with_capacity(voxels.len());
     for v in voxels {
-        let hash = ((v.x * 73856093) ^ (v.y * 19349663) ^ (v.z * 83492791)).unsigned_abs();
+        let hash = (v.x as u32).wrapping_mul(73_856_093)
+            ^ (v.y as u32).wrapping_mul(19_349_663)
+            ^ (v.z as u32).wrapping_mul(83_492_791);
         match dmg_tier {
             1 => {
-                if v.z > 8 && (hash % 11 == 0) {
+                if v.z > 8 && hash.is_multiple_of(11) {
                     continue;
                 }
                 out.push(*v);
             }
             2 => {
-                if v.z > 5 && (hash % 4 == 0) {
+                if v.z > 5 && hash.is_multiple_of(4) {
                     continue;
                 }
                 let mut scorched = *v;
-                if hash % 5 == 0 && !is_team_color_index(scorched.color_index) {
+                if hash.is_multiple_of(5) && !is_team_color_index(scorched.color_index) {
                     scorched.color_index = 88;
                 }
                 out.push(scorched);
             }
             _ => {
                 // Tier 3 low rubble collapse
-                if v.z <= 4 && (hash % 3 != 0) {
+                if v.z <= 4 && !hash.is_multiple_of(3) {
                     out.push(VoxelPoint {
                         x: v.x,
                         y: v.y,
@@ -1108,5 +1110,44 @@ mod tests {
                 decode_frame_rect_lut_entry(&bundle.frame_rect_lut_rgba, i as u16).expect("lut");
             assert_eq!(&decoded, expected);
         }
+    }
+
+    #[test]
+    fn structure_atc_command_hq_damage_tiers_zero_to_three_no_debug_overflow() {
+        let spec = ProceduralVehicleOrStructureSpec {
+            prototype_id: "atc_command_hq".to_string(),
+            faction: Some(FactionVisualSlot::Atc),
+            is_structure: true,
+            is_strike_jet: false,
+            frame_width_px: 208,
+            frame_height_px: 192,
+            hull_half_vox: [42, 42, 18],
+            has_turret: false,
+            turret_directions: 0,
+            turret_frame_size_px: 0,
+            turret_half_vox: [0, 0, 0],
+            barrel_len_vox: 0,
+            turret_pivot_vox: [0, 0, 0],
+        };
+        let (hulls, turrets) = bake_vehicle_or_structure_frames(&spec);
+        assert_eq!(hulls.len(), 4);
+        assert!(turrets.is_empty());
+        for (tier, frame) in hulls.iter().enumerate() {
+            assert_eq!((frame.width_px, frame.height_px), (208, 192));
+            let opaque_px = frame
+                .diffuse_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] == 255)
+                .count();
+            assert!(
+                opaque_px > 0,
+                "atc_command_hq damage tier {tier} must produce visible pixels"
+            );
+        }
+        assert_ne!(hulls[0].diffuse_rgba, hulls[1].diffuse_rgba);
+        assert_ne!(hulls[1].diffuse_rgba, hulls[2].diffuse_rgba);
+        assert_ne!(hulls[2].diffuse_rgba, hulls[3].diffuse_rgba);
     }
 }

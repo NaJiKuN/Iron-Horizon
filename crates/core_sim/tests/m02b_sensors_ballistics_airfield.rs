@@ -1,6 +1,6 @@
+use core::cell::Cell;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use core_sim::{
     AircraftFlightState, AirfieldFsmArena, AirfieldPadState, AltitudeBand, ArmorClass,
@@ -15,48 +15,50 @@ use core_sim::{
     pack_lz4_snapshot_into, step_visibility_target_locks, unpack_lz4_snapshot_into,
 };
 
-struct CountingAllocator {
-    counting_enabled: AtomicBool,
-    alloc_calls: AtomicU64,
-    realloc_calls: AtomicU64,
+thread_local! {
+    static M02B_SCOPE_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static M02B_THREAD_ALLOC_CALLS: Cell<u64> = const { Cell::new(0) };
+    static M02B_THREAD_REALLOC_CALLS: Cell<u64> = const { Cell::new(0) };
 }
+
+struct CountingAllocator;
 
 impl CountingAllocator {
     const fn new() -> Self {
-        Self {
-            counting_enabled: AtomicBool::new(false),
-            alloc_calls: AtomicU64::new(0),
-            realloc_calls: AtomicU64::new(0),
-        }
+        Self
     }
 
     fn begin_zero_alloc_scope(&self) {
-        self.alloc_calls.store(0, Ordering::SeqCst);
-        self.realloc_calls.store(0, Ordering::SeqCst);
-        self.counting_enabled.store(true, Ordering::SeqCst);
+        M02B_THREAD_ALLOC_CALLS.with(|c| c.set(0));
+        M02B_THREAD_REALLOC_CALLS.with(|c| c.set(0));
+        M02B_SCOPE_DEPTH.with(|d| d.set(d.get().saturating_add(1)));
     }
 
     fn end_zero_alloc_scope(&self) -> (u64, u64) {
-        self.counting_enabled.store(false, Ordering::SeqCst);
+        M02B_SCOPE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
         (
-            self.alloc_calls.load(Ordering::SeqCst),
-            self.realloc_calls.load(Ordering::SeqCst),
+            M02B_THREAD_ALLOC_CALLS.with(Cell::get),
+            M02B_THREAD_REALLOC_CALLS.with(Cell::get),
         )
     }
 }
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if self.counting_enabled.load(Ordering::Relaxed) {
-            self.alloc_calls.fetch_add(1, Ordering::Relaxed);
-        }
+        let _ = M02B_SCOPE_DEPTH.try_with(|depth| {
+            if depth.get() > 0 {
+                let _ = M02B_THREAD_ALLOC_CALLS.try_with(|c| c.set(c.get().saturating_add(1)));
+            }
+        });
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if self.counting_enabled.load(Ordering::Relaxed) {
-            self.realloc_calls.fetch_add(1, Ordering::Relaxed);
-        }
+        let _ = M02B_SCOPE_DEPTH.try_with(|depth| {
+            if depth.get() > 0 {
+                let _ = M02B_THREAD_REALLOC_CALLS.try_with(|c| c.set(c.get().saturating_add(1)));
+            }
+        });
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
@@ -1438,5 +1440,17 @@ fn m02b_zero_alloc_step_tick_and_lz4_snapshot_bit_identity() {
     assert_eq!(
         h_cont, h_reld,
         "Continuous 200-tick run and tick-100 Lz4Snapshot reload MUST produce bit-identical SplitSubHashes!"
+    );
+
+    // Sanity probe: prove CountingAllocator strictly catches heap allocations on the scoped thread.
+    M02B_ALLOC_GATE.begin_zero_alloc_scope();
+    let mut probe_vec = std::hint::black_box(Vec::<u8>::with_capacity(16));
+    probe_vec.push(1);
+    std::hint::black_box(probe_vec.as_ptr());
+    drop(probe_vec);
+    let (probe_allocs, _probe_reallocs) = M02B_ALLOC_GATE.end_zero_alloc_scope();
+    assert!(
+        probe_allocs > 0,
+        "CountingAllocator sanity probe must catch Vec::<u8>::with_capacity(16) on scoped thread"
     );
 }

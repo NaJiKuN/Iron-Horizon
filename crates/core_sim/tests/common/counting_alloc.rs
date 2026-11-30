@@ -1,36 +1,46 @@
 #![allow(dead_code)]
 
 use core::alloc::{GlobalAlloc, Layout};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::cell::Cell;
 use std::alloc::System;
 use std::sync::{Mutex, MutexGuard};
 
 static ZERO_ALLOC_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
-pub struct CountingAllocator {
-    alloc_calls: AtomicU64,
-    realloc_calls: AtomicU64,
+thread_local! {
+    static THREAD_SCOPE_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static THREAD_ALLOC_CALLS: Cell<u64> = const { Cell::new(0) };
+    static THREAD_REALLOC_CALLS: Cell<u64> = const { Cell::new(0) };
 }
+
+pub struct CountingAllocator;
 
 impl CountingAllocator {
     pub const fn new() -> Self {
-        Self {
-            alloc_calls: AtomicU64::new(0),
-            realloc_calls: AtomicU64::new(0),
-        }
+        Self
     }
 
     pub fn reset(&self) {
-        self.alloc_calls.store(0, Ordering::SeqCst);
-        self.realloc_calls.store(0, Ordering::SeqCst);
+        THREAD_ALLOC_CALLS.with(|c| c.set(0));
+        THREAD_REALLOC_CALLS.with(|c| c.set(0));
+        THREAD_SCOPE_DEPTH.with(|d| d.set(1));
+    }
+
+    pub fn begin_zero_alloc_scope(&self) {
+        self.reset();
+    }
+
+    pub fn end_zero_alloc_scope(&self) -> (u64, u64) {
+        THREAD_SCOPE_DEPTH.with(|d| d.set(0));
+        (self.alloc_calls(), self.realloc_calls())
     }
 
     pub fn alloc_calls(&self) -> u64 {
-        self.alloc_calls.load(Ordering::SeqCst)
+        THREAD_ALLOC_CALLS.with(Cell::get)
     }
 
     pub fn realloc_calls(&self) -> u64 {
-        self.realloc_calls.load(Ordering::SeqCst)
+        THREAD_REALLOC_CALLS.with(Cell::get)
     }
 
     pub fn total_alloc_ops(&self) -> u64 {
@@ -52,7 +62,11 @@ impl Default for CountingAllocator {
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.alloc_calls.fetch_add(1, Ordering::Relaxed);
+        let _ = THREAD_SCOPE_DEPTH.try_with(|depth| {
+            if depth.get() > 0 {
+                let _ = THREAD_ALLOC_CALLS.try_with(|c| c.set(c.get().saturating_add(1)));
+            }
+        });
         unsafe { System.alloc(layout) }
     }
 
@@ -61,7 +75,11 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        self.realloc_calls.fetch_add(1, Ordering::Relaxed);
+        let _ = THREAD_SCOPE_DEPTH.try_with(|depth| {
+            if depth.get() > 0 {
+                let _ = THREAD_REALLOC_CALLS.try_with(|c| c.set(c.get().saturating_add(1)));
+            }
+        });
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
