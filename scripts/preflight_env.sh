@@ -44,6 +44,28 @@ if [[ ! -d "$SYSROOT/lib/rustlib/aarch64-linux-android" ]]; then
 fi
 echo "[preflight] target:  aarch64-linux-android (installed)"
 
+SDK_DETECTED="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [[ -z "$SDK_DETECTED" || ! -d "$SDK_DETECTED" ]]; then
+    for candidate in "/opt/android-sdk" "/opt/android/sdk" "$HOME/Android/Sdk"; do
+        if [[ -d "$candidate" ]]; then
+            SDK_DETECTED="$candidate"
+            break
+        fi
+    done
+fi
+if [[ -n "$SDK_DETECTED" && -d "$SDK_DETECTED" ]]; then
+    export ANDROID_SDK_ROOT="$SDK_DETECTED"
+    export ANDROID_HOME="${ANDROID_HOME:-$SDK_DETECTED}"
+fi
+
+NDK_DETECTED="${ANDROID_NDK_HOME:-}"
+if [[ ( -z "$NDK_DETECTED" || ! -d "$NDK_DETECTED" ) && -n "${ANDROID_SDK_ROOT:-}" && -d "${ANDROID_SDK_ROOT}/ndk" ]]; then
+    NDK_DETECTED="$(find "${ANDROID_SDK_ROOT}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)"
+fi
+if [[ -n "$NDK_DETECTED" && -d "$NDK_DETECTED" ]]; then
+    export ANDROID_NDK_HOME="$NDK_DETECTED"
+fi
+
 LLVM_OBJDUMP_BIN=""
 if [[ -x "$SYSROOT/lib/rustlib/$HOST_TRIPLE/bin/llvm-objdump" ]]; then
     LLVM_OBJDUMP_BIN="$SYSROOT/lib/rustlib/$HOST_TRIPLE/bin/llvm-objdump"
@@ -102,18 +124,29 @@ else
     echo "[preflight] optional cargo-ndk: not installed"
 fi
 
-NDK_DETECTED="${ANDROID_NDK_HOME:-}"
-if [[ -z "$NDK_DETECTED" && -n "${ANDROID_SDK_ROOT:-}" && -d "${ANDROID_SDK_ROOT}/ndk" ]]; then
-    NDK_DETECTED="$(find "${ANDROID_SDK_ROOT}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)"
+if [[ -n "${ANDROID_SDK_ROOT:-}" && -d "${ANDROID_SDK_ROOT:-}" ]]; then
+    echo "[preflight] optional ANDROID_SDK_ROOT: ${ANDROID_SDK_ROOT}"
+else
+    echo "[preflight] optional ANDROID_SDK_ROOT: not set"
 fi
-if [[ -n "$NDK_DETECTED" && -d "$NDK_DETECTED" ]]; then
-    echo "[preflight] optional ANDROID_NDK_HOME: ${NDK_DETECTED}"
+
+if [[ -n "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_NDK_HOME:-}" ]]; then
+    echo "[preflight] optional ANDROID_NDK_HOME: ${ANDROID_NDK_HOME}"
 else
     echo "[preflight] optional ANDROID_NDK_HOME: not set"
 fi
 
-if [[ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]]; then
-    echo "[preflight] optional JDK 17: /usr/lib/jvm/java-17-openjdk-amd64"
+JAVA_HOME_DETECTED="${JAVA_HOME:-}"
+if [[ -z "$JAVA_HOME_DETECTED" || ! -d "$JAVA_HOME_DETECTED" ]]; then
+    for jdk_dir in "/usr/lib/jvm/java-17-openjdk-amd64" "/usr/lib/jvm/java-21-openjdk-amd64" "/usr/lib/jvm/temurin-21-jdk-amd64"; do
+        if [[ -d "$jdk_dir" ]]; then
+            JAVA_HOME_DETECTED="$jdk_dir"
+            break
+        fi
+    done
+fi
+if [[ -n "$JAVA_HOME_DETECTED" && -d "$JAVA_HOME_DETECTED" ]]; then
+    echo "[preflight] optional JAVA_HOME: $JAVA_HOME_DETECTED"
 elif command -v java >/dev/null 2>&1; then
     echo "[preflight] optional java: $(java -version 2>&1 | head -n 1)"
 else

@@ -21,3 +21,29 @@ android {
         assetPacks = [":pad_pixel_pack", ":pad_audio_pack", ":pad_expansion_v11"]
     }
 }
+
+// Godot 4.4.1 --export-* generates src/{debug,release}/AndroidManifest.xml with
+// tools:node="replace" and android:required="true" on android.hardware.vulkan.version
+// when rendering_method="mobile". Rewrite to required="false" before manifest merge
+// so GLES3 fallback devices and Android emulators can install and run cleanly.
+tasks.matching { it.name.startsWith("process") && it.name.endsWith("MainManifest") }.configureEach {
+    doFirst {
+        ["src/debug/AndroidManifest.xml", "src/dev/AndroidManifest.xml", "src/release/AndroidManifest.xml"].each { relPath ->
+            def manifestFile = project.file(relPath)
+            if (manifestFile.exists()) {
+                def text = manifestFile.getText("UTF-8")
+                def updated = text.replaceAll(/(?s)<uses-feature\b[^>]*android:name\s*=\s*["']android\.hardware\.vulkan\.version["'][^>]*>/) { tag ->
+                    if (tag =~ /android:required\s*=\s*["'][^"']*["']/) {
+                        return tag.replaceAll(/android:required\s*=\s*["']true["']/, 'android:required="false"')
+                    } else {
+                        return tag.replaceFirst(/(\s*\/?>)$/, ' android:required="false"$1')
+                    }
+                }
+                if (updated != text) {
+                    manifestFile.setText(updated, "UTF-8")
+                    logger.lifecycle("[IronHorizon] Patched android.hardware.vulkan.version android:required=\"false\" in ${relPath}")
+                }
+            }
+        }
+    }
+}

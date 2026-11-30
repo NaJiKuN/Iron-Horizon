@@ -27,3 +27,6 @@ textures/canvas_textures/default_texture_filter=0
 textures/vram_compression/import_etc2_astc=true
 textures/vram_compression/import_s3tc_bptc=true
 anti_aliasing/quality/msaa_3d=0
+limits/opengl/max_renderable_lights=8
+limits/opengl/max_lights_per_object=4
+limits/opengl/max_renderable_elements=128

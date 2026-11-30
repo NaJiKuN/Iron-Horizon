@@ -35,6 +35,8 @@ godot_client/target/
 # --- Godot 4.4.1 Cache, Imports & Exported Packs ---
 .godot/
 *.import
+!godot_client/assets_baked/
+!godot_client/assets_baked/**/*.import
 *.translation
 *.pck
 godot_client/bin/*.so

@@ -57,13 +57,18 @@ done
 
 export PATH="$HOME/.cargo/bin:$PATH"
 
-# Auto-locate Android SDK & NDK r28+ if not already exported
+# Auto-locate Android SDK (/opt/android-sdk first, then /opt/android/sdk, $HOME/Android/Sdk) & NDK r28+ if not already exported
 SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-if [[ -z "$SDK_ROOT" && -d "/opt/android/sdk" ]]; then
-    SDK_ROOT="/opt/android/sdk"
+if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT" ]]; then
+    for candidate in "/opt/android-sdk" "/opt/android/sdk" "$HOME/Android/Sdk"; do
+        if [[ -d "$candidate" ]]; then
+            SDK_ROOT="$candidate"
+            break
+        fi
+    done
 fi
 NDK_HOME="${ANDROID_NDK_HOME:-}"
-if [[ -z "$NDK_HOME" && -n "$SDK_ROOT" && -d "$SDK_ROOT/ndk" ]]; then
+if [[ ( -z "$NDK_HOME" || ! -d "$NDK_HOME" ) && -n "$SDK_ROOT" && -d "$SDK_ROOT/ndk" ]]; then
     NDK_HOME="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)"
 fi
 
@@ -257,6 +262,23 @@ if [[ -n "$APK_PATH" ]]; then
         verify_elf_binary "$TMP_APK/$rel_so" 1 1 "APK:$(basename "$rel_so")"
     done
 
+    if printf '%s\n' "$APK_ENTRIES" | grep -q '^lib/x86_64/'; then
+        if ! printf '%s\n' "$APK_ENTRIES" | grep -q '^lib/x86_64/libgodot_android\.so$'; then
+            echo "[verify-android] FAIL: APK has lib/x86_64/ but is missing lib/x86_64/libgodot_android.so" >&2
+            exit 1
+        fi
+        X64_BRIDGE_SOS="$(printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/x86_64/libsim_bridge_gdext.*\.so$' || true)"
+        if [[ -z "$X64_BRIDGE_SOS" ]]; then
+            echo "[verify-android] FAIL: APK has lib/x86_64/ but is missing lib/x86_64/libsim_bridge_gdext*.so" >&2
+            exit 1
+        fi
+        unzip -q "$APK_PATH" 'lib/x86_64/*.so' -d "$TMP_APK"
+        verify_elf_binary "$TMP_APK/lib/x86_64/libgodot_android.so" "$STORE_RELEASE" 0 "APK:x86_64/libgodot_android.so"
+        for rel_so in $X64_BRIDGE_SOS; do
+            verify_elf_binary "$TMP_APK/$rel_so" 1 1 "APK:x86_64/$(basename "$rel_so")"
+        done
+    fi
+
     if [[ -n "$APKANALYZER_BIN" ]]; then
         MANIFEST_XML="$("$APKANALYZER_BIN" manifest print "$APK_PATH")"
         if ! printf '%s\n' "$MANIFEST_XML" | grep -Eq 'targetSdkVersion="36"'; then
@@ -271,7 +293,20 @@ if [[ -n "$APK_PATH" ]]; then
             echo "[verify-android] FAIL: APK manifest missing landscape sensor orientation (sensorLandscape/userLandscape)" >&2
             exit 1
         fi
-        echo "[verify-android] PASS: apkanalyzer manifest verified (targetSdkVersion=36, appCategory=game, landscape sensorOrientation)"
+        if ! printf '%s\n' "$MANIFEST_XML" | python3 -c '
+import sys, xml.etree.ElementTree as ET
+NS = "{http://schemas.android.com/apk/res/android}"
+root = ET.fromstring(sys.stdin.read())
+for elem in root.findall("uses-feature"):
+    name = elem.attrib.get(NS + "name") or elem.attrib.get("android:name")
+    req = elem.attrib.get(NS + "required") or elem.attrib.get("android:required")
+    if name == "android.hardware.vulkan.version" and req in ("true", "-1", "0xffffffff"):
+        print(f"[verify-android] FAIL: APK manifest has android.hardware.vulkan.version with android:required={req!r} (must be false)", file=sys.stderr)
+        sys.exit(1)
+'; then
+            exit 1
+        fi
+        echo "[verify-android] PASS: apkanalyzer manifest verified (targetSdkVersion=36, appCategory=game, landscape sensorOrientation, vulkan.version not required)"
     else
         echo "[verify-android] WARN: apkanalyzer not found in PATH or ANDROID_SDK_ROOT; skipped binary APK manifest dump" >&2
     fi
