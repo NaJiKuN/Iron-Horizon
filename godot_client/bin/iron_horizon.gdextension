@@ -1,0 +1,16 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = "4.4"
+reloadable = false
+
+[libraries]
+linux.debug.x86_64 = "res://bin/libsim_bridge_gdext.so"
+linux.release.x86_64 = "res://bin/libsim_bridge_gdext.so"
+macos.debug = "res://bin/libsim_bridge_gdext.dylib"
+macos.release = "res://bin/libsim_bridge_gdext.dylib"
+windows.debug.x86_64 = "res://bin/sim_bridge_gdext.dll"
+windows.release.x86_64 = "res://bin/sim_bridge_gdext.dll"
+android.debug.arm64 = "res://bin/android/libsim_bridge_gdext.android.template_debug.arm64.so"
+android.release.arm64 = "res://bin/android/libsim_bridge_gdext.android.template_release.arm64.so"
+android.debug.x86_64 = "res://bin/android/libsim_bridge_gdext.android.template_debug.x86_64.so"
+android.release.x86_64 = "res://bin/android/libsim_bridge_gdext.android.template_release.x86_64.so"

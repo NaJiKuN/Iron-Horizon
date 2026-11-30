@@ -43,6 +43,7 @@ godot_client/bin/*.dylib
 godot_client/bin/android/
 godot_client/android/build/build/
 godot_client/android/build/.gradle/
+godot_client/android/build_staged/
 godot_client/export_presets.local.cfg
 
 # --- Android / Gradle / Play Asset Delivery Artifacts ---

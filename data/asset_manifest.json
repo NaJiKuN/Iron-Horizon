@@ -1,0 +1,510 @@
+{
+  "schema_version": 4,
+  "tile_diamond_px": [48, 24],
+  "elevation_step_px": 24,
+  "camera_pitch_cdeg": 3000,
+  "camera_azimuth_cdeg": 4500,
+  "barrel_droop_pitch_cdeg": -1500,
+  "shelf_padding_px": 2,
+  "lut_dimensions_px": [2048, 2],
+  "atlases": {
+    "atc_units_atlas": {
+      "logical_size_px": [2048, 2048],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/atc_units_diffuse.png",
+      "normal_path": "res://assets_baked/atc_units_normal.png",
+      "mask_path": "res://assets_baked/atc_units_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/atc_units_lut.png"
+    },
+    "atc_buildings_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/atc_buildings_diffuse.png",
+      "normal_path": "res://assets_baked/atc_buildings_normal.png",
+      "mask_path": "res://assets_baked/atc_buildings_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/atc_buildings_lut.png"
+    },
+    "atc_naval_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "map_scoped_naval": true,
+      "diffuse_path": "res://assets_baked/atc_naval_diffuse.png",
+      "normal_path": "res://assets_baked/atc_naval_normal.png",
+      "mask_path": "res://assets_baked/atc_naval_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/atc_naval_lut.png"
+    },
+    "vid_units_atlas": {
+      "logical_size_px": [2048, 2048],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/vid_units_diffuse.png",
+      "normal_path": "res://assets_baked/vid_units_normal.png",
+      "mask_path": "res://assets_baked/vid_units_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/vid_units_lut.png"
+    },
+    "vid_buildings_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/vid_buildings_diffuse.png",
+      "normal_path": "res://assets_baked/vid_buildings_normal.png",
+      "mask_path": "res://assets_baked/vid_buildings_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/vid_buildings_lut.png"
+    },
+    "vid_naval_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "map_scoped_naval": true,
+      "diffuse_path": "res://assets_baked/vid_naval_diffuse.png",
+      "normal_path": "res://assets_baked/vid_naval_normal.png",
+      "mask_path": "res://assets_baked/vid_naval_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/vid_naval_lut.png"
+    },
+    "hfs_units_atlas": {
+      "logical_size_px": [2048, 2048],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/hfs_units_diffuse.png",
+      "normal_path": "res://assets_baked/hfs_units_normal.png",
+      "mask_path": "res://assets_baked/hfs_units_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/hfs_units_lut.png"
+    },
+    "hfs_buildings_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/hfs_buildings_diffuse.png",
+      "normal_path": "res://assets_baked/hfs_buildings_normal.png",
+      "mask_path": "res://assets_baked/hfs_buildings_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/hfs_buildings_lut.png"
+    },
+    "hfs_naval_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "map_scoped_naval": true,
+      "diffuse_path": "res://assets_baked/hfs_naval_diffuse.png",
+      "normal_path": "res://assets_baked/hfs_naval_normal.png",
+      "mask_path": "res://assets_baked/hfs_naval_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/hfs_naval_lut.png"
+    },
+    "map_neutral_props_atlas": {
+      "logical_size_px": [2048, 1024],
+      "mipmaps": false,
+      "diffuse_path": "res://assets_baked/hot_swap_test/map_neutral_props_diffuse.png",
+      "normal_path": "res://assets_baked/hot_swap_test/map_neutral_props_normal.png",
+      "mask_path": "res://assets_baked/hot_swap_test/map_neutral_props_mask.png",
+      "frame_rect_lut_path": "res://assets_baked/hot_swap_test/map_neutral_props_lut.png"
+    }
+  },
+  "neutral_props": {
+    "neutral_ore_standard": {
+      "atlas_id": "map_neutral_props_atlas",
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 0
+    },
+    "neutral_ore_rich": {
+      "atlas_id": "map_neutral_props_atlas",
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 1
+    },
+    "projectile_ordnance_16dir": {
+      "atlas_id": "map_neutral_props_atlas",
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 2,
+      "directions": 16
+    }
+  },
+  "entities": {
+    "atc_command_hq": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [208, 192],
+      "base_frame_idx": 0,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [42, 42, 18]
+      }
+    },
+    "atc_drone_ew_hub": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 4,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [22, 22, 16]
+      }
+    },
+    "atc_fusion_plant": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 8,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [22, 22, 14]
+      }
+    },
+    "atc_infantry_barracks": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 12,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [23, 23, 13]
+      }
+    },
+    "atc_laser_ciws_turret": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 16,
+      "frame_size_px": [64, 64],
+      "turret_frame_size_px": 48,
+      "base_frame_idx": 16,
+      "turret_base_frame_idx": 20,
+      "barrel_droop_frame_idx": 36,
+      "turret_pivot_cm": [0, 0, 90],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [11, 11, 9],
+        "turret_half_vox": [5, 6, 5],
+        "barrel_len_vox": 9
+      }
+    },
+    "atc_supply_refinery": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [160, 144],
+      "base_frame_idx": 37,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [32, 32, 16]
+      }
+    },
+    "atc_tactical_airfield": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [208, 192],
+      "base_frame_idx": 41,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [44, 44, 12]
+      }
+    },
+    "atc_war_factory": {
+      "atlas_id": "atc_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [160, 144],
+      "base_frame_idx": 45,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [34, 34, 17]
+      }
+    },
+    "atc_command_mcr": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 0,
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 0,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [12, 16, 10]
+      }
+    },
+    "atc_hound_ew_rover": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 16,
+      "frame_size_px": [48, 48],
+      "turret_frame_size_px": 40,
+      "base_frame_idx": 16,
+      "turret_base_frame_idx": 32,
+      "barrel_droop_frame_idx": 48,
+      "turret_pivot_cm": [0, 0, 60],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [8, 11, 6],
+        "turret_half_vox": [4, 5, 4],
+        "barrel_len_vox": 7
+      }
+    },
+    "atc_lancer_missile_squad": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 49,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "CompositeVisor",
+        "torso_armor": "CeramicPlate",
+        "legs_boots": "ExoGreaves",
+        "backpack_kit": "AtgmCanisterRack",
+        "weapon_prop": "CounterBalancedAtgmTube"
+      }
+    },
+    "atc_mule_harvester": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 0,
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 177,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [11, 15, 9]
+      }
+    },
+    "atc_pathfinder_squad": {
+      "atlas_id": "atc_units_atlas",
+      "extends_visual_hull": "atc_sentinel_squad",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 193,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "ReconNvg",
+        "torso_armor": "CeramicPlate",
+        "legs_boots": "ExoGreaves",
+        "backpack_kit": "CloakSensorMast",
+        "weapon_prop": "MarksmanCarbine"
+      }
+    },
+    "atc_sentinel_squad": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 321,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "CompositeVisor",
+        "torso_armor": "CeramicPlate",
+        "legs_boots": "ExoGreaves",
+        "backpack_kit": "CompactComms",
+        "weapon_prop": "AssaultRifle"
+      }
+    },
+    "atc_talon_strike_jet": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 16,
+      "roll_bank_states": 3,
+      "turret_directions": 0,
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 449,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [13, 15, 5]
+      }
+    },
+    "atc_vanguard_mbt": {
+      "atlas_id": "atc_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 16,
+      "frame_size_px": [64, 64],
+      "turret_frame_size_px": 48,
+      "base_frame_idx": 497,
+      "turret_base_frame_idx": 513,
+      "barrel_droop_frame_idx": 529,
+      "turret_pivot_cm": [0, 0, 70],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [11, 14, 7],
+        "turret_half_vox": [6, 7, 4],
+        "barrel_len_vox": 11
+      }
+    },
+    "vid_command_hq": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [208, 192],
+      "base_frame_idx": 0,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [43, 43, 19]
+      }
+    },
+    "vid_drone_ew_hub": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 4,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [22, 22, 16]
+      }
+    },
+    "vid_infantry_barracks": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 8,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [23, 23, 14]
+      }
+    },
+    "vid_reactor_core": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [112, 112],
+      "base_frame_idx": 12,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [22, 22, 15]
+      }
+    },
+    "vid_sam_emcon_site": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 16,
+      "frame_size_px": [112, 112],
+      "turret_frame_size_px": 48,
+      "base_frame_idx": 16,
+      "turret_base_frame_idx": 20,
+      "barrel_droop_frame_idx": 36,
+      "turret_pivot_cm": [0, 0, 110],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [20, 20, 11],
+        "turret_half_vox": [6, 6, 5],
+        "barrel_len_vox": 9
+      }
+    },
+    "vid_supply_refinery": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [160, 144],
+      "base_frame_idx": 37,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [33, 33, 16]
+      }
+    },
+    "vid_tactical_airfield": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [208, 192],
+      "base_frame_idx": 41,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [44, 44, 12]
+      }
+    },
+    "vid_war_factory": {
+      "atlas_id": "vid_buildings_atlas",
+      "hull_directions": 1,
+      "turret_directions": 0,
+      "frame_size_px": [160, 144],
+      "base_frame_idx": 45,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [35, 35, 18]
+      }
+    },
+    "vid_bison_heavy_gunship": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 16,
+      "frame_size_px": [64, 64],
+      "turret_frame_size_px": 40,
+      "base_frame_idx": 0,
+      "turret_base_frame_idx": 16,
+      "barrel_droop_frame_idx": 32,
+      "turret_pivot_cm": [0, 30, 30],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [11, 15, 7],
+        "turret_half_vox": [4, 5, 3],
+        "barrel_len_vox": 8
+      }
+    },
+    "vid_cipher_saboteur": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 33,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "SaboteurHood",
+        "torso_armor": "ReactiveCuirass",
+        "legs_boots": "AgileGaiters",
+        "backpack_kit": "PhaseCloakSpine",
+        "weapon_prop": "SuppressedCarbine"
+      }
+    },
+    "vid_command_mcr": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 0,
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 161,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [13, 16, 10]
+      }
+    },
+    "vid_hailstorm_flak_sam": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 16,
+      "frame_size_px": [48, 48],
+      "turret_frame_size_px": 40,
+      "base_frame_idx": 177,
+      "turret_base_frame_idx": 193,
+      "barrel_droop_frame_idx": 209,
+      "turret_pivot_cm": [0, 0, 65],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [9, 12, 6],
+        "turret_half_vox": [5, 6, 4],
+        "barrel_len_vox": 8
+      }
+    },
+    "vid_pyro_assault_guards": {
+      "atlas_id": "vid_units_atlas",
+      "extends_visual_hull": "vid_shock_guards",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 210,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "SlopedAssaultHelm",
+        "torso_armor": "ReactiveCuirass",
+        "legs_boots": "ArmoredJackboots",
+        "backpack_kit": "PyroThermoTanks",
+        "weapon_prop": "ThermobaricProjector"
+      }
+    },
+    "vid_shock_guards": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 8,
+      "turret_directions": 0,
+      "frame_size_px": [24, 24],
+      "base_frame_idx": 338,
+      "greybox_pixel_profile": {
+        "infantry_paper_doll": true,
+        "headgear_optics": "SlopedAssaultHelm",
+        "torso_armor": "ReactiveCuirass",
+        "legs_boots": "ArmoredJackboots",
+        "backpack_kit": "CompactComms",
+        "weapon_prop": "AssaultRifle"
+      }
+    },
+    "vid_titan_ore_crawler": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 0,
+      "frame_size_px": [64, 64],
+      "base_frame_idx": 466,
+      "greybox_pixel_profile": {
+        "hull_half_vox": [12, 16, 9]
+      }
+    },
+    "vid_ursus_mbt": {
+      "atlas_id": "vid_units_atlas",
+      "hull_directions": 16,
+      "turret_directions": 16,
+      "frame_size_px": [64, 64],
+      "turret_frame_size_px": 48,
+      "base_frame_idx": 482,
+      "turret_base_frame_idx": 498,
+      "barrel_droop_frame_idx": 514,
+      "turret_pivot_cm": [0, 0, 72],
+      "greybox_pixel_profile": {
+        "hull_half_vox": [12, 15, 8],
+        "turret_half_vox": [6, 7, 4],
+        "barrel_len_vox": 12
+      }
+    }
+  }
+}

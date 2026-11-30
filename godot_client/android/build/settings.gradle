@@ -1,0 +1,23 @@
+// IRON HORIZON: TACTICAL COMMAND (v4.2) — Godot Android Gradle Settings & PAD Modules
+// Wires Google Play Asset Delivery modules alongside the native Godot base application module.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "IronHorizonGodotAndroid"
+
+include ':pad_pixel_pack'
+include ':pad_audio_pack'
+include ':pad_expansion_v11'

@@ -1,0 +1,1928 @@
+use std::collections::BTreeMap;
+
+use core_sim::{
+    AltitudeBand, BalanceMatrix, CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch,
+    FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain, ProductionCategory,
+    RenderEntityPacked, RenderFrameArena, SimWorld, SimulationWorld, SocketTables, SplitSubHashes,
+    TilePacked4B, prototype_hash_id_from_str,
+};
+use godot::classes::{INode, Node, Node3D};
+use godot::prelude::*;
+
+use crate::asset_manifest_loader::AssetManifest;
+use crate::coords_and_picking::{
+    ArchetypePickProfile, METERS_PER_PIXEL, compute_infantry_128_frame_idx,
+    interpolate_entity_pose, interpolate_projectile_pose, okabe_ito_team_color,
+    pack_entity_instance_custom_fp16_safe, pick_entity_ortho, quantize_direction_index,
+    quantize_strike_jet_bank_state, rotate_local_offset_to_godot_xz, sim_cm_to_godot_yup,
+    squad_member_local_offset_m,
+};
+use crate::multimesh_pools::{
+    FactionVisualSlot, MatchAtlasLoadPlan, MultiMeshBucketKey, MultiMeshPoolManager,
+};
+use crate::net::{LocalLoopbackTransport, MatchTransport};
+use crate::terrain_chunk_builder::TerrainChunkManager;
+use crate::visual_material_binder::DynamicFowMaterialBinder;
+
+const BALANCE_JSON: &str = include_str!("../../../data/balance_matrix.json");
+const SOCKETS_JSON: &str = include_str!("../../../data/sockets_m02_tables.json");
+const MINI_FACTIONS_JSON: &str = include_str!("../../../data/factions/vertical_slice_mini.json");
+const ASSET_MANIFEST_JSON: &str = include_str!("../../../data/asset_manifest.json");
+
+pub const SIM_TICK_DT_SEC: f64 = 0.05; // 20 Hz deterministic tick
+pub const MAX_CATCH_UP_TICKS_PER_FRAME: u32 = 3;
+
+#[derive(Clone, Debug)]
+pub struct ArchetypeVisualEntry {
+    pub archetype_id: u16,
+    pub prototype_id: String,
+    pub prototype_hash_id: u32,
+    pub faction: Option<FactionVisualSlot>,
+    pub is_structure: bool,
+    pub is_naval_only: bool,
+    pub is_infantry_or_hero: bool,
+    pub is_aircraft: bool,
+    pub is_strike_jet: bool,
+    pub has_turret: bool,
+    pub hull_directions: u8,
+    pub turret_directions: u8,
+    pub base_frame_idx: u16,
+    pub turret_base_frame_idx: u16,
+    pub barrel_droop_frame_idx: u16,
+    pub frame_size_px: (u16, u16),
+    pub turret_pivot_offset_m: Vector3,
+    pub pick_profile: ArchetypePickProfile,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct FadingConfirmationLine {
+    pub x0_cm: i32,
+    pub y0_cm: i32,
+    pub x1_cm: i32,
+    pub y1_cm: i32,
+    pub order_kind: u8,
+    pub remaining_sec: f32,
+}
+
+/// Formats `SplitSubHashes` as lossless `16`-char lowercase hex strings (`"0x{:016x}"`),
+/// preventing `JSON.parse_string` `f64` `53`-bit truncation (`SPEC.md` §0, §8.2, §8.4).
+pub fn format_split_sub_hashes_hex_map(hashes: &SplitSubHashes) -> BTreeMap<&'static str, String> {
+    let mut map = BTreeMap::new();
+    map.insert("world", format!("0x{:016x}", hashes.world));
+    map.insert("entities", format!("0x{:016x}", hashes.entities));
+    map.insert("economy", format!("0x{:016x}", hashes.economy));
+    map.insert("projectiles", format!("0x{:016x}", hashes.projectiles));
+    map.insert("sensors", format!("0x{:016x}", hashes.sensors));
+    map.insert("prng", format!("0x{:016x}", hashes.prng));
+    map.insert("terrain", format!("0x{:016x}", hashes.terrain));
+    map
+}
+
+#[derive(GodotClass)]
+#[class(base = Node)]
+pub struct IronHorizonSimBridge {
+    base: Base<Node>,
+    pub(crate) sim_world: Option<SimWorld>,
+    pub(crate) faction_registry: FactionRegistry,
+    pub(crate) transport: LocalLoopbackTransport,
+    pub(crate) prev_frame: RenderFrameArena,
+    pub(crate) curr_frame: RenderFrameArena,
+    pub(crate) prev_entity_index_by_id: Vec<u16>,
+    pub(crate) prev_proj_index_by_id: BTreeMap<u32, u16>,
+    pub(crate) archetypes: BTreeMap<u16, ArchetypeVisualEntry>,
+    pub(crate) proto_hash_by_name: BTreeMap<String, u32>,
+    pub(crate) asset_manifest: Option<AssetManifest>,
+    pub(crate) terrain_chunks: TerrainChunkManager,
+    pub(crate) multimesh_pools: Option<MultiMeshPoolManager>,
+    pub(crate) material_binder: DynamicFowMaterialBinder,
+    pub(crate) world_visual_root: Option<Gd<Node3D>>,
+    pub(crate) turn_batches_scratch: [DecodedPlayerTurnBatch; 8],
+    pub(crate) local_viewer_slot: u8,
+    pub(crate) inspected_entity_id: u32,
+    pub(crate) selected_unit_ids: Vec<u32>,
+    pub(crate) confirmation_lines: Vec<FadingConfirmationLine>,
+    pub(crate) formation_preview_slots_cm: Vec<(i32, i32)>,
+    pub(crate) snap_quarter_turn: u8,
+    pub(crate) cam_azimuth_cdeg: i16,
+    pub(crate) high_contrast_team_colors: bool,
+    pub(crate) auto_step_enabled: bool,
+    pub(crate) tick_accum_sec: f64,
+    pub(crate) render_interp_alpha: f32,
+    pub(crate) minimap_terrain_rgba: Vec<u8>,
+}
+
+#[godot_api]
+impl INode for IronHorizonSimBridge {
+    fn init(base: Base<Node>) -> Self {
+        Self {
+            base,
+            sim_world: None,
+            faction_registry: FactionRegistry::new(),
+            transport: LocalLoopbackTransport::new(2, 0),
+            prev_frame: RenderFrameArena::new(128, 128),
+            curr_frame: RenderFrameArena::new(128, 128),
+            prev_entity_index_by_id: vec![u16::MAX; 4_096],
+            prev_proj_index_by_id: BTreeMap::new(),
+            archetypes: BTreeMap::new(),
+            proto_hash_by_name: BTreeMap::new(),
+            asset_manifest: None,
+            terrain_chunks: TerrainChunkManager::new(),
+            multimesh_pools: None,
+            material_binder: DynamicFowMaterialBinder::new(),
+            world_visual_root: None,
+            turn_batches_scratch: std::array::from_fn(|_| DecodedPlayerTurnBatch::new()),
+            local_viewer_slot: 0,
+            inspected_entity_id: INVALID_ENTITY_ID,
+            selected_unit_ids: Vec::with_capacity(64),
+            confirmation_lines: Vec::with_capacity(64),
+            formation_preview_slots_cm: Vec::with_capacity(32),
+            snap_quarter_turn: 0,
+            cam_azimuth_cdeg: 4_500,
+            high_contrast_team_colors: false,
+            auto_step_enabled: true,
+            tick_accum_sec: 0.0,
+            render_interp_alpha: 1.0,
+            minimap_terrain_rgba: Vec::new(),
+        }
+    }
+
+    fn process(&mut self, delta: f64) {
+        let dt_f32 = (delta as f32).clamp(0.0, 0.25);
+        self.decay_confirmation_lines(dt_f32);
+        if self.sim_world.is_none() {
+            return;
+        }
+        if self.auto_step_enabled {
+            self.tick_accum_sec += delta.clamp(0.0, 0.25);
+            let mut stepped: u32 = 0;
+            while self.tick_accum_sec >= SIM_TICK_DT_SEC && stepped < MAX_CATCH_UP_TICKS_PER_FRAME {
+                self.tick_accum_sec -= SIM_TICK_DT_SEC;
+                self.advance_single_sim_tick();
+                stepped += 1;
+            }
+            if self.tick_accum_sec >= SIM_TICK_DT_SEC {
+                self.tick_accum_sec = 0.0;
+            }
+            self.render_interp_alpha =
+                ((self.tick_accum_sec / SIM_TICK_DT_SEC) as f32).clamp(0.0, 1.0);
+        } else {
+            self.render_interp_alpha = 1.0;
+        }
+        self.material_binder.update_frame_uniforms(dt_f32);
+        self.sync_visual_frame(self.render_interp_alpha);
+    }
+}
+
+#[godot_api]
+impl IronHorizonSimBridge {
+    /// Boots the `ATC vs VID` Desktop Vertical Slice (`M03`) at deterministic `seed` on a `(map_w x map_h)` grid.
+    #[func]
+    pub fn boot_vertical_slice(&mut self, map_w: i32, map_h: i32, seed: i64) -> bool {
+        let width = (map_w.clamp(32, 256)) as u16;
+        let height = (map_h.clamp(32, 256)) as u16;
+
+        let Ok(balance) = BalanceMatrix::from_json_str(BALANCE_JSON) else {
+            return false;
+        };
+        let Ok(sockets) = SocketTables::from_json_str(SOCKETS_JSON) else {
+            return false;
+        };
+        let mut registry = FactionRegistry::new();
+        if registry.load_json_str(MINI_FACTIONS_JSON, true).is_err() {
+            return false;
+        }
+
+        let mut world = SimWorld::new(width, height, seed as u64, true, balance, sockets);
+        if world.register_faction_registry(&registry).is_err() {
+            return false;
+        }
+
+        // Sculpt deterministic elevation plateau + ramps in center so M03 exercises 24px/tier cliffs & ramps.
+        Self::sculpt_vertical_slice_terrain(&mut world, width, height);
+
+        world.set_player_default_airdrop_infantry(
+            0,
+            prototype_hash_id_from_str("atc_sentinel_squad"),
+        );
+        world
+            .set_player_default_airdrop_infantry(1, prototype_hash_id_from_str("vid_shock_guards"));
+
+        world.economy.configure_player(
+            0,
+            0,
+            5_000,
+            prototype_hash_id_from_str("atc_command_hq"),
+            prototype_hash_id_from_str("atc_command_mcr"),
+        );
+        world.economy.configure_player(
+            1,
+            1,
+            5_000,
+            prototype_hash_id_from_str("vid_command_hq"),
+            prototype_hash_id_from_str("vid_command_mcr"),
+        );
+
+        let Ok(manifest) = AssetManifest::from_json_str(ASSET_MANIFEST_JSON) else {
+            return false;
+        };
+
+        Self::populate_vertical_slice_forces(&mut world, width, height);
+        world.refresh_sensors_now();
+
+        self.build_archetype_visual_catalog(&registry, &manifest);
+        self.asset_manifest = Some(manifest);
+        self.faction_registry = registry;
+        self.transport = LocalLoopbackTransport::new(2, 0);
+        self.prev_frame = RenderFrameArena::new(width, height);
+        self.curr_frame = RenderFrameArena::new(width, height);
+        self.tick_accum_sec = 0.0;
+        self.render_interp_alpha = 1.0;
+
+        // Initial render-state extraction into both prev_frame & curr_frame (0 mid-match heap allocs).
+        let viewer = self.local_viewer_slot;
+        let inspected = self.inspected_entity_id;
+        self.curr_frame.with_buffer(|buf| {
+            world.extract_render_state(viewer, buf, inspected);
+        });
+        self.rebuild_prev_lookup_indices_from_curr();
+        self.prev_frame.with_buffer(|buf| {
+            world.extract_render_state(viewer, buf, inspected);
+        });
+
+        let has_naval = world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
+        let plan =
+            MatchAtlasLoadPlan::new(&[FactionVisualSlot::Atc, FactionVisualSlot::Vid], has_naval);
+
+        // Create/reset scene visual root under this bridge node.
+        if let Some(mut old_root) = self.world_visual_root.take() {
+            old_root.queue_free();
+        }
+        let mut visual_root = Node3D::new_alloc();
+        visual_root.set_name("WorldVisualRoot");
+        self.base_mut().add_child(&visual_root);
+
+        let mut pools = MultiMeshPoolManager::allocate_for_match(plan.clone(), visual_root.clone());
+        let fow_total = (width as usize) * (height as usize);
+        if let Some(mf) = self.asset_manifest.as_ref() {
+            self.material_binder.initialize_for_match(
+                (width, height),
+                &self.curr_frame.fow_r8_grid[..fow_total],
+                &plan,
+                mf,
+                &mut self.terrain_chunks,
+                &mut pools,
+            );
+        }
+        self.terrain_chunks
+            .initialize_all_chunks(&world, visual_root.clone());
+
+        self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(&world);
+        self.multimesh_pools = Some(pools);
+        self.world_visual_root = Some(visual_root);
+        self.sim_world = Some(world);
+
+        self.sync_visual_frame(1.0);
+        true
+    }
+
+    #[func]
+    pub fn set_auto_step_enabled(&mut self, enabled: bool) {
+        self.auto_step_enabled = enabled;
+    }
+
+    #[func]
+    pub fn current_tick(&self) -> u32 {
+        self.sim_world
+            .as_ref()
+            .map(SimulationWorld::current_tick)
+            .unwrap_or(0)
+    }
+
+    /// Returns lossless `16`-char lowercase hex strings (`"0x{:016x}"`) in ALL builds (`default = []` included!).
+    #[func]
+    pub fn get_split_sub_hashes_hex(&self) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        let hashes = self
+            .sim_world
+            .as_ref()
+            .map(SimulationWorld::compute_hashes)
+            .unwrap_or_default();
+        for (k, v) in format_split_sub_hashes_hex_map(&hashes) {
+            let gs = GString::from(v.as_str());
+            dict.set(k, &gs);
+        }
+        dict
+    }
+
+    #[func]
+    pub fn lookup_prototype_hash(&self, proto_id: GString) -> i64 {
+        let key = proto_id.to_string();
+        let hash = self
+            .proto_hash_by_name
+            .get(&key)
+            .copied()
+            .unwrap_or_else(|| prototype_hash_id_from_str(&key));
+        hash as i64
+    }
+
+    /// Enqueues a player command through `LocalLoopbackTransport` (`36B` LE wire round-trip).
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_command(
+        &mut self,
+        player_slot: i32,
+        opcode_u8: i32,
+        flags: i32,
+        primary_id: i64,
+        target_entity_id: i64,
+        target_x_cm: i32,
+        target_y_cm: i32,
+        aux_x_cm: i32,
+        aux_y_cm: i32,
+        unit_ids: PackedInt32Array,
+    ) -> i64 {
+        let Some(opcode) = CommandOpcode::from_u8(opcode_u8 as u8) else {
+            return -1;
+        };
+        let cur_tick = self.current_tick();
+        let mut ids = Vec::with_capacity(unit_ids.len());
+        for raw_id in unit_ids.as_slice() {
+            if *raw_id > 0 {
+                ids.push(*raw_id as u32);
+            }
+        }
+        let hdr = CommandHeader {
+            turn_id: cur_tick,
+            player_slot: player_slot.clamp(0, 7) as u8,
+            opcode,
+            flags: (flags & 0xFFFF) as u16,
+            primary_id: (primary_id.max(0)) as u32,
+            target_entity_id: (target_entity_id.max(0)) as u32,
+            target_x_cm,
+            target_y_cm,
+            aux_x_cm,
+            aux_y_cm,
+            sel_count: ids.len() as u16,
+            reserved: 0,
+        };
+        match self.transport.enqueue_local_command(cur_tick, hdr, &ids) {
+            Ok(turn) => turn as i64,
+            Err(_) => -1,
+        }
+    }
+
+    /// Deterministically advances `ticks` simulation steps and refreshes `MultiMesh` instances (`alpha = 1.0`).
+    #[func]
+    pub fn step_simulation_ticks(&mut self, ticks: i32) -> u32 {
+        let count = ticks.max(0) as u32;
+        for _ in 0..count {
+            self.advance_single_sim_tick();
+        }
+        self.render_interp_alpha = 1.0;
+        self.sync_visual_frame(1.0);
+        self.current_tick()
+    }
+
+    #[func]
+    pub fn set_camera_view_state(
+        &mut self,
+        snap_quarter_turn: i32,
+        cam_azimuth_cdeg: i32,
+        min_x_m: f32,
+        min_z_m: f32,
+        max_x_m: f32,
+        max_z_m: f32,
+    ) {
+        self.snap_quarter_turn = (snap_quarter_turn.rem_euclid(4)) as u8;
+        self.cam_azimuth_cdeg = cam_azimuth_cdeg.clamp(-18_000, 18_000) as i16;
+        self.terrain_chunks
+            .apply_chunk_frustum_culling(min_x_m, min_z_m, max_x_m, max_z_m);
+    }
+
+    #[func]
+    pub fn set_selected_entities(&mut self, unit_ids: PackedInt32Array, inspected_id: i64) {
+        self.selected_unit_ids.clear();
+        for &raw in unit_ids.as_slice() {
+            if raw > 0 {
+                self.selected_unit_ids.push(raw as u32);
+            }
+        }
+        self.inspected_entity_id = if inspected_id > 0 {
+            inspected_id as u32
+        } else if let Some(&first) = self.selected_unit_ids.first() {
+            first
+        } else {
+            INVALID_ENTITY_ID
+        };
+    }
+
+    #[func]
+    pub fn add_command_confirmation_line(
+        &mut self,
+        x0_cm: i32,
+        y0_cm: i32,
+        x1_cm: i32,
+        y1_cm: i32,
+        order_kind: i32,
+    ) {
+        if self.confirmation_lines.len() >= 64 {
+            self.confirmation_lines.remove(0);
+        }
+        self.confirmation_lines.push(FadingConfirmationLine {
+            x0_cm,
+            y0_cm,
+            x1_cm,
+            y1_cm,
+            order_kind: (order_kind.clamp(0, 4)) as u8,
+            remaining_sec: 1.0,
+        });
+    }
+
+    /// Strict orthographic picking over viewer-filtered `curr_frame.entities[0..visible_entity_count]`:
+    /// `1. Direct Unit / Elevated Airframe Hit-Box > 2. Aircraft Ground-Projected Disc > 3. Structure Footprint / Apron`.
+    #[func]
+    pub fn pick_entity_at_ray(&self, ray_origin: Vector3, ray_dir: Vector3) -> i64 {
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        let slice = &self.curr_frame.entities[..vis_len];
+        let picked = pick_entity_ortho(slice, ray_origin, ray_dir, |arch_id| {
+            self.archetypes
+                .get(&arch_id)
+                .map(|a| a.pick_profile)
+                .unwrap_or_default()
+        });
+        picked.map(|r| r.entity_id as i64).unwrap_or(0)
+    }
+
+    /// Detailed strict orthographic picker returning `tier` (`1 = DirectUnitOrAirframe`,
+    /// `2 = AircraftGroundDisc`, `3 = StructureFootprint`) and entity metadata for `touch_input_fsm.gd` & smoke tests.
+    #[func]
+    pub fn pick_entity_detailed_at_ray(
+        &self,
+        ray_origin: Vector3,
+        ray_dir: Vector3,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        out.set("entity_id", 0_i64);
+        out.set("tier", 0_i32);
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        let slice = &self.curr_frame.entities[..vis_len];
+        let Some(res) = pick_entity_ortho(slice, ray_origin, ray_dir, |arch_id| {
+            self.archetypes
+                .get(&arch_id)
+                .map(|a| a.pick_profile)
+                .unwrap_or_default()
+        }) else {
+            return out;
+        };
+        out.set("entity_id", res.entity_id as i64);
+        out.set("tier", res.tier as i32);
+        if let Some(ent) = slice.iter().find(|e| e.entity_id == res.entity_id) {
+            out.set("owner_slot", ent.owner_slot as i32);
+            out.set("pos_x_cm", ent.pos_x_cm);
+            out.set("pos_y_cm", ent.pos_y_cm);
+            out.set("pos_z_cm", ent.pos_z_cm);
+            out.set("archetype_id", ent.archetype_bucket_id as i32);
+            out.set(
+                "is_frozen_ghost",
+                (ent.flags & core_sim::RenderEntityFlags::FROZEN_GHOST) != 0,
+            );
+            if let Some(arch) = self.archetypes.get(&ent.archetype_bucket_id) {
+                out.set("is_structure", arch.is_structure);
+                out.set("is_aircraft", arch.is_aircraft);
+                let gs = GString::from(arch.prototype_id.as_str());
+                out.set("prototype_id", &gs);
+            } else {
+                out.set("is_structure", false);
+                out.set("is_aircraft", false);
+                out.set("prototype_id", "neutral_supply_node");
+            }
+        }
+        out
+    }
+
+    #[func]
+    pub fn get_entity_summary(&self, entity_id: i64) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        out.set("exists", false);
+        if entity_id <= 0 {
+            return out;
+        }
+        let target = entity_id as u32;
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        if let Some(ent) = self.curr_frame.entities[..vis_len]
+            .iter()
+            .find(|e| e.entity_id == target)
+        {
+            out.set("exists", true);
+            out.set("entity_id", ent.entity_id as i64);
+            out.set("owner_slot", ent.owner_slot as i32);
+            out.set("archetype_id", ent.archetype_bucket_id as i32);
+            out.set("pos_x_cm", ent.pos_x_cm);
+            out.set("pos_y_cm", ent.pos_y_cm);
+            out.set("pos_z_cm", ent.pos_z_cm);
+            out.set("hp_ratio_bps", ent.hp_ratio_bps as i32);
+            out.set(
+                "is_frozen_ghost",
+                (ent.flags & core_sim::RenderEntityFlags::FROZEN_GHOST) != 0,
+            );
+            if let Some(arch) = self.archetypes.get(&ent.archetype_bucket_id) {
+                out.set("is_structure", arch.is_structure);
+                out.set("is_aircraft", arch.is_aircraft);
+                let gs = GString::from(arch.prototype_id.as_str());
+                out.set("prototype_id", &gs);
+            } else {
+                out.set("is_structure", false);
+                out.set("is_aircraft", false);
+                out.set("prototype_id", "neutral_supply_node");
+            }
+        }
+        out
+    }
+
+    /// Double-tap same-type selection within viewport ground bounds (`0` per-unit GDScript loops!).
+    #[func]
+    pub fn query_same_type_entities_in_view(
+        &self,
+        reference_entity_id: i64,
+        owner_slot_filter: i32,
+        min_x_cm: i32,
+        min_y_cm: i32,
+        max_x_cm: i32,
+        max_y_cm: i32,
+    ) -> PackedInt32Array {
+        if reference_entity_id <= 0 {
+            return PackedInt32Array::new();
+        }
+        let target = reference_entity_id as u32;
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        let slice = &self.curr_frame.entities[..vis_len];
+        let Some(ref_ent) = slice.iter().find(|e| e.entity_id == target) else {
+            return PackedInt32Array::new();
+        };
+        let ref_arch = ref_ent.archetype_bucket_id;
+        let mut ids = Vec::new();
+        for ent in slice {
+            if ent.entity_id == 0 || ent.archetype_bucket_id != ref_arch {
+                continue;
+            }
+            if owner_slot_filter >= 0 && (ent.owner_slot as i32) != owner_slot_filter {
+                continue;
+            }
+            if ent.pos_x_cm < min_x_cm
+                || ent.pos_x_cm > max_x_cm
+                || ent.pos_y_cm < min_y_cm
+                || ent.pos_y_cm > max_y_cm
+            {
+                continue;
+            }
+            ids.push(ent.entity_id as i32);
+        }
+        PackedInt32Array::from(ids.as_slice())
+    }
+
+    #[func]
+    pub fn get_selection_centroid_cm(&self, unit_ids: PackedInt32Array) -> Vector2i {
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        let slice = &self.curr_frame.entities[..vis_len];
+        let mut sum_x: i64 = 0;
+        let mut sum_y: i64 = 0;
+        let mut count: i64 = 0;
+        for &raw in unit_ids.as_slice() {
+            if raw <= 0 {
+                continue;
+            }
+            let uid = raw as u32;
+            if let Some(ent) = slice.iter().find(|e| e.entity_id == uid) {
+                sum_x += ent.pos_x_cm as i64;
+                sum_y += ent.pos_y_cm as i64;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            Vector2i::ZERO
+        } else {
+            Vector2i::new((sum_x / count) as i32, (sum_y / count) as i32)
+        }
+    }
+
+    #[func]
+    pub fn get_owned_entity_id_by_prototype(&self, owner_slot: i32, proto_id: GString) -> i64 {
+        let wanted_name = proto_id.to_string();
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        for ent in &self.curr_frame.entities[..vis_len] {
+            if (ent.owner_slot as i32) != owner_slot {
+                continue;
+            }
+            if let Some(arch) = self.archetypes.get(&ent.archetype_bucket_id)
+                && arch.prototype_id == wanted_name
+            {
+                return ent.entity_id as i64;
+            }
+        }
+        0
+    }
+
+    #[func]
+    pub fn get_map_size_tiles(&self) -> Vector2i {
+        Vector2i::new(
+            self.curr_frame.fow_width as i32,
+            self.curr_frame.fow_height as i32,
+        )
+    }
+
+    #[func]
+    pub fn set_high_contrast_team_colors(&mut self, enabled: bool) {
+        self.high_contrast_team_colors = enabled;
+    }
+
+    #[func]
+    pub fn get_fow_r8_bytes(&self) -> PackedByteArray {
+        let len = (self.curr_frame.fow_width as usize) * (self.curr_frame.fow_height as usize);
+        let safe_len = len.min(self.curr_frame.fow_r8_grid.len());
+        PackedByteArray::from(&self.curr_frame.fow_r8_grid[..safe_len])
+    }
+
+    #[func]
+    pub fn get_terrain_minimap_rgba(&self) -> PackedByteArray {
+        PackedByteArray::from(self.minimap_terrain_rgba.as_slice())
+    }
+
+    /// Composes the `(map_w x map_h)` RGBA8 North-Up Minimap buffer (Terrain + dynamic FoW + `radar_blips[600]` + `tactical_pings[16]`)
+    /// strictly inside Rust so `hud_controller.gd` performs `0` per-unit loops and uploads at `4-10 Hz` sensor cadence!
+    #[func]
+    pub fn compose_minimap_rgba(&self) -> PackedByteArray {
+        let w = self.curr_frame.fow_width as usize;
+        let h = self.curr_frame.fow_height as usize;
+        let total = w * h;
+        if total == 0 {
+            return PackedByteArray::new();
+        }
+        let mut rgba = vec![12_u8; total * 4];
+        let has_terrain = self.minimap_terrain_rgba.len() >= total * 4;
+        let fow_len = total.min(self.curr_frame.fow_r8_grid.len());
+
+        for idx in 0..total {
+            let fow = if idx < fow_len {
+                self.curr_frame.fow_r8_grid[idx]
+            } else {
+                0
+            };
+            let base_off = idx * 4;
+            let (tr, tg, tb) = if has_terrain {
+                (
+                    self.minimap_terrain_rgba[base_off] as u32,
+                    self.minimap_terrain_rgba[base_off + 1] as u32,
+                    self.minimap_terrain_rgba[base_off + 2] as u32,
+                )
+            } else {
+                (76_u32, 108_u32, 74_u32)
+            };
+            let shade_num: u32 = if fow >= 200 {
+                255
+            } else if fow >= 64 {
+                120
+            } else {
+                26
+            };
+            rgba[base_off] = ((tr * shade_num) / 255) as u8;
+            rgba[base_off + 1] = ((tg * shade_num) / 255) as u8;
+            rgba[base_off + 2] = ((tb * shade_num) / 255) as u8;
+            rgba[base_off + 3] = 255;
+        }
+
+        // 2-tier Power Gate (`SPEC.md` §4.2 / §3.3): LowPower (1) or TotalBlackout (2) hides Radar blips while keeping Visual map interactive!
+        let radar_online = self.curr_frame.hud.power_state == 0;
+        let blip_len =
+            (self.curr_frame.radar_blip_count as usize).min(self.curr_frame.radar_blips.len());
+        for &packed in &self.curr_frame.radar_blips[..blip_len] {
+            let tx = (packed & 0x1FF) as usize;
+            let ty = ((packed >> 9) & 0x1FF) as usize;
+            let relation = ((packed >> 25) & 0x03) as u8;
+            if tx >= w || ty >= h {
+                continue;
+            }
+            let fow_val = self
+                .curr_frame
+                .fow_r8_grid
+                .get(ty * w + tx)
+                .copied()
+                .unwrap_or(0);
+            if !radar_online && relation != 0 && fow_val < 200 {
+                continue;
+            }
+            let (br, bg, bb): (u8, u8, u8) = match relation {
+                0 => (48, 210, 255), // Self-owned Okabe-Ito sky-cyan
+                1 => (48, 230, 148), // Ally green
+                2 => (255, 102, 36), // Enemy vermilion
+                _ => (235, 206, 86), // Neutral ore / tech
+            };
+            for dy in -1_isize..=1 {
+                for dx in -1_isize..=1 {
+                    let px = (tx as isize) + dx;
+                    let py = (ty as isize) + dy;
+                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                        let off = ((py as usize) * w + (px as usize)) * 4;
+                        rgba[off] = br;
+                        rgba[off + 1] = bg;
+                        rgba[off + 2] = bb;
+                        rgba[off + 3] = 255;
+                    }
+                }
+            }
+        }
+
+        // Overlay active Tactical Pings (`tactical_pings[16]`)
+        let ping_len = (self.curr_frame.tactical_ping_count as usize)
+            .min(self.curr_frame.tactical_pings.len());
+        for ping in &self.curr_frame.tactical_pings[..ping_len] {
+            let tx = (ping.x_cm / 300).clamp(0, (w as i32) - 1) as isize;
+            let ty = (ping.y_cm / 300).clamp(0, (h as i32) - 1) as isize;
+            let (pr, pg, pb): (u8, u8, u8) = match ping.ping_type {
+                0 => (255, 64, 64),
+                1 => (64, 196, 255),
+                2 => (255, 220, 48),
+                _ => (180, 255, 96),
+            };
+            for dy in -2_isize..=2 {
+                for dx in -2_isize..=2 {
+                    if dx.abs() == 2 || dy.abs() == 2 {
+                        let px = tx + dx;
+                        let py = ty + dy;
+                        if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                            let off = ((py as usize) * w + (px as usize)) * 4;
+                            rgba[off] = pr;
+                            rgba[off + 1] = pg;
+                            rgba[off + 2] = pb;
+                            rgba[off + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+
+        PackedByteArray::from(rgba.as_slice())
+    }
+
+    /// Returns viewer-filtered entity IDs owned by `owner_slot` (`-1` = any) inside world `Rect` (`cm`),
+    /// honoring `Unit > Structure` selection (units prioritized when any unit is inside lasso).
+    #[func]
+    pub fn query_entities_in_world_box_cm(
+        &self,
+        min_x_cm: i32,
+        min_y_cm: i32,
+        max_x_cm: i32,
+        max_y_cm: i32,
+        owner_slot_filter: i32,
+    ) -> PackedInt32Array {
+        let vis_len =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        let mut units = Vec::new();
+        let mut structures = Vec::new();
+        for ent in &self.curr_frame.entities[..vis_len] {
+            if ent.entity_id == 0 {
+                continue;
+            }
+            if owner_slot_filter >= 0 && (ent.owner_slot as i32) != owner_slot_filter {
+                continue;
+            }
+            if ent.pos_x_cm < min_x_cm
+                || ent.pos_x_cm > max_x_cm
+                || ent.pos_y_cm < min_y_cm
+                || ent.pos_y_cm > max_y_cm
+            {
+                continue;
+            }
+            let is_struct = self
+                .archetypes
+                .get(&ent.archetype_bucket_id)
+                .map(|a| a.is_structure)
+                .unwrap_or(false);
+            if is_struct {
+                structures.push(ent.entity_id as i32);
+            } else {
+                units.push(ent.entity_id as i32);
+            }
+        }
+        if !units.is_empty() {
+            PackedInt32Array::from(units.as_slice())
+        } else {
+            PackedInt32Array::from(structures.as_slice())
+        }
+    }
+
+    #[func]
+    pub fn get_entity_atlas_vram_bytes(&self) -> i64 {
+        self.multimesh_pools
+            .as_ref()
+            .map(|p| p.plan.total_entity_atlas_vram_bytes() as i64)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn set_formation_preview_slots(&mut self, packed_xy_cm: PackedInt32Array) {
+        self.formation_preview_slots_cm.clear();
+        let slice = packed_xy_cm.as_slice();
+        for &[x_cm, y_cm] in slice.as_chunks::<2>().0 {
+            self.formation_preview_slots_cm.push((x_cm, y_cm));
+        }
+    }
+
+    #[func]
+    pub fn set_build_and_range_preview(
+        &mut self,
+        preview_rect_m: Vector4,
+        preview_valid_state: i32,
+        radius_ring_m: Vector4,
+    ) {
+        self.material_binder.update_build_and_range_preview(
+            preview_rect_m,
+            preview_valid_state,
+            radius_ring_m,
+        );
+    }
+
+    #[func]
+    pub fn get_hud_telemetry(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let h = &self.curr_frame.hud;
+        d.set("tick", self.curr_frame.tick);
+        d.set("fow_width", self.curr_frame.fow_width as i32);
+        d.set("fow_height", self.curr_frame.fow_height as i32);
+        d.set("visible_entity_count", self.curr_frame.visible_entity_count);
+        d.set("projectile_count", self.curr_frame.projectile_count);
+        d.set("cash", h.cash);
+        d.set("power_produced", h.power_produced);
+        d.set("power_consumed", h.power_consumed);
+        d.set("power_state", h.power_state as i32);
+        d.set("commander_xp_points", h.commander_xp_points as i32);
+        d.set("active_doctrine_id", h.active_doctrine_id as i32);
+        d.set("unlocked_powers_mask", h.unlocked_powers_mask as i32);
+        d.set("xp_progress_pts", h.xp_progress_pts);
+        d.set("entity_count", h.entity_count as i32);
+        d.set("entity_cap", h.entity_cap as i32);
+        d.set("match_outcome", h.match_outcome as i32);
+        d.set("match_end_reason", h.match_end_reason as i32);
+        d.set("anti_hide_reveal_ticks", h.anti_hide_reveal_ticks as i32);
+        d.set("stalemate_warning_ticks", h.stalemate_warning_ticks as i32);
+        d.set(
+            "active_superweapon_count",
+            h.active_superweapon_count as i32,
+        );
+        d.set(
+            "superweapon_remaining_ticks",
+            h.superweapon_remaining_ticks as i64,
+        );
+        d.set(
+            "waypoint_segment_count",
+            self.curr_frame.waypoint_segment_count as i32,
+        );
+        d.set(
+            "rally_point_count",
+            self.curr_frame.rally_point_count as i32,
+        );
+        d.set(
+            "confirmation_line_count",
+            self.confirmation_lines.len() as i32,
+        );
+        d.set(
+            "external_hot_swap_atlases_loaded",
+            self.material_binder.external_hot_swap_count as i32,
+        );
+
+        let power_cds: [i32; 6] = [
+            h.power_cooldown_ticks[0] as i32,
+            h.power_cooldown_ticks[1] as i32,
+            h.power_cooldown_ticks[2] as i32,
+            h.power_cooldown_ticks[3] as i32,
+            h.power_cooldown_ticks[4] as i32,
+            h.power_cooldown_ticks[5] as i32,
+        ];
+        d.set(
+            "power_cooldown_ticks",
+            &PackedInt32Array::from(power_cds.as_slice()),
+        );
+
+        let mut sw_arr = VarArray::new();
+        let sw_count = (h.active_superweapon_count as usize).min(h.superweapons.len());
+        for sw in &h.superweapons[..sw_count] {
+            let mut swd = VarDictionary::new();
+            swd.set("owner_slot", sw.owner_slot as i32);
+            swd.set("state", sw.state as i32);
+            swd.set("archetype_id", sw.archetype_id as i32);
+            swd.set("remaining_ticks", sw.remaining_ticks as i64);
+            sw_arr.push(&swd.to_variant());
+        }
+        d.set("superweapons", &sw_arr);
+
+        let sel = &h.selected_entity;
+        let mut sel_dict = VarDictionary::new();
+        sel_dict.set("entity_id", sel.entity_id as i64);
+        sel_dict.set("archetype_id", sel.archetype_id as i32);
+        let sel_proto = self
+            .archetypes
+            .get(&sel.archetype_id)
+            .map(|a| a.prototype_id.as_str())
+            .unwrap_or("");
+        let sel_proto_gs = GString::from(sel_proto);
+        sel_dict.set("prototype_id", &sel_proto_gs);
+        sel_dict.set("owner_slot", sel.owner_slot as i32);
+        sel_dict.set("armor_class", sel.armor_class as i32);
+        sel_dict.set("hp_current", sel.hp_current);
+        sel_dict.set("hp_max", sel.hp_max);
+        sel_dict.set("veterancy_rank", sel.veterancy_rank as i32);
+        sel_dict.set("squad_alive", sel.squad_alive as i32);
+        sel_dict.set("squad_max", sel.squad_max as i32);
+        sel_dict.set("ammo_current", sel.ammo_current as i32);
+        sel_dict.set("ammo_max", sel.ammo_max as i32);
+        sel_dict.set("cargo_used", sel.cargo_used as i32);
+        sel_dict.set("cargo_cap", sel.cargo_cap as i32);
+        sel_dict.set("stance", sel.stance as i32);
+        sel_dict.set("ability_count", sel.ability_count as i32);
+        sel_dict.set("flags", sel.flags as i32);
+        let ab_cds = [
+            sel.ability_cooldown_ticks[0] as i32,
+            sel.ability_cooldown_ticks[1] as i32,
+        ];
+        sel_dict.set(
+            "ability_cooldown_ticks",
+            &PackedInt32Array::from(ab_cds.as_slice()),
+        );
+        d.set("selected_entity", &sel_dict);
+
+        let mut queues = VarArray::new();
+        let q_len = (self.curr_frame.production_queue_count as usize)
+            .min(self.curr_frame.production_queues.len());
+        for q in &self.curr_frame.production_queues[..q_len] {
+            let mut qd = VarDictionary::new();
+            qd.set("producer_entity_id", q.producer_entity_id as i64);
+            qd.set("prototype_hash_id", q.prototype_hash_id as i64);
+            qd.set("category", q.category as i32);
+            qd.set("queued_count", q.queued_count as i32);
+            qd.set("is_paused", q.is_paused != 0);
+            qd.set("progress_bps", q.progress_bps as i32);
+            qd.set("remaining_ticks", q.remaining_ticks as i32);
+            queues.push(&qd.to_variant());
+        }
+        d.set("production_queues", &queues);
+
+        let mut pings = VarArray::new();
+        let p_len = (self.curr_frame.tactical_ping_count as usize)
+            .min(self.curr_frame.tactical_pings.len());
+        for p in &self.curr_frame.tactical_pings[..p_len] {
+            let mut pd = VarDictionary::new();
+            pd.set("ping_type", p.ping_type as i32);
+            pd.set("owner_slot", p.owner_slot as i32);
+            pd.set("remaining_ticks", p.remaining_ticks as i32);
+            pd.set("x_cm", p.x_cm);
+            pd.set("y_cm", p.y_cm);
+            pings.push(&pd.to_variant());
+        }
+        d.set("tactical_pings", &pings);
+
+        let sh = &self.curr_frame.scenario_hud;
+        let mut sh_dict = VarDictionary::new();
+        sh_dict.set("active_scenario_hash", sh.active_scenario_hash as i64);
+        sh_dict.set("highlight_control_hash", sh.highlight_control_hash as i64);
+        sh_dict.set("objective_count", sh.objective_count as i32);
+        let mut obj_arr = VarArray::new();
+        let obj_len = (sh.objective_count as usize).min(sh.objectives.len());
+        for obj in &sh.objectives[..obj_len] {
+            let mut od = VarDictionary::new();
+            od.set("objective_hash_id", obj.objective_hash_id as i64);
+            od.set("state", obj.state as i32);
+            od.set("is_bonus", obj.is_bonus != 0);
+            od.set("progress_current", obj.progress_current as i32);
+            od.set("progress_target", obj.progress_target as i32);
+            obj_arr.push(&od.to_variant());
+        }
+        sh_dict.set("objectives", &obj_arr);
+        d.set("scenario_hud", &sh_dict);
+
+        let blip_len =
+            (self.curr_frame.radar_blip_count as usize).min(self.curr_frame.radar_blips.len());
+        let mut packed_blips = Vec::with_capacity(blip_len);
+        for &b in &self.curr_frame.radar_blips[..blip_len] {
+            packed_blips.push(b as i32);
+        }
+        let blips_arr = PackedInt32Array::from(packed_blips.as_slice());
+        d.set("radar_blips", &blips_arr);
+
+        d
+    }
+}
+
+impl IronHorizonSimBridge {
+    fn sculpt_vertical_slice_terrain(world: &mut SimWorld, map_w: u16, map_h: u16) {
+        let cx = map_w / 2;
+        let cy = map_h / 2;
+        // Central elevated Tier-1 ridge with North & South ramps so terrain_chunk_builder renders cliffs & ramps.
+        for ty in cy.saturating_sub(4)..=(cy + 4).min(map_h - 2) {
+            for tx in cx.saturating_sub(5)..=(cx + 5).min(map_w - 2) {
+                if ty == cy.saturating_sub(4) {
+                    world
+                        .terrain
+                        .set_tile(tx, ty, TilePacked4B::ramp(0, CardinalDir::South, 2), 0);
+                } else if ty == (cy + 4).min(map_h - 2) {
+                    world
+                        .terrain
+                        .set_tile(tx, ty, TilePacked4B::ramp(0, CardinalDir::North, 2), 0);
+                } else {
+                    world
+                        .terrain
+                        .set_tile(tx, ty, TilePacked4B::flat_dry_land(1, 2), 0);
+                }
+            }
+        }
+    }
+
+    fn populate_vertical_slice_forces(world: &mut SimWorld, map_w: u16, map_h: u16) {
+        // Player 0 (ATC, South-West / West base)
+        let _hq0 =
+            world.spawn_starting_structure(0, prototype_hash_id_from_str("atc_command_hq"), 6, 8);
+        let _pwr0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_fusion_plant"),
+            12,
+            8,
+        );
+        let _pwr0b = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_fusion_plant"),
+            15,
+            8,
+        );
+        let ref0 = world
+            .spawn_starting_structure(0, prototype_hash_id_from_str("atc_supply_refinery"), 6, 14)
+            .unwrap_or(INVALID_ENTITY_ID);
+        let _bar0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_infantry_barracks"),
+            11,
+            14,
+        );
+        let _wf0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_war_factory"),
+            15,
+            14,
+        );
+        let _rad0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_drone_ew_hub"),
+            20,
+            8,
+        );
+        let _af0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_tactical_airfield"),
+            20,
+            13,
+        );
+        let _tur0 = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_laser_ciws_turret"),
+            19,
+            20,
+        );
+
+        let _ = world.spawn_supply_node(7, 21, 36_000, false);
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_mule_harvester"),
+            2_400,
+            5_700,
+            ref0,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_sentinel_squad"),
+            3_600,
+            6_300,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_lancer_missile_squad"),
+            4_200,
+            6_300,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_vanguard_mbt"),
+            5_100,
+            6_600,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_hound_ew_rover"),
+            5_700,
+            6_300,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_command_mcr"),
+            4_500,
+            3_300,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_talon_strike_jet"),
+            6_600,
+            4_500,
+            INVALID_ENTITY_ID,
+        );
+
+        // Player 1 (VID, opposing corner)
+        let bx = map_w.saturating_sub(24);
+        let by = map_h.saturating_sub(24);
+        let _hq1 = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_command_hq"),
+            bx + 12,
+            by + 8,
+        );
+        let _pwr1 = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_reactor_core"),
+            bx + 8,
+            by + 8,
+        );
+        let ref1 = world
+            .spawn_starting_structure(
+                1,
+                prototype_hash_id_from_str("vid_supply_refinery"),
+                bx + 12,
+                by + 14,
+            )
+            .unwrap_or(INVALID_ENTITY_ID);
+        let _wf1 = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_war_factory"),
+            bx + 6,
+            by + 14,
+        );
+        let _ = world.spawn_supply_node(bx + 13, by + 20, 36_000, false);
+        let _ = world.spawn_unit(
+            1,
+            prototype_hash_id_from_str("vid_titan_ore_crawler"),
+            ((bx + 13) as i32) * 300,
+            ((by + 18) as i32) * 300,
+            ref1,
+        );
+        let _ = world.spawn_unit(
+            1,
+            prototype_hash_id_from_str("vid_shock_guards"),
+            ((bx + 4) as i32) * 300,
+            ((by + 12) as i32) * 300,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            1,
+            prototype_hash_id_from_str("vid_ursus_mbt"),
+            ((bx + 5) as i32) * 300,
+            ((by + 16) as i32) * 300,
+            INVALID_ENTITY_ID,
+        );
+    }
+
+    fn build_archetype_visual_catalog(
+        &mut self,
+        registry: &FactionRegistry,
+        manifest: &AssetManifest,
+    ) {
+        self.archetypes.clear();
+        self.proto_hash_by_name.clear();
+
+        // Archetype IDs in SimWorld::register_faction_registry start at 1 in exact BTreeMap order!
+        let mut next_arch: u16 = 1;
+        let mut next_unit_frame_by_faction = [0_u16; 3];
+        let mut next_bldg_frame_by_faction = [0_u16; 3];
+
+        for fb in registry.factions.values() {
+            let f_slot = FactionVisualSlot::from_id_prefix(&fb.faction_id);
+
+            for s in fb.structures.values() {
+                let arch = next_arch;
+                next_arch = next_arch.saturating_add(1);
+                self.proto_hash_by_name
+                    .insert(s.id.clone(), s.prototype_hash_id);
+
+                let fw = s.footprint_tiles[0].max(1);
+                let fh = s.footprint_tiles[1].max(1);
+                let default_wh = match (fw.max(fh), fw.min(fh)) {
+                    (1, 1) => (64, 64),
+                    (2, _) => (112, 112),
+                    (3, _) => (160, 144),
+                    _ => (208, 192),
+                };
+
+                let f_idx = f_slot.map(|f| f as usize).unwrap_or(0);
+                let mf_rec = manifest.entities.get(&s.id);
+                let frame_wh = mf_rec.map(|r| r.frame_size_px).unwrap_or(default_wh);
+                let base_frame = mf_rec
+                    .map(|r| r.resolved_base_frame_idx)
+                    .unwrap_or_else(|| {
+                        let b = next_bldg_frame_by_faction[f_idx];
+                        next_bldg_frame_by_faction[f_idx] = b.saturating_add(4);
+                        b
+                    });
+
+                let has_turret = !s.weapons.is_empty();
+                let (turret_base, droop_frame, pivot_m) = if let Some(r) = mf_rec {
+                    (
+                        r.turret_base_frame_idx,
+                        r.barrel_droop_frame_idx,
+                        sim_cm_to_godot_yup(
+                            r.turret_pivot_cm[0],
+                            r.turret_pivot_cm[1],
+                            r.turret_pivot_cm[2],
+                        ),
+                    )
+                } else if has_turret {
+                    let tb = next_bldg_frame_by_faction[f_idx];
+                    next_bldg_frame_by_faction[f_idx] = tb.saturating_add(17);
+                    (tb, tb + 16, Vector3::new(0.0, 0.90, 0.0))
+                } else {
+                    (0, 0, Vector3::ZERO)
+                };
+
+                let half_x = (fw as f32) * 1.5;
+                let half_z = (fh as f32) * 1.5;
+                self.archetypes.insert(
+                    arch,
+                    ArchetypeVisualEntry {
+                        archetype_id: arch,
+                        prototype_id: s.id.clone(),
+                        prototype_hash_id: s.prototype_hash_id,
+                        faction: f_slot,
+                        is_structure: true,
+                        is_naval_only: s.id.ends_with("_naval_shipyard"),
+                        is_infantry_or_hero: false,
+                        is_aircraft: false,
+                        is_strike_jet: false,
+                        has_turret,
+                        hull_directions: 1,
+                        turret_directions: if has_turret { 16 } else { 0 },
+                        base_frame_idx: base_frame,
+                        turret_base_frame_idx: turret_base,
+                        barrel_droop_frame_idx: droop_frame,
+                        frame_size_px: frame_wh,
+                        turret_pivot_offset_m: pivot_m,
+                        pick_profile: ArchetypePickProfile {
+                            is_structure: true,
+                            is_aircraft: false,
+                            half_extents_m: Vector3::new(half_x, 2.2, half_z),
+                            ground_disc_radius_m: 0.0,
+                        },
+                    },
+                );
+            }
+
+            for u in fb.units.values() {
+                let arch = next_arch;
+                next_arch = next_arch.saturating_add(1);
+                self.proto_hash_by_name
+                    .insert(u.id.clone(), u.prototype_hash_id);
+
+                let is_infantry = matches!(u.production_category, ProductionCategory::Infantry)
+                    || u.is_commando
+                    || u.is_engineer;
+                let is_aircraft = matches!(u.domain, NavDomain::Air);
+                let is_strike_jet = is_aircraft && matches!(u.altitude_band, AltitudeBand::HighAlt);
+                let is_naval_only = matches!(u.domain, NavDomain::Naval);
+                let has_turret = !is_infantry && !is_strike_jet && !u.weapons.is_empty();
+
+                let f_idx = f_slot.map(|f| f as usize).unwrap_or(0);
+                let mf_rec = manifest.entities.get(&u.id);
+
+                let (hull_dirs, default_wh, consumed_frames) = if is_infantry {
+                    (8_u8, (24_u16, 24_u16), 128_u16)
+                } else if is_strike_jet {
+                    (16_u8, (64_u16, 64_u16), 48_u16)
+                } else {
+                    let wh = if u.max_hp >= 1_800 {
+                        (80_u16, 80_u16)
+                    } else if u.max_hp >= 650 || u.is_harvester || u.is_mcr || is_aircraft {
+                        (64_u16, 64_u16)
+                    } else {
+                        (48_u16, 48_u16)
+                    };
+                    (16_u8, wh, 16_u16)
+                };
+
+                let frame_wh = mf_rec.map(|r| r.frame_size_px).unwrap_or(default_wh);
+                let base_frame = mf_rec
+                    .map(|r| r.resolved_base_frame_idx)
+                    .unwrap_or_else(|| {
+                        let b = next_unit_frame_by_faction[f_idx];
+                        next_unit_frame_by_faction[f_idx] = b.saturating_add(consumed_frames);
+                        b
+                    });
+
+                let turret_dirs: u8 =
+                    mf_rec
+                        .map(|r| r.turret_directions)
+                        .unwrap_or(if has_turret {
+                            if u.max_hp >= 1_800 { 32 } else { 16 }
+                        } else {
+                            0
+                        });
+                let actual_has_turret = turret_dirs > 0;
+                let (turret_base, droop_frame, pivot_m) = if let Some(r) = mf_rec {
+                    (
+                        r.turret_base_frame_idx,
+                        r.barrel_droop_frame_idx,
+                        sim_cm_to_godot_yup(
+                            r.turret_pivot_cm[0],
+                            r.turret_pivot_cm[1],
+                            r.turret_pivot_cm[2],
+                        ),
+                    )
+                } else if actual_has_turret {
+                    let tb = next_unit_frame_by_faction[f_idx];
+                    let count = (turret_dirs as u16) + 1;
+                    next_unit_frame_by_faction[f_idx] = tb.saturating_add(count);
+                    (tb, tb + (turret_dirs as u16), Vector3::new(0.0, 0.55, 0.0))
+                } else {
+                    (0, 0, Vector3::ZERO)
+                };
+
+                let half_extent = if is_infantry {
+                    Vector3::new(0.95, 1.15, 0.95)
+                } else if is_aircraft {
+                    Vector3::new(1.55, 1.05, 1.55)
+                } else {
+                    Vector3::new(1.45, 1.25, 1.45)
+                };
+
+                self.archetypes.insert(
+                    arch,
+                    ArchetypeVisualEntry {
+                        archetype_id: arch,
+                        prototype_id: u.id.clone(),
+                        prototype_hash_id: u.prototype_hash_id,
+                        faction: f_slot,
+                        is_structure: false,
+                        is_naval_only,
+                        is_infantry_or_hero: is_infantry,
+                        is_aircraft,
+                        is_strike_jet,
+                        has_turret: actual_has_turret,
+                        hull_directions: hull_dirs,
+                        turret_directions: turret_dirs,
+                        base_frame_idx: base_frame,
+                        turret_base_frame_idx: turret_base,
+                        barrel_droop_frame_idx: droop_frame,
+                        frame_size_px: frame_wh,
+                        turret_pivot_offset_m: pivot_m,
+                        pick_profile: ArchetypePickProfile {
+                            is_structure: false,
+                            is_aircraft,
+                            half_extents_m: half_extent,
+                            ground_disc_radius_m: if is_aircraft { 1.85 } else { 1.35 },
+                        },
+                    },
+                );
+            }
+        }
+    }
+
+    fn advance_single_sim_tick(&mut self) {
+        let Some(turn_id) = self.sim_world.as_ref().map(SimulationWorld::current_tick) else {
+            return;
+        };
+        let Some(player_count) = self
+            .transport
+            .poll_ready_turn(turn_id, &mut self.turn_batches_scratch)
+        else {
+            return;
+        };
+
+        // Swap prev_frame <-> curr_frame with 0 heap allocations (`SPEC.md` §3 / §8.2).
+        core::mem::swap(&mut self.prev_frame, &mut self.curr_frame);
+        self.rebuild_prev_lookup_indices_from_prev();
+
+        let mut all_cmd_views: Vec<LockstepCommandView<'_>> = Vec::with_capacity(16);
+        for batch in self.turn_batches_scratch.iter().take(player_count as usize) {
+            for idx in 0..(batch.command_count() as u32) {
+                if let Some(view) = batch.command_at(idx) {
+                    all_cmd_views.push(view);
+                }
+            }
+        }
+
+        let Some(world) = self.sim_world.as_mut() else {
+            return;
+        };
+        world.step_tick(&all_cmd_views);
+        let viewer = self.local_viewer_slot;
+        let inspected = self.inspected_entity_id;
+        self.curr_frame.with_buffer(|buf| {
+            world.extract_render_state(viewer, buf, inspected);
+        });
+        if self.terrain_chunks.sync_dirty_chunks(world) > 0 {
+            self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(world);
+        }
+
+        let fow_len = (self.curr_frame.fow_width as usize) * (self.curr_frame.fow_height as usize);
+        self.material_binder.on_sim_tick_advanced(
+            self.curr_frame.tick,
+            &self.curr_frame.fow_r8_grid[..fow_len],
+        );
+    }
+
+    fn rebuild_prev_lookup_indices_from_curr(&mut self) {
+        self.prev_entity_index_by_id.fill(u16::MAX);
+        let count =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+        for (idx, ent) in self.curr_frame.entities[..count].iter().enumerate() {
+            let eid = ent.entity_id as usize;
+            if eid >= self.prev_entity_index_by_id.len() {
+                self.prev_entity_index_by_id.resize(eid + 256, u16::MAX);
+            }
+            self.prev_entity_index_by_id[eid] = idx as u16;
+        }
+        self.prev_proj_index_by_id.clear();
+        let p_count =
+            (self.curr_frame.projectile_count as usize).min(self.curr_frame.projectiles.len());
+        for (idx, p) in self.curr_frame.projectiles[..p_count].iter().enumerate() {
+            self.prev_proj_index_by_id
+                .insert(p.projectile_id, idx as u16);
+        }
+    }
+
+    fn rebuild_prev_lookup_indices_from_prev(&mut self) {
+        self.prev_entity_index_by_id.fill(u16::MAX);
+        let count =
+            (self.prev_frame.visible_entity_count as usize).min(self.prev_frame.entities.len());
+        for (idx, ent) in self.prev_frame.entities[..count].iter().enumerate() {
+            let eid = ent.entity_id as usize;
+            if eid >= self.prev_entity_index_by_id.len() {
+                self.prev_entity_index_by_id.resize(eid + 256, u16::MAX);
+            }
+            self.prev_entity_index_by_id[eid] = idx as u16;
+        }
+        self.prev_proj_index_by_id.clear();
+        let p_count =
+            (self.prev_frame.projectile_count as usize).min(self.prev_frame.projectiles.len());
+        for (idx, p) in self.prev_frame.projectiles[..p_count].iter().enumerate() {
+            self.prev_proj_index_by_id
+                .insert(p.projectile_id, idx as u16);
+        }
+    }
+
+    fn prev_entity(&self, entity_id: u32) -> Option<&RenderEntityPacked> {
+        let idx = *self.prev_entity_index_by_id.get(entity_id as usize)?;
+        if idx == u16::MAX {
+            return None;
+        }
+        let ent = self.prev_frame.entities.get(idx as usize)?;
+        if ent.entity_id == entity_id {
+            Some(ent)
+        } else {
+            None
+        }
+    }
+
+    fn decay_confirmation_lines(&mut self, dt_sec: f32) {
+        if dt_sec <= 0.0 {
+            return;
+        }
+        self.confirmation_lines.retain_mut(|line| {
+            line.remaining_sec -= dt_sec;
+            line.remaining_sec > 0.01
+        });
+    }
+
+    ///Interpolated `384` Projectiles (`map_neutral_props_atlas` frames `2..18`) + Formation Markers + `dev_inspector` accessors.
+    pub fn sim_world_ref(&self) -> Option<&SimWorld> {
+        self.sim_world.as_ref()
+    }
+
+    pub fn curr_frame_ref(&self) -> &RenderFrameArena {
+        &self.curr_frame
+    }
+
+    pub fn multimesh_pools_ref(&self) -> Option<&MultiMeshPoolManager> {
+        self.multimesh_pools.as_ref()
+    }
+
+    pub fn external_hot_swap_atlas_count(&self) -> u32 {
+        self.material_binder.external_hot_swap_count
+    }
+
+    fn sync_visual_frame(&mut self, alpha: f32) {
+        if self.multimesh_pools.is_none() {
+            return;
+        }
+        let snap = self.snap_quarter_turn;
+        let viewer = self.local_viewer_slot;
+        let high_contrast = self.high_contrast_team_colors;
+
+        let vis_count =
+            (self.curr_frame.visible_entity_count as usize).min(self.curr_frame.entities.len());
+
+        if let Some(pools) = self.multimesh_pools.as_mut() {
+            pools.begin_all_frames();
+        }
+
+        for idx in 0..vis_count {
+            let ent = self.curr_frame.entities[idx];
+            if ent.entity_id == 0 {
+                continue;
+            }
+            let prev = self.prev_entity(ent.entity_id);
+            let pose = interpolate_entity_pose(prev, &ent, alpha);
+            let team_color = okabe_ito_team_color(ent.owner_slot, viewer, high_contrast);
+
+            let arch = self.archetypes.get(&ent.archetype_bucket_id).cloned();
+            let Some(arch) = arch else {
+                // Neutral supply node / crate / prop -> NeutralProps (`0 = standard`, `1 = rich`)
+                let neutral_frame: u16 = u16::from((ent.custom_state & 1) != 0);
+                let custom = pack_entity_instance_custom_fp16_safe(neutral_frame, &ent, false);
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(b) = pools.bucket_mut(MultiMeshBucketKey::NeutralProps)
+                {
+                    let _ = b.push_instance(
+                        Transform3D::new(Basis::IDENTITY, pose.world_pos),
+                        team_color,
+                        custom,
+                    );
+                }
+                continue;
+            };
+
+            let w_m = (arch.frame_size_px.0 as f32) * METERS_PER_PIXEL;
+            let faction = arch.faction.unwrap_or(FactionVisualSlot::Atc);
+
+            if arch.is_structure {
+                let dmg_offset = if ent.hp_ratio_bps == 0 {
+                    3
+                } else if ent.hp_ratio_bps < 2_500 {
+                    2
+                } else if ent.hp_ratio_bps < 5_000 {
+                    1
+                } else {
+                    0
+                };
+                let frame_idx = arch.base_frame_idx.saturating_add(dmg_offset);
+                let custom = pack_entity_instance_custom_fp16_safe(frame_idx, &ent, true);
+                let body_key = if arch.is_naval_only {
+                    MultiMeshBucketKey::NavalHull(faction)
+                } else {
+                    MultiMeshBucketKey::BuildingsBody(faction)
+                };
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(b) = pools.bucket_mut(body_key)
+                {
+                    let _ = b.push_instance(
+                        Transform3D::new(Basis::IDENTITY, pose.world_pos),
+                        team_color,
+                        custom,
+                    );
+                }
+
+                if arch.has_turret {
+                    let blackout_or_emp = (ent.flags
+                        & (core_sim::RenderEntityFlags::TOTAL_BLACKOUT_DROOP
+                            | core_sim::RenderEntityFlags::EMP_DISABLED))
+                        != 0;
+                    let t_frame = if blackout_or_emp {
+                        arch.barrel_droop_frame_idx
+                    } else {
+                        let t_dir = quantize_direction_index(
+                            pose.turret_yaw_cdeg,
+                            snap,
+                            arch.turret_directions,
+                        );
+                        arch.turret_base_frame_idx + (t_dir as u16)
+                    };
+                    let t_custom = pack_entity_instance_custom_fp16_safe(t_frame, &ent, false);
+                    let t_key = if arch.is_naval_only {
+                        MultiMeshBucketKey::NavalTurret(faction)
+                    } else {
+                        MultiMeshBucketKey::BuildingsTurret(faction)
+                    };
+                    if let Some(pools) = self.multimesh_pools.as_mut()
+                        && let Some(tb) = pools.bucket_mut(t_key)
+                    {
+                        let _ = tb.push_instance(
+                            Transform3D::new(
+                                Basis::IDENTITY,
+                                pose.world_pos + arch.turret_pivot_offset_m,
+                            ),
+                            team_color,
+                            t_custom,
+                        );
+                    }
+                }
+            } else if arch.is_infantry_or_hero {
+                let dir_8 = quantize_direction_index(pose.hull_yaw_cdeg, snap, 8);
+                let members = ent.squad_alive.clamp(1, 5);
+                for m_idx in 0..members {
+                    let (fwd_m, right_m) = squad_member_local_offset_m(m_idx, members);
+                    let world_offset =
+                        rotate_local_offset_to_godot_xz(fwd_m, right_m, pose.hull_yaw_cdeg);
+                    let phase_frame = ent.anim_frame.wrapping_add(m_idx & 1);
+                    let frame_idx = compute_infantry_128_frame_idx(
+                        arch.base_frame_idx,
+                        ent.anim_clip,
+                        dir_8,
+                        phase_frame,
+                    );
+                    let custom = pack_entity_instance_custom_fp16_safe(frame_idx, &ent, false);
+                    if let Some(pools) = self.multimesh_pools.as_mut()
+                        && let Some(b) = pools.bucket_mut(MultiMeshBucketKey::UnitsHull(faction))
+                    {
+                        let _ = b.push_instance(
+                            Transform3D::new(Basis::IDENTITY, pose.world_pos + world_offset),
+                            team_color,
+                            custom,
+                        );
+                    }
+                }
+            } else {
+                let dir = quantize_direction_index(pose.hull_yaw_cdeg, snap, arch.hull_directions);
+                let frame_idx = if arch.is_strike_jet {
+                    let bank = quantize_strike_jet_bank_state(pose.roll_cdeg);
+                    arch.base_frame_idx + (bank as u16) * 16 + (dir as u16)
+                } else {
+                    arch.base_frame_idx + (dir as u16)
+                };
+                let custom = pack_entity_instance_custom_fp16_safe(frame_idx, &ent, false);
+                let hull_key = if arch.is_naval_only {
+                    MultiMeshBucketKey::NavalHull(faction)
+                } else {
+                    MultiMeshBucketKey::UnitsHull(faction)
+                };
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(b) = pools.bucket_mut(hull_key)
+                {
+                    let _ = b.push_instance(
+                        Transform3D::new(Basis::IDENTITY, pose.world_pos),
+                        team_color,
+                        custom,
+                    );
+                }
+
+                if arch.has_turret {
+                    let blackout_or_emp = (ent.flags
+                        & (core_sim::RenderEntityFlags::TOTAL_BLACKOUT_DROOP
+                            | core_sim::RenderEntityFlags::EMP_DISABLED))
+                        != 0;
+                    let t_frame = if blackout_or_emp {
+                        arch.barrel_droop_frame_idx
+                    } else {
+                        let t_dir = quantize_direction_index(
+                            pose.turret_yaw_cdeg,
+                            snap,
+                            arch.turret_directions,
+                        );
+                        arch.turret_base_frame_idx + (t_dir as u16)
+                    };
+                    let t_custom = pack_entity_instance_custom_fp16_safe(t_frame, &ent, false);
+                    let t_key = if arch.is_naval_only {
+                        MultiMeshBucketKey::NavalTurret(faction)
+                    } else {
+                        MultiMeshBucketKey::UnitsTurret(faction)
+                    };
+                    if let Some(pools) = self.multimesh_pools.as_mut()
+                        && let Some(tb) = pools.bucket_mut(t_key)
+                    {
+                        let _ = tb.push_instance(
+                            Transform3D::new(
+                                Basis::IDENTITY,
+                                pose.world_pos + arch.turret_pivot_offset_m,
+                            ),
+                            team_color,
+                            t_custom,
+                        );
+                    }
+                }
+            }
+
+            // Selection ring overlay + HP/Veterancy bar for selected entities
+            if self.selected_unit_ids.contains(&ent.entity_id) {
+                let ring_scale = if arch.is_structure { w_m } else { 2.6 };
+                let ring_basis = Basis::IDENTITY.scaled(Vector3::new(ring_scale, 1.0, ring_scale));
+                let ground_pos = Vector3::new(pose.world_pos.x, 0.04, pose.world_pos.z);
+                let hp_u11 = ((ent.hp_ratio_bps as u32 * 2_047) / 10_000).min(2_047) as f32;
+                let ring_custom = Color::from_rgba(0.0, hp_u11, ent.veterancy_rank as f32, 2_047.0);
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(rb) = pools.bucket_mut(MultiMeshBucketKey::OverlaySelectionRings)
+                {
+                    let _ = rb.push_instance(
+                        Transform3D::new(ring_basis, ground_pos),
+                        Color::from_rgba(0.22, 0.95, 0.55, 0.92),
+                        ring_custom,
+                    );
+                }
+            }
+        }
+
+        // Interpolated Projectiles (`<= 384`, frames `2..18` in `map_neutral_props_atlas`)
+        let p_count =
+            (self.curr_frame.projectile_count as usize).min(self.curr_frame.projectiles.len());
+        for idx in 0..p_count {
+            let proj = self.curr_frame.projectiles[idx];
+            let prev_p = self
+                .prev_proj_index_by_id
+                .get(&proj.projectile_id)
+                .and_then(|&pi| self.prev_frame.projectiles.get(pi as usize))
+                .filter(|cand| cand.projectile_id == proj.projectile_id);
+            let (pos_g, yaw_cdeg, _) = interpolate_projectile_pose(prev_p, &proj, alpha);
+            let dir_16 = quantize_direction_index(yaw_cdeg, snap, 16) as u16;
+            let proj_frame = (2 + dir_16) as f32;
+            let p_col = okabe_ito_team_color(proj.owner_slot, viewer, high_contrast);
+            let p_custom = Color::from_rgba(proj_frame, 31.0, 63.0, 255.0);
+            if let Some(pools) = self.multimesh_pools.as_mut()
+                && let Some(pb) = pools.bucket_mut(MultiMeshBucketKey::Projectiles)
+            {
+                let _ = pb.push_instance(Transform3D::new(Basis::IDENTITY, pos_g), p_col, p_custom);
+            }
+        }
+
+        // Waypoint segments (`<= 256`), Rally points (`<= 32`), `1.0s` Fading Confirmation Lines, & Formation Markers
+        let wp_len = (self.curr_frame.waypoint_segment_count as usize)
+            .min(self.curr_frame.waypoint_segments.len());
+        for idx in 0..wp_len {
+            let seg = self.curr_frame.waypoint_segments[idx];
+            if let Some(xform) =
+                Self::ribbon_segment_transform(seg.x0_cm, seg.y0_cm, seg.x1_cm, seg.y1_cm, 0.24)
+            {
+                let col = match seg.order_type {
+                    1 | 2 => Color::from_rgba(1.0, 0.32, 0.20, 0.85),
+                    _ => Color::from_rgba(0.25, 0.90, 0.48, 0.82),
+                };
+                let custom = Color::from_rgba(1.0, 2_047.0, seg.order_type as f32, 2_047.0);
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(wb) = pools.bucket_mut(MultiMeshBucketKey::OverlayWaypointSegments)
+                {
+                    let _ = wb.push_instance(xform, col, custom);
+                }
+            }
+        }
+
+        let rl_len =
+            (self.curr_frame.rally_point_count as usize).min(self.curr_frame.rally_points.len());
+        for idx in 0..rl_len {
+            let rl = self.curr_frame.rally_points[idx];
+            if let Some(xform) = Self::ribbon_segment_transform(
+                rl.origin_x_cm,
+                rl.origin_y_cm,
+                rl.target_x_cm,
+                rl.target_y_cm,
+                0.28,
+            ) {
+                let col = Color::from_rgba(0.98, 0.78, 0.18, 0.85);
+                let custom = Color::from_rgba(2.0, 2_047.0, rl.category as f32, 2_047.0);
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(rb) = pools.bucket_mut(MultiMeshBucketKey::OverlayRallySegments)
+                {
+                    let _ = rb.push_instance(xform, col, custom);
+                }
+            }
+        }
+
+        for line in &self.confirmation_lines {
+            if let Some(xform) =
+                Self::ribbon_segment_transform(line.x0_cm, line.y0_cm, line.x1_cm, line.y1_cm, 0.30)
+            {
+                let fade = line.remaining_sec.clamp(0.0, 1.0);
+                let col = match line.order_kind {
+                    1 | 2 => Color::from_rgba(1.0, 0.30, 0.18, fade),
+                    _ => Color::from_rgba(0.20, 0.96, 0.58, fade),
+                };
+                let fade_u11 = ((fade * 2_047.0).round() as i32).clamp(0, 2_047) as f32;
+                let custom = Color::from_rgba(3.0, fade_u11, line.order_kind as f32, 2_047.0);
+                if let Some(pools) = self.multimesh_pools.as_mut()
+                    && let Some(cb) = pools.bucket_mut(MultiMeshBucketKey::OverlayConfirmationLines)
+                {
+                    let _ = cb.push_instance(xform, col, custom);
+                }
+            }
+        }
+
+        let marker_basis = Basis::IDENTITY.scaled(Vector3::new(1.3, 1.0, 1.3));
+        for &(fx_cm, fy_cm) in &self.formation_preview_slots_cm {
+            let gp = sim_cm_to_godot_yup(fx_cm, fy_cm, 0);
+            let custom = Color::from_rgba(4.0, 2_047.0, 0.0, 2_047.0);
+            if let Some(pools) = self.multimesh_pools.as_mut()
+                && let Some(fb) = pools.bucket_mut(MultiMeshBucketKey::OverlayFormationMarkers)
+            {
+                let _ = fb.push_instance(
+                    Transform3D::new(marker_basis, Vector3::new(gp.x, 0.05, gp.z)),
+                    Color::from_rgba(0.26, 0.90, 0.98, 0.88),
+                    custom,
+                );
+            }
+        }
+
+        if let Some(pools) = self.multimesh_pools.as_mut() {
+            pools.finalize_all_frames();
+        }
+    }
+
+    fn ribbon_segment_transform(
+        x0_cm: i32,
+        y0_cm: i32,
+        x1_cm: i32,
+        y1_cm: i32,
+        thickness_m: f32,
+    ) -> Option<Transform3D> {
+        let p0 = sim_cm_to_godot_yup(x0_cm, y0_cm, 0);
+        let p1 = sim_cm_to_godot_yup(x1_cm, y1_cm, 0);
+        let delta = p1 - p0;
+        let len = (delta.x * delta.x + delta.z * delta.z).sqrt();
+        if len < 0.05 {
+            return None;
+        }
+        let dir_x = delta.x / len;
+        let dir_z = delta.z / len;
+        let right = Vector3::new(-dir_z * thickness_m, 0.0, dir_x * thickness_m);
+        let up = Vector3::new(0.0, 1.0, 0.0);
+        let fwd = Vector3::new(dir_x * len, 0.0, dir_z * len);
+        let mid = Vector3::new((p0.x + p1.x) * 0.5, 0.06, (p0.z + p1.z) * 0.5);
+        Some(Transform3D::new(Basis::from_cols(right, up, fwd), mid))
+    }
+
+    fn bake_terrain_minimap_rgba(world: &SimWorld) -> Vec<u8> {
+        let tiles = world.terrain_tiles();
+        let mut rgba = Vec::with_capacity(tiles.len() * 4);
+        for tile in tiles {
+            let (r, g, b): (u8, u8, u8) = if tile.is_deep_naval_only() {
+                (28, 72, 118)
+            } else if tile.is_flooded()
+                || ((tile.passability_mask() & core_sim::PassabilityBits::GROUND) == 0
+                    && (tile.passability_mask() & core_sim::PassabilityBits::AMPHIBIOUS) != 0)
+            {
+                (44, 102, 134)
+            } else {
+                let tier_boost = tile.base_elevation().saturating_mul(22);
+                match tile.biome_splat() & 0x03 {
+                    1 => (
+                        140_u8.saturating_add(tier_boost),
+                        126_u8.saturating_add(tier_boost),
+                        94_u8.saturating_add(tier_boost),
+                    ),
+                    2 => (
+                        108_u8.saturating_add(tier_boost),
+                        114_u8.saturating_add(tier_boost),
+                        102_u8.saturating_add(tier_boost),
+                    ),
+                    3 => (
+                        116_u8.saturating_add(tier_boost),
+                        102_u8.saturating_add(tier_boost),
+                        88_u8.saturating_add(tier_boost),
+                    ),
+                    _ => (
+                        76_u8.saturating_add(tier_boost),
+                        110_u8.saturating_add(tier_boost),
+                        74_u8.saturating_add(tier_boost),
+                    ),
+                }
+            };
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        rgba
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_sub_hashes_hex_formats_exact_16_char_lowercase_hex_strings() {
+        let hashes = SplitSubHashes {
+            world: 0x0123_4567_89ab_cdef,
+            entities: 0xfedc_ba98_7654_3210,
+            economy: 0x0000_0000_0000_000a,
+            projectiles: u64::MAX,
+            sensors: 0,
+            prng: 0xdead_beef_cafe_babe,
+            terrain: 42,
+        };
+        let hex_map = format_split_sub_hashes_hex_map(&hashes);
+        assert_eq!(hex_map.len(), 7);
+        assert_eq!(hex_map["world"], "0x0123456789abcdef");
+        assert_eq!(hex_map["entities"], "0xfedcba9876543210");
+        assert_eq!(hex_map["economy"], "0x000000000000000a");
+        assert_eq!(hex_map["projectiles"], "0xffffffffffffffff");
+        assert_eq!(hex_map["sensors"], "0x0000000000000000");
+        for val in hex_map.values() {
+            assert_eq!(val.len(), 18, "expected 0x + 16 hex chars, got {val}");
+            assert!(val.starts_with("0x"));
+        }
+    }
+}

@@ -1,0 +1,13 @@
+// IRON HORIZON: TACTICAL COMMAND (v4.2) — Gradle Export Template Override Versions
+// Compatible with JDK 17 (stock Godot 4.4.1 template) and JDK 21 (Gradle 8.11.1+ / AGP 8.9.1).
+ext.versions = [
+    androidGradlePlugin : '8.9.1',
+    compileSdk          : 36,
+    minSdk              : 26,
+    targetSdk           : 36,
+    buildTools          : '36.0.0',
+    kotlinVersion       : '2.1.20',
+    ndkVersion          : '28.2.13676358',
+    javaVersion         : 17,
+    godotLibraryVersion : '4.4.1.stable',
+]

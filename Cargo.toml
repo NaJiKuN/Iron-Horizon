@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/wire_protocol",
+    "crates/core_sim",
+    "crates/sim_bridge_gdext",
+    "crates/xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Proprietary"
+publish = false
+
+[workspace.dependencies]
+wire_protocol = { path = "crates/wire_protocol", default-features = false }
+core_sim = { path = "crates/core_sim", default-features = false }
+godot = { version = "0.5.6", features = ["api-4-4", "experimental-threads"] }
+lz4_flex = { version = "0.14.2", default-features = false, features = ["safe-encode", "safe-decode", "checked-decode"] }
+xxhash-rust = { version = "0.8.15", default-features = false, features = ["xxh64"] }
+syn = { version = "2.0.100", features = ["full", "visit"] }
+proc-macro2 = { version = "1.0.94", features = ["span-locations"] }

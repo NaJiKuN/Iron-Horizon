@@ -1,0 +1,23 @@
+// IRON HORIZON: TACTICAL COMMAND (v4.2) — Native 16KB Page Alignment & PAD Overlay
+// Applied to the Godot 4.4.1 Android Gradle export template to enforce:
+//   - compileSdk 36 / minSdk 26 / targetSdk 36
+//   - 16KB uncompressed native .so alignment (`useLegacyPackaging = false`)
+//   - Play Asset Delivery modules (`:pad_pixel_pack`, `:pad_audio_pack`, `:pad_expansion_v11`)
+android {
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 36
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
+    if (project.hasProperty("ironHorizonPad") && project.property("ironHorizonPad").toString() == "true") {
+        assetPacks = [":pad_pixel_pack", ":pad_audio_pack", ":pad_expansion_v11"]
+    }
+}

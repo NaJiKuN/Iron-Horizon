@@ -1,0 +1,239 @@
+{
+  "schema_version": 4,
+  "voxel_size_cm": 10,
+  "south_forward_cdeg": 9000,
+  "refinery_harvester_dock": {
+    "footprint_tiles": [3, 3],
+    "facing_cdeg": 9000,
+    "apron_rvo_zone_cm": {
+      "min_cm": [-450, 300, 0],
+      "max_cm": [450, 800, 0]
+    },
+    "harvester_rvo_mass": 6,
+    "gather_chunk_credits": 600,
+    "gather_ticks": 80,
+    "rich_ore_bonus_bps": 12500,
+    "unload_ticks": 30,
+    "bays": [
+      {
+        "bay_index": 0,
+        "queue_staging_cm": [-200, 670, 0],
+        "approach_cm": [-200, 490, 0],
+        "dock_slot_cm": [-200, 250, 20],
+        "exit_cm": [-310, 610, 0],
+        "crane_cm": [-200, 130, 340]
+      },
+      {
+        "bay_index": 1,
+        "queue_staging_cm": [200, 670, 0],
+        "approach_cm": [200, 490, 0],
+        "dock_slot_cm": [200, 250, 20],
+        "exit_cm": [310, 610, 0],
+        "crane_cm": [200, 130, 340]
+      }
+    ]
+  },
+  "supply_node_slots": {
+    "footprint_tiles": [1, 1],
+    "slots": [
+      {
+        "slot_index": 0,
+        "approach_cm": [0, 350, 0],
+        "harvest_slot_cm": [0, 210, 0]
+      },
+      {
+        "slot_index": 1,
+        "approach_cm": [350, 0, 0],
+        "harvest_slot_cm": [210, 0, 0]
+      },
+      {
+        "slot_index": 2,
+        "approach_cm": [-350, 0, 0],
+        "harvest_slot_cm": [-210, 0, 0]
+      }
+    ]
+  },
+  "tunnel_network_node": {
+    "allowed_entity_ids": ["hfs_tbm_tunnel_hub"],
+    "footprint_tiles": [2, 2],
+    "facing_cdeg": 9000,
+    "portal_center_cm": [0, 0, 40],
+    "emerge_clip_z_cm": 40,
+    "exit_primary_cm": [0, 380, 0],
+    "exit_fallback_arc_cm": [
+      [-180, 360, 0],
+      [180, 360, 0],
+      [-380, 140, 0],
+      [380, 140, 0],
+      [0, -380, 0]
+    ],
+    "fireports_cm": [
+      [0, 240, 140],
+      [240, 0, 140],
+      [0, -240, 140],
+      [-240, 0, 140]
+    ],
+    "pocket_cap": 12,
+    "exit_throttle_ticks": 12,
+    "forward_drill_ticks": 280,
+    "min_enemy_hq_dist_cm": 3000,
+    "max_bore_dist_cm": 14400,
+    "forbid_deep_naval_crossing": true
+  },
+  "garrison_fireports": {
+    "exit_primary_cm": [0, 380, 0],
+    "exit_fallback_arc_cm": [
+      [-160, 380, 0],
+      [160, 380, 0],
+      [380, 0, 0],
+      [-380, 0, 0]
+    ],
+    "flag_socket_cm": [0, 0, 360],
+    "base_2x2_ports_cm": [
+      [0, 260, 180],
+      [260, 0, 180],
+      [0, -260, 180],
+      [-260, 0, 180],
+      [180, 180, 180],
+      [-180, 180, 180]
+    ],
+    "civ_garrison_3x3_scale_bps": 15000,
+    "scaled_3x3_ports_cm": [
+      [0, 390, 270],
+      [390, 0, 270],
+      [0, -390, 270],
+      [-390, 0, 270],
+      [270, 270, 270],
+      [-270, 270, 270]
+    ]
+  },
+  "transport_fireports": {
+    "ifv_exit_primary_cm": [0, -260, 0],
+    "ifv_exit_fallback_arc_cm": [
+      [-180, -220, 0],
+      [180, -220, 0]
+    ],
+    "transport_fireport_2_cm": [
+      [-100, 80, 140],
+      [100, 80, 140]
+    ],
+    "transport_fireport_1_cm": [
+      [0, 80, 140]
+    ]
+  },
+  "production_rollouts": {
+    "war_factory_rollout": {
+      "footprint_tiles": [3, 3],
+      "facing_cdeg": 9000,
+      "rollout_origin_cm": [0, 0, 20],
+      "exit_primary_cm": [0, 530, 0],
+      "exit_fallback_arc_cm": [
+        [-210, 530, 0],
+        [210, 530, 0],
+        [0, 690, 0]
+      ],
+      "repair_aura_radius_cm": 900
+    },
+    "barracks_spawn": {
+      "footprint_tiles": [2, 2],
+      "facing_cdeg": 9000,
+      "rollout_origin_cm": [0, 0, 0],
+      "exit_primary_cm": [0, 380, 0],
+      "exit_fallback_arc_cm": [
+        [-160, 380, 0],
+        [160, 380, 0],
+        [0, 520, 0]
+      ],
+      "repair_aura_radius_cm": 0
+    },
+    "shipyard_slipway": {
+      "footprint_tiles": [4, 4],
+      "facing_cdeg": 9000,
+      "rollout_origin_cm": [0, -40, 0],
+      "exit_primary_cm": [0, 680, 0],
+      "exit_fallback_arc_cm": [
+        [-240, 680, 0],
+        [240, 680, 0],
+        [0, 680, 0]
+      ],
+      "repair_aura_radius_cm": 900
+    }
+  },
+  "tactical_airfield_4pad": {
+    "footprint_tiles": [4, 4],
+    "heading_cdeg": 9000,
+    "sequential_takeoff_stagger_ticks": 12,
+    "orphan_loiter_radius_cm": 1350,
+    "air_repair_aura_radius_cm": 900,
+    "low_alt_cruise_z_cm": 450,
+    "high_alt_cruise_z_cm": 900,
+    "radar_tower_cm": [0, -480, 460],
+    "pads": [
+      {
+        "pad_index": 0,
+        "park_cm": [-440, -440, 40],
+        "rearm_cm": [-540, -440, 100],
+        "taxi_entry_cm": [-260, -340, 40],
+        "runway_start_cm": [-260, -340, 40],
+        "runway_end_cm": [-260, 540, 220]
+      },
+      {
+        "pad_index": 1,
+        "park_cm": [440, -440, 40],
+        "rearm_cm": [540, -440, 100],
+        "taxi_entry_cm": [260, -340, 40],
+        "runway_start_cm": [260, -340, 40],
+        "runway_end_cm": [260, 540, 220]
+      },
+      {
+        "pad_index": 2,
+        "park_cm": [-440, -160, 40],
+        "rearm_cm": [-540, -160, 100],
+        "taxi_entry_cm": [-260, -60, 40],
+        "runway_start_cm": [-260, -60, 40],
+        "runway_end_cm": [-260, 540, 220]
+      },
+      {
+        "pad_index": 3,
+        "park_cm": [440, -160, 40],
+        "rearm_cm": [540, -160, 100],
+        "taxi_entry_cm": [260, -60, 40],
+        "runway_start_cm": [260, -60, 40],
+        "runway_end_cm": [260, 540, 220]
+      }
+    ]
+  },
+  "entity_socket_bindings": {
+    "atc_supply_refinery": "refinery_harvester_dock",
+    "vid_supply_refinery": "refinery_harvester_dock",
+    "hfs_supply_refinery": "refinery_harvester_dock",
+    "neutral_ore_standard": "supply_node_slots",
+    "neutral_ore_rich": "supply_node_slots",
+    "hfs_tbm_tunnel_hub": "tunnel_network_node",
+    "atc_garrison_bunker": "garrison_fireports_2x2",
+    "vid_garrison_bunker": "garrison_fireports_2x2",
+    "civ_garrison_2x2": "garrison_fireports_2x2",
+    "civ_garrison_3x3": "garrison_fireports_3x3",
+    "atc_striker_ifv": "transport_fireport_2",
+    "vid_bulwark_apc": "transport_fireport_2",
+    "hfs_nomad_gun_rig": "transport_fireport_2",
+    "atc_striker_ciws_ifv": "transport_fireport_1",
+    "vid_bulwark_mortar_apc": "transport_fireport_2",
+    "hfs_nomad_rocket_rig": "transport_fireport_2",
+    "atc_riptide_hover_ifv": "transport_fireport_1",
+    "vid_kraken_amphib_apc": "transport_fireport_1",
+    "hfs_barracuda_hover_skiff": "transport_fireport_1",
+    "atc_war_factory": "war_factory_rollout",
+    "vid_war_factory": "war_factory_rollout",
+    "hfs_war_factory": "war_factory_rollout",
+    "atc_infantry_barracks": "barracks_spawn",
+    "vid_infantry_barracks": "barracks_spawn",
+    "hfs_infantry_barracks": "barracks_spawn",
+    "atc_naval_shipyard": "shipyard_slipway",
+    "vid_naval_shipyard": "shipyard_slipway",
+    "hfs_naval_shipyard": "shipyard_slipway",
+    "atc_tactical_airfield": "tactical_airfield_4pad",
+    "vid_tactical_airfield": "tactical_airfield_4pad",
+    "hfs_tactical_airfield": "tactical_airfield_4pad"
+  }
+}

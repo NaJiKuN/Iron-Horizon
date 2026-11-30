@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+// Install-time PAD module for Opus voice, Ogg adaptive faction music & combat SFX (`audio_pack.pck` <= 260 MB).
+assetPack {
+    packName = "pad_audio_pack"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+// On-demand PAD module reserved for v1.1 Nexus 4th Faction & future campaign packs (<= 300 MB).
+assetPack {
+    packName = "pad_expansion_v11"
+    dynamicDelivery {
+        deliveryType = "on-demand"
+    }
+}

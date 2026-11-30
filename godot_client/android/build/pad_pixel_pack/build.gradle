@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+// Install-time PAD module for pre-baked 2.5D pixel atlases & vfx_flipbook_atlas (`pixel_pack.pck` <= 220 MB).
+assetPack {
+    packName = "pad_pixel_pack"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

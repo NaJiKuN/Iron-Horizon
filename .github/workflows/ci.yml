@@ -1,0 +1,196 @@
+name: Iron Horizon v4.2 Deterministic CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gates-and-x86_64:
+    name: Architecture (<1s) + 3-Part Zero-FP + x86_64 Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+          targets: x86_64-unknown-linux-gnu, aarch64-linux-android, x86_64-linux-android
+
+      - name: Run environment preflight
+        run: ./scripts/preflight_env.sh
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Build xtask CLI
+        run: cargo build --release -p xtask
+
+      - name: Architectural Isolation Gate (<1s) + Self-Test Falsification Probes
+        run: |
+          cargo xtask check-architecture --self-test
+          cargo xtask check-architecture
+
+      - name: 3-Part Zero-FP Gate (Part 1 — Clippy Float & Workspace Lints)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 3-Part Zero-FP Gate (Part 2 — syn AST Determinism Audit + Self-Test)
+        run: |
+          cargo xtask check-determinism --self-test
+          cargo xtask check-determinism
+
+      - name: 3-Part Zero-FP Gate (Part 3 — Multi-Target Build & llvm-objdump Binary Audit)
+        run: |
+          cargo build --release -p core_sim --target x86_64-unknown-linux-gnu
+          cargo build --release -p core_sim --target aarch64-linux-android
+          cargo xtask check-zero-fp-obj --self-test
+          cargo xtask check-zero-fp-obj
+
+      - name: Ruleset Pure-Integer Validator + Self-Test
+        run: |
+          cargo xtask validate-ruleset --self-test
+          cargo xtask validate-ruleset
+
+      - name: Workspace Release Tests & Emit Golden xxh64 Digest (x86_64)
+        env:
+          IRON_HORIZON_GOLDEN_DIGEST_OUT: target/golden_digest_x86_64.txt
+        run: cargo test --workspace --release -- --nocapture
+
+      - name: Upload x86_64 Golden Digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-digest-x86_64
+          path: target/golden_digest_x86_64.txt
+          if-no-files-found: error
+
+  arm64-determinism:
+    name: arm64 Native Tests & Golden xxh64 Digest
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Workspace Release Tests & Emit Golden xxh64 Digest (arm64)
+        env:
+          IRON_HORIZON_GOLDEN_DIGEST_OUT: target/golden_digest_arm64.txt
+        run: cargo test --workspace --release -- --nocapture
+
+      - name: Upload arm64 Golden Digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-digest-arm64
+          path: target/golden_digest_arm64.txt
+          if-no-files-found: error
+
+  cross-arch-hash-parity:
+    name: Assert x86_64 == arm64 Bit-Exact Golden xxh64 Parity
+    needs: [gates-and-x86_64, arm64-determinism]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download x86_64 Golden Digest
+        uses: actions/download-artifact@v4
+        with:
+          name: golden-digest-x86_64
+
+      - name: Download arm64 Golden Digest
+        uses: actions/download-artifact@v4
+        with:
+          name: golden-digest-arm64
+
+      - name: Compare x86_64 and arm64 Golden Digests
+        run: |
+          cat golden_digest_x86_64.txt
+          cat golden_digest_arm64.txt
+          diff -u golden_digest_x86_64.txt golden_digest_arm64.txt
+
+  godot-gpu-parity-smoke:
+    name: Real GPU Vulkan Mobile (lavapipe) <-> GLES3 (llvmpipe) Parity Smoke
+    needs: [gates-and-x86_64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Xvfb, Mesa lavapipe/llvmpipe, and Godot 4.4.1-stable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers libgl1-mesa-dri libvulkan1 libxcursor1 libxinerama1 libxrandr2 libxi6 libasound2t64 unzip curl
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d /tmp/godot_bin
+          sudo mv /tmp/godot_bin/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+
+      - name: Build clean default=[] sim_bridge_gdext and run dual-backend GPU parity smoke
+        run: |
+          cargo build --workspace --release
+          cp target/release/libsim_bridge_gdext.so godot_client/bin/libsim_bridge_gdext.so
+          rm -rf target/smoke_reports
+          xvfb-run -a godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
+          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_smoke_test.gd -- --require-backend-parity
+          ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
+
+  android-arm64-16kb:
+    name: Android arm64-v8a 16KB ELF, Kotlin .aar, Native APK & PAD <= 940MB
+    needs: [gates-and-x86_64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Android build & verification scripts syntax
+        run: |
+          bash -n scripts/preflight_env.sh
+          bash -n scripts/prepare_godot_android_build.sh
+          bash -n scripts/build_android_apk.sh
+          bash -n scripts/build_android_pad.sh
+          bash -n scripts/verify_android_artifacts.sh
+
+      - name: Set up JDK 21 (AGP 8.9+ / compileSdk 36)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Install cargo-ndk, Android NDK r28c, platforms/android-36 & Godot 4.4.1 templates
+        run: |
+          cargo install cargo-ndk --locked
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d /tmp/godot_bin
+          sudo mv /tmp/godot_bin/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          curl -fsSL -o /tmp/godot_templates.tpz "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz"
+          unzip -q -o -j /tmp/godot_templates.tpz "templates/android_*" -d "$HOME/.local/share/godot/export_templates/4.4.1.stable/"
+          curl -fsSL -o /tmp/bundletool.jar "https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar"
+          printf '#!/usr/bin/env bash\nexec java -jar /tmp/bundletool.jar "$@"\n' | sudo tee /usr/local/bin/bundletool >/dev/null
+          sudo chmod +x /usr/local/bin/bundletool
+
+      - name: Build arm64-v8a 16KB sim_bridge_gdext, Kotlin .aar & verify ELF + manifest + PAD caps
+        run: |
+          ./scripts/build_android_apk.sh --skip-godot-export
+          ./scripts/build_android_pad.sh --skip-godot-export
+          ./scripts/verify_android_artifacts.sh \
+            --so godot_client/bin/android/libsim_bridge_gdext.android.template_release.arm64.so \
+            --aar godot_client/android/plugins/IronHorizonAndroidPlugin.release.aar
+

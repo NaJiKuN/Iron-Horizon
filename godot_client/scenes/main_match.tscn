@@ -1,0 +1,49 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/main_match.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/camera_controller.gd" id="2_cam"]
+[ext_resource type="Script" path="res://scripts/touch_input_fsm.gd" id="3_fsm"]
+[ext_resource type="Script" path="res://scripts/hud_controller.gd" id="4_hud"]
+[ext_resource type="Script" path="res://scripts/platform_services.gd" id="5_plat"]
+
+[sub_resource type="Environment" id="Environment_ih_25d"]
+background_mode = 1
+background_color = Color(0.07, 0.09, 0.13, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.74, 0.80, 0.88, 1)
+ambient_light_energy = 0.72
+tonemap_mode = 0
+
+[node name="MainMatch" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_ih_25d")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.766044, -0.492404, 0.413176, 0, 0.642788, 0.766044, -0.642788, -0.586824, 0.492404, 0, 48, 0)
+light_color = Color(1, 0.96, 0.89, 1)
+light_energy = 1.25
+shadow_enabled = false
+
+[node name="PlatformServices" type="Node" parent="."]
+script = ExtResource("5_plat")
+
+[node name="SimBridge" type="IronHorizonSimBridge" parent="."]
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("2_cam")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+projection = 1
+current = true
+size = 95.46
+near = 0.5
+far = 600.0
+
+[node name="TouchInputFsm" type="Node" parent="."]
+script = ExtResource("3_fsm")
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+layer = 10
+script = ExtResource("4_hud")
