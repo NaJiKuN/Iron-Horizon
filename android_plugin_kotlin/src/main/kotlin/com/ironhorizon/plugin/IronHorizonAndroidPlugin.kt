@@ -130,6 +130,9 @@ class IronHorizonAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     @UsedByGodot
+    fun getSafeAreaInsets(): IntArray = querySafeAreaInsets(activity)
+
+    @UsedByGodot
     fun getAssetPackAssetsPath(packName: String): String {
         val act = activity ?: return ""
         val cleanName = packName.trim()
@@ -170,7 +173,7 @@ class IronHorizonAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
             val decor = act.window?.decorView ?: return zero
             val rootInsets = decor.rootWindowInsets ?: return zero
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val cut = rootInsets.getInsets(WindowInsets.Type.displayCutout())
+                val cut = rootInsets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
                 intArrayOf(cut.left, cut.top, cut.right, cut.bottom)
             } else {
                 @Suppress("DEPRECATION")

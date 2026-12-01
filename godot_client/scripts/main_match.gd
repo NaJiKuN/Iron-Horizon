@@ -38,7 +38,7 @@ func boot_match(map_w: int, map_h: int, seed_val: int) -> bool:
 	if touch_fsm != null:
 		touch_fsm.bind_systems(sim_bridge, camera_rig, 0)
 	if hud_layer != null:
-		hud_layer.bind_systems(sim_bridge, camera_rig, touch_fsm, 0)
+		hud_layer.bind_systems(sim_bridge, camera_rig, touch_fsm, 0, platform_services)
 	return true
 
 func _process(_delta: float) -> void:

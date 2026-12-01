@@ -1,5 +1,5 @@
 use core_sim::{RenderEntityFlags, RenderEntityPacked, RenderProjectilePacked};
-use godot::builtin::{Color, Vector2, Vector3};
+use godot::builtin::{Basis, Color, Transform3D, Vector2, Vector3};
 
 /// Exact visual vertical scale factor `(sqrt(6.0) / 3.0)` mapping `core_sim` logical meters (`z_cm / 100.0`)
 /// to Godot `Y_g` so `3.0m` (`300 cm`) projects at `30.00 deg` pitch to **exact `24 px` integer height** (`0` mixels!).
@@ -32,6 +32,107 @@ pub fn godot_yup_to_sim_cm(pos_g: Vector3) -> (i32, i32, i32) {
     let y_cm = (pos_g.z * 100.0).round() as i32;
     let z_cm = ((pos_g.y / SQRT_6_DIV_3) * 100.0).round() as i32;
     (x_cm, y_cm, z_cm)
+}
+
+/// Builds the camera-azimuth-aligned `Transform3D` for a selection ring ground quad (`OverlaySelectionRings`)
+/// seated at `world_pos.y + 0.04` above flat ground, elevated plateaus, or aircraft altitude, so the
+/// upper HP/veterancy bar (`UV.y` near `0`) stays horizontally aligned with the camera top edge at all
+/// 4 discrete `90 deg` snap-rotation angles (`4500`, `13500`, `-13500`, `-4500 cdeg`).
+#[inline]
+pub fn selection_ring_transform(
+    world_pos: Vector3,
+    ring_scale: f32,
+    cam_azimuth_cdeg: i16,
+) -> Transform3D {
+    let azimuth_rad = (cam_azimuth_cdeg as f32) * (std::f32::consts::PI / 18_000.0);
+    let (sin_a, cos_a) = azimuth_rad.sin_cos();
+    let right = Vector3::new(cos_a * ring_scale, 0.0, -sin_a * ring_scale);
+    let up = Vector3::new(0.0, 1.0, 0.0);
+    let back = Vector3::new(sin_a * ring_scale, 0.0, cos_a * ring_scale);
+    let pos = Vector3::new(world_pos.x, world_pos.y + 0.04, world_pos.z);
+    Transform3D::new(Basis::from_cols(right, up, back), pos)
+}
+
+/// Packs `OverlaySelectionRings` `INSTANCE_CUSTOM` strictly in `11`-bit `[0..2047]` (`FP16`-safe):
+/// - `r`: `0` (`SelectionRing + HP/Veterancy` kind)
+/// - `g`: `2047` when undamaged (`hp_ratio_bps >= 10000`), or `<= 2040` when damaged so `g / 2047.0 < 0.999`
+///   renders the horizontal HP bar even on 1-HP chip damage and mobile GLES3 `mediump` (`SPEC.md` §3.2)
+/// - `b`: `veterancy_rank` (`0..=3`)
+/// - `a`: `2047`
+#[inline]
+pub fn pack_selection_ring_custom_fp16_safe(hp_ratio_bps: u16, veterancy_rank: u8) -> Color {
+    let hp_u11: u16 = if hp_ratio_bps >= 10_000 {
+        INSTANCE_CUSTOM_MAX_U11
+    } else {
+        (((hp_ratio_bps as u32) * (INSTANCE_CUSTOM_MAX_U11 as u32)) / 10_000).min(2_040) as u16
+    };
+    let vet_u11 = (veterancy_rank.min(3)) as f32;
+    Color::from_rgba(0.0, hp_u11 as f32, vet_u11, INSTANCE_CUSTOM_MAX_U11 as f32)
+}
+
+/// Computes `(bar_w_m, bar_h_m, lift_y_m, cam_forward_bias_m)` for `kind == 5` floating Health/Veterancy bars
+/// from the entity's sprite pixel dimensions `(w_px, h_px)`, ensuring `1x1` turreted defenses, `2x2..4x4`
+/// structures, and `80x80` Tier-3 Colossus/Capital units all clear their sprite roofs cleanly.
+#[inline]
+pub fn health_bar_billboard_layout(
+    frame_size_px: (u16, u16),
+    is_structure: bool,
+    has_turret: bool,
+) -> (f32, f32, f32, f32) {
+    let w_m = (frame_size_px.0 as f32) * METERS_PER_PIXEL;
+    let h_m = (frame_size_px.1 as f32) * METERS_PER_PIXEL;
+    if is_structure {
+        let bar_w = (w_m * 0.42).clamp(3.6, 7.6);
+        let lift_base = h_m * 0.40;
+        let lift_y = if has_turret {
+            lift_base.max(3.25)
+        } else {
+            lift_base.max(2.60)
+        };
+        (bar_w, 0.80, lift_y, 3.6)
+    } else {
+        let bar_w = if w_m > 6.0 { 4.4 } else { 3.4 };
+        let lift_y = (h_m * 0.44).clamp(2.05, 3.30);
+        (bar_w, 0.68, lift_y, 2.2)
+    }
+}
+
+/// Builds a camera-facing orthographic billboard `Transform3D` (`kind = 5` in `OverlaySelectionRings`)
+/// lifted above the entity's sprite top (`lift_y_m`) and shifted along `cam_back` (`cam_forward_bias_m`)
+/// so damaged HP & veterancy bars remain 100% readable above the unit/building at all 4 snap rotations
+/// without clipping into the entity's own `dz_view` hull or turret sprites.
+#[inline]
+pub fn health_bar_billboard_transform(
+    world_pos: Vector3,
+    bar_w_m: f32,
+    bar_h_m: f32,
+    lift_y_m: f32,
+    cam_forward_bias_m: f32,
+    cam_azimuth_cdeg: i16,
+) -> Transform3D {
+    const COS_30: f32 = 0.866_025_4;
+    const SIN_30: f32 = 0.5;
+    let azimuth_rad = (cam_azimuth_cdeg as f32) * (std::f32::consts::PI / 18_000.0);
+    let (sin_a, cos_a) = azimuth_rad.sin_cos();
+    let cam_right = Vector3::new(cos_a, 0.0, -sin_a);
+    let cam_up = Vector3::new(-SIN_30 * sin_a, COS_30, -SIN_30 * cos_a);
+    let cam_back = Vector3::new(COS_30 * sin_a, SIN_30, COS_30 * cos_a);
+
+    let right = cam_right * bar_w_m;
+    let up_normal = cam_back;
+    let back_down = -cam_up * bar_h_m;
+    let pos = Vector3::new(world_pos.x, world_pos.y + lift_y_m, world_pos.z)
+        + cam_back * cam_forward_bias_m;
+    Transform3D::new(Basis::from_cols(right, up_normal, back_down), pos)
+}
+
+/// Packs `OverlaySelectionRings` `kind = 5` (`Floating Health & Veterancy Bar`) strictly in `11`-bit
+/// `[0..2047]` (`FP16`-safe on `GLES3`).
+#[inline]
+pub fn pack_health_bar_custom_fp16_safe(hp_ratio_bps: u16, veterancy_rank: u8) -> Color {
+    let mut c = pack_selection_ring_custom_fp16_safe(hp_ratio_bps, veterancy_rank);
+    c.r = 5.0;
+    c
 }
 
 /// Shortest-arc interpolation across `i16` centidegrees in `(-18000, +18000]`.
@@ -645,5 +746,129 @@ mod tests {
         .expect("picked airframe 3d");
         assert_eq!(pick_air.entity_id, 200);
         assert_eq!(pick_air.tier, PickTier::DirectUnitOrAirframe);
+    }
+
+    #[test]
+    fn selection_ring_aligns_with_camera_azimuth_and_tracks_plateau_elevation() {
+        let plateau_y = tier_y_m_for_test(1);
+        let world_pos = Vector3::new(96.0, plateau_y, 96.0);
+        for (snap_idx, az_cdeg) in [(0, 4_500_i16), (1, 13_500), (2, -13_500), (3, -4_500)] {
+            let xform = selection_ring_transform(world_pos, 18.0, az_cdeg);
+            assert!(
+                (xform.origin.y - (plateau_y + 0.04)).abs() < 1e-4,
+                "snap {snap_idx}: expected y={}, got {}",
+                plateau_y + 0.04,
+                xform.origin.y
+            );
+
+            let yaw_rad = (45.0_f32 + 90.0 * (snap_idx as f32)).to_radians();
+            let cam_right = Vector3::new(yaw_rad.cos(), 0.0, -yaw_rad.sin());
+            let cam_up_xz = Vector3::new(-yaw_rad.sin(), 0.0, -yaw_rad.cos());
+
+            let quad_right = xform.basis * Vector3::new(1.0, 0.0, 0.0);
+            let quad_top_uv0 = xform.basis * Vector3::new(0.0, 0.0, -1.0);
+            assert!(
+                (quad_right.normalized().dot(cam_right) - 1.0).abs() < 1e-4,
+                "snap {snap_idx}: quad +X must align with camera right"
+            );
+            assert!(
+                (quad_top_uv0.normalized().dot(cam_up_xz) - 1.0).abs() < 1e-4,
+                "snap {snap_idx}: quad -Z (UV.y=0 HP bar) must align with camera screen-up"
+            );
+            assert!(
+                (quad_right.length() - 18.0).abs() < 1e-4
+                    && (quad_top_uv0.length() - 18.0).abs() < 1e-4,
+                "snap {snap_idx}: scale must be preserved"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_ring_custom_hides_hp_bar_only_at_full_hp_and_stays_fp16_safe() {
+        let full = pack_selection_ring_custom_fp16_safe(10_000, 0);
+        assert_eq!(full.g, 2_047.0);
+        assert!((full.g / 2_047.0) >= 0.999);
+
+        let full_vet = pack_selection_ring_custom_fp16_safe(10_000, 3);
+        assert!((full_vet.g / 2_047.0) >= 0.999);
+        assert_eq!(full_vet.b, 3.0);
+
+        for bps in [9_999_u16, 9_990, 7_500, 2_500, 1, 0] {
+            let damaged = pack_selection_ring_custom_fp16_safe(bps, 2);
+            for c in [damaged.r, damaged.g, damaged.b, damaged.a] {
+                assert!((0.0..=2047.0).contains(&c));
+                assert_eq!(c.fract(), 0.0);
+            }
+            assert!(
+                (damaged.g / 2_047.0) < 0.999,
+                "damaged hp_ratio_bps={bps} must yield g_norm < 0.999, got {}",
+                damaged.g / 2_047.0
+            );
+            let bar = pack_health_bar_custom_fp16_safe(bps, 2);
+            assert_eq!(bar.r, 5.0);
+            assert_eq!(bar.g, damaged.g);
+            assert_eq!(bar.b, 2.0);
+        }
+    }
+
+    #[test]
+    fn health_bar_billboard_faces_camera_orthogonally_at_all_snap_angles() {
+        let world_pos = Vector3::new(51.0, tier_y_m_for_test(1), 54.0);
+        for (snap_idx, az_cdeg) in [(0, 4_500_i16), (1, 13_500), (2, -13_500), (3, -4_500)] {
+            let xform = health_bar_billboard_transform(world_pos, 3.4, 0.68, 2.05, 2.2, az_cdeg);
+            let yaw_rad = (45.0_f32 + 90.0 * (snap_idx as f32)).to_radians();
+            let expected_right = Vector3::new(yaw_rad.cos(), 0.0, -yaw_rad.sin());
+            let expected_back = Vector3::new(
+                0.866_025_4 * yaw_rad.sin(),
+                0.5,
+                0.866_025_4 * yaw_rad.cos(),
+            );
+            let col_x = xform.basis * Vector3::new(1.0, 0.0, 0.0);
+            let col_y = xform.basis * Vector3::new(0.0, 1.0, 0.0);
+            let col_z = xform.basis * Vector3::new(0.0, 0.0, 1.0);
+            assert!(
+                (col_x.normalized().dot(expected_right) - 1.0).abs() < 1e-4,
+                "snap {snap_idx}: col_x must align with cam_right"
+            );
+            assert!(
+                (col_y.normalized().dot(expected_back) - 1.0).abs() < 1e-4,
+                "snap {snap_idx}: col_y normal must face camera"
+            );
+            assert!(
+                col_x.cross(col_y).dot(col_z) > 0.0,
+                "snap {snap_idx}: right-handed non-inverted basis required"
+            );
+            assert!((col_x.length() - 3.4).abs() < 1e-4);
+            assert!((col_z.length() - 0.68).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn health_bar_billboard_layout_clears_turreted_defenses_colossus_and_structures() {
+        let (inf_w, _, inf_lift, _) = health_bar_billboard_layout((24, 24), false, false);
+        assert!((inf_w - 3.4).abs() < 1e-4);
+        assert!(inf_lift >= 2.05);
+
+        let (mbt_w, _, mbt_lift, _) = health_bar_billboard_layout((64, 64), false, true);
+        assert!((mbt_w - 3.4).abs() < 1e-4);
+        assert!(mbt_lift >= 2.45);
+
+        let (col_w, _, col_lift, _) = health_bar_billboard_layout((80, 80), false, true);
+        assert!((col_w - 4.4).abs() < 1e-4);
+        assert!(col_lift >= 3.05);
+
+        let (tur_w, _, tur_lift, tur_fwd) = health_bar_billboard_layout((64, 64), true, true);
+        assert!((tur_w - 3.6).abs() < 1e-4);
+        assert!(tur_lift >= 3.25);
+        assert!((tur_fwd - 3.6).abs() < 1e-4);
+
+        let (hq_w, _, hq_lift, hq_fwd) = health_bar_billboard_layout((208, 192), true, false);
+        assert!((hq_w - 7.6).abs() < 1e-4);
+        assert!(hq_lift >= 6.5);
+        assert!((hq_fwd - 3.6).abs() < 1e-4);
+    }
+
+    fn tier_y_m_for_test(tier: u8) -> f32 {
+        (tier as f32) * 3.0 * SQRT_6_DIV_3
     }
 }

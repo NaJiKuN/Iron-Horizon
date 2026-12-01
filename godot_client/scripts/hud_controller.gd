@@ -66,6 +66,7 @@ const LABELS_AR: Dictionary = {
 var sim_bridge: Node = null
 var camera_controller: IronHorizonCameraController = null
 var touch_fsm: IronHorizonTouchInputFsm = null
+var platform_services: IronHorizonPlatformServices = null
 var local_player_slot: int = 0
 
 var is_arabic_rtl: bool = false
@@ -74,13 +75,34 @@ var drawer_expanded: bool = true
 
 # UI Root & Panels (tracked for exact viewport coverage measurement)
 var _root_ctrl: Control = null
+var _panel_style: StyleBoxFlat = null
 var _top_bar: PanelContainer = null
+var _top_row: HBoxContainer = null
 var _minimap_panel: PanelContainer = null
+var _minimap_wrap: Control = null
 var _left_pill_bar: PanelContainer = null
+var _pill_row: HBoxContainer = null
 var _context_drawer: PanelContainer = null
+var _drawer_col: VBoxContainer = null
+var _cmd_grid: GridContainer = null
 var _banner_panel: PanelContainer = null
 var _radial_overlay: Control = null
 var _lasso_overlay: Control = null
+
+var _top_labels: Array[Label] = []
+var _drawer_labels: Array[Label] = []
+var _top_buttons: Array[Button] = []
+var _pill_buttons: Array[Button] = []
+var _drawer_buttons: Array[Button] = []
+
+var _ui_scale: float = 1.0
+var _last_target_ui_scale: float = 1.0
+var _safe_insets_px: Vector4i = Vector4i.ZERO
+var _safe_insets_canvas: Vector4 = Vector4.ZERO
+var _last_layout_vp_size: Vector2 = Vector2.ZERO
+var _debug_safe_area_override_px: Vector4i = Vector4i(-1, -1, -1, -1)
+var _debug_dpi_override: float = -1.0
+var _debug_mobile_override: int = -1
 
 # Dynamic Labels & Widgets
 var _lbl_cash: Label = null
@@ -130,13 +152,27 @@ func _ready() -> void:
 	layer = 10
 	_frame_times_ms.resize(P95_WINDOW_FRAMES)
 	_build_hud_tree()
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_on_viewport_size_changed):
+		vp.size_changed.connect(_on_viewport_size_changed)
 	_apply_language_and_handedness()
+	call_deferred("_sync_responsive_layout_if_changed")
 
-func bind_systems(bridge: Node, cam: IronHorizonCameraController, fsm: IronHorizonTouchInputFsm, player_slot: int = 0) -> void:
+func bind_systems(
+	bridge: Node,
+	cam: IronHorizonCameraController,
+	fsm: IronHorizonTouchInputFsm,
+	player_slot: int = 0,
+	platform: IronHorizonPlatformServices = null
+) -> void:
 	sim_bridge = bridge
 	camera_controller = cam
 	touch_fsm = fsm
 	local_player_slot = player_slot
+	if platform != null:
+		platform_services = platform
+	elif platform_services == null and get_parent() != null:
+		platform_services = get_parent().get_node_or_null("PlatformServices") as IronHorizonPlatformServices
 
 	if touch_fsm != null:
 		if not touch_fsm.radial_wheel_updated.is_connected(_on_radial_wheel_updated):
@@ -150,11 +186,14 @@ func bind_systems(bridge: Node, cam: IronHorizonCameraController, fsm: IronHoriz
 		if not camera_controller.snap_quarter_turn_changed.is_connected(_on_camera_snap_changed):
 			camera_controller.snap_quarter_turn_changed.connect(_on_camera_snap_changed)
 
+	_apply_language_and_handedness()
 	_refresh_telemetry_and_ui(true)
 
 func _process(delta: float) -> void:
 	hud_frame_count += 1
 	_update_p95_governor(delta * 1000.0)
+	if hud_frame_count <= 5 or (hud_frame_count % 30) == 0:
+		_sync_responsive_layout_if_changed()
 
 	if sim_bridge == null:
 		return
@@ -327,6 +366,22 @@ func get_p95_frame_ms() -> float:
 func get_governor_fps_cap() -> int:
 	return governor_fps_cap
 
+func get_ui_scale() -> float:
+	return _ui_scale
+
+func get_applied_safe_insets_canvas() -> Vector4:
+	return _safe_insets_canvas
+
+func set_debug_responsive_overrides(
+	safe_insets_px: Vector4i = Vector4i(-1, -1, -1, -1),
+	dpi_override: float = -1.0,
+	mobile_override: int = -1
+) -> void:
+	_debug_safe_area_override_px = safe_insets_px
+	_debug_dpi_override = dpi_override
+	_debug_mobile_override = mobile_override
+	_apply_language_and_handedness()
+
 func _update_p95_governor(dt_ms: float) -> void:
 	_frame_times_ms[_frame_time_cursor] = clampf(dt_ms, 1.0, 250.0)
 	_frame_time_cursor = (_frame_time_cursor + 1) % P95_WINDOW_FRAMES
@@ -343,8 +398,10 @@ func _update_p95_governor(dt_ms: float) -> void:
 			governor_fps_cap = 30
 		elif p95_frame_ms > 19.5:
 			governor_fps_cap = 45
-		elif p95_frame_ms < 15.0:
+		elif p95_frame_ms <= 18.0:
 			governor_fps_cap = 60
+		elif governor_fps_cap == 30:
+			governor_fps_cap = 45
 
 func _build_hud_tree() -> void:
 	_root_ctrl = Control.new()
@@ -353,17 +410,23 @@ func _build_hud_tree() -> void:
 	_root_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root_ctrl)
 
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.08, 0.11, 0.16, 0.88)
-	panel_style.border_color = Color(0.24, 0.56, 0.82, 0.92)
-	panel_style.set_border_width_all(2)
-	panel_style.set_corner_radius_all(4)
-	panel_style.set_content_margin_all(6)
+	_panel_style = StyleBoxFlat.new()
+	_panel_style.bg_color = Color(0.08, 0.11, 0.16, 0.88)
+	_panel_style.border_color = Color(0.24, 0.56, 0.82, 0.92)
+	_panel_style.set_border_width_all(2)
+	_panel_style.set_corner_radius_all(4)
+	_panel_style.set_content_margin_all(6)
+
+	_top_labels.clear()
+	_drawer_labels.clear()
+	_top_buttons.clear()
+	_pill_buttons.clear()
+	_drawer_buttons.clear()
 
 	# 1. Top Slim Status Bar (`height = 56 px`, all buttons >= 48x48)
 	_top_bar = PanelContainer.new()
 	_top_bar.name = "TopStatusBar"
-	_top_bar.add_theme_stylebox_override("panel", panel_style)
+	_top_bar.add_theme_stylebox_override("panel", _panel_style)
 	_top_bar.anchor_left = 0.0
 	_top_bar.anchor_right = 1.0
 	_top_bar.anchor_top = 0.0
@@ -371,9 +434,9 @@ func _build_hud_tree() -> void:
 	_top_bar.offset_bottom = 60.0
 	_root_ctrl.add_child(_top_bar)
 
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 12)
-	_top_bar.add_child(top_row)
+	_top_row = HBoxContainer.new()
+	_top_row.add_theme_constant_override("separation", 12)
+	_top_bar.add_child(_top_row)
 
 	_lbl_cash = _make_status_label("CREDITS: 5000", Color(0.96, 0.84, 0.28, 1.0))
 	_lbl_power = _make_status_label("POWER: 0/0", Color(0.32, 0.96, 0.56, 1.0))
@@ -383,12 +446,14 @@ func _build_hud_tree() -> void:
 	_lbl_sw.visible = false
 	_lbl_fps = _make_status_label("60Hz", Color(0.68, 0.78, 0.88, 1.0))
 	for lbl in [_lbl_cash, _lbl_power, _lbl_cap, _lbl_xp, _lbl_sw]:
-		top_row.add_child(lbl)
+		_top_row.add_child(lbl)
+		_top_labels.append(lbl)
+	_top_labels.append(_lbl_fps)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(spacer)
-	top_row.add_child(_lbl_fps)
+	_top_row.add_child(spacer)
+	_top_row.add_child(_lbl_fps)
 
 	_btn_compass = _make_touch_button("N", func():
 		if camera_controller != null:
@@ -404,12 +469,13 @@ func _build_hud_tree() -> void:
 		set_drawer_expanded(!drawer_expanded)
 	)
 	for b in [_btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
-		top_row.add_child(b)
+		_top_row.add_child(b)
+		_top_buttons.append(b)
 
 	# 2. Alert / Stalemate / Outcome Banner (collapsed by default)
 	_banner_panel = PanelContainer.new()
 	_banner_panel.name = "AlertBanner"
-	_banner_panel.add_theme_stylebox_override("panel", panel_style)
+	_banner_panel.add_theme_stylebox_override("panel", _panel_style)
 	_banner_panel.anchor_left = 0.32
 	_banner_panel.anchor_right = 0.68
 	_banner_panel.anchor_top = 0.0
@@ -422,41 +488,42 @@ func _build_hud_tree() -> void:
 	_lbl_banner = _make_status_label("", Color(1.0, 0.82, 0.24, 1.0))
 	_lbl_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_panel.add_child(_lbl_banner)
+	_top_labels.append(_lbl_banner)
 
 	# 3. North-Up Minimap Panel (`224x224` pixel-crisp nearest + 60 FPS Frustum overlay)
 	_minimap_panel = PanelContainer.new()
 	_minimap_panel.name = "MinimapPanel"
-	_minimap_panel.add_theme_stylebox_override("panel", panel_style)
+	_minimap_panel.add_theme_stylebox_override("panel", _panel_style)
 	_minimap_panel.custom_minimum_size = Vector2(228.0, 228.0)
 	_root_ctrl.add_child(_minimap_panel)
 
-	var mm_wrap := Control.new()
-	mm_wrap.custom_minimum_size = Vector2(216.0, 216.0)
-	mm_wrap.gui_input.connect(_on_minimap_gui_input)
-	_minimap_panel.add_child(mm_wrap)
+	_minimap_wrap = Control.new()
+	_minimap_wrap.custom_minimum_size = Vector2(216.0, 216.0)
+	_minimap_wrap.gui_input.connect(_on_minimap_gui_input)
+	_minimap_panel.add_child(_minimap_wrap)
 
 	_minimap_rect = TextureRect.new()
 	_minimap_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_minimap_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_minimap_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_minimap_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mm_wrap.add_child(_minimap_rect)
+	_minimap_wrap.add_child(_minimap_rect)
 
 	_minimap_frustum_overlay = _MinimapFrustumDrawer.new()
 	_minimap_frustum_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_minimap_frustum_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_minimap_frustum_overlay.hud_owner = self
-	mm_wrap.add_child(_minimap_frustum_overlay)
+	_minimap_wrap.add_child(_minimap_frustum_overlay)
 
 	# 4. Left-Thumb Pill Bar (`Lasso`, `Form`, `X` Deselect, `B1..B4` Battalions — all >= 48x48dp)
 	_left_pill_bar = PanelContainer.new()
 	_left_pill_bar.name = "ThumbPillBar"
-	_left_pill_bar.add_theme_stylebox_override("panel", panel_style)
+	_left_pill_bar.add_theme_stylebox_override("panel", _panel_style)
 	_root_ctrl.add_child(_left_pill_bar)
 
-	var pill_row := HBoxContainer.new()
-	pill_row.add_theme_constant_override("separation", 6)
-	_left_pill_bar.add_child(pill_row)
+	_pill_row = HBoxContainer.new()
+	_pill_row.add_theme_constant_override("separation", 6)
+	_left_pill_bar.add_child(_pill_row)
 
 	_btn_lasso = _make_touch_button("LASSO", func():
 		if touch_fsm != null:
@@ -477,9 +544,9 @@ func _build_hud_tree() -> void:
 		if touch_fsm != null:
 			touch_fsm.clear_selection()
 	)
-	pill_row.add_child(_btn_lasso)
-	pill_row.add_child(_btn_form)
-	pill_row.add_child(btn_deselect)
+	for pb in [_btn_lasso, _btn_form, btn_deselect]:
+		_pill_row.add_child(pb)
+		_pill_buttons.append(pb)
 
 	for b_idx in range(4):
 		var captured_idx := b_idx
@@ -487,67 +554,76 @@ func _build_hud_tree() -> void:
 			if touch_fsm != null:
 				touch_fsm.recall_battalion(captured_idx)
 		)
-		pill_row.add_child(b_btn)
+		_pill_row.add_child(b_btn)
+		_pill_buttons.append(b_btn)
 
-	# 5. Collapsible Context Command Drawer (`<= 380x220` compact tactical drawer)
+	# 5. Collapsible Context Command Drawer (`<= 380x220` compact tactical drawer at 1.0x)
 	_context_drawer = PanelContainer.new()
 	_context_drawer.name = "ContextCommandDrawer"
-	_context_drawer.add_theme_stylebox_override("panel", panel_style)
+	_context_drawer.add_theme_stylebox_override("panel", _panel_style)
 	_context_drawer.custom_minimum_size = Vector2(380.0, 212.0)
 	_root_ctrl.add_child(_context_drawer)
 
-	var drawer_col := VBoxContainer.new()
-	drawer_col.add_theme_constant_override("separation", 6)
-	_context_drawer.add_child(drawer_col)
+	_drawer_col = VBoxContainer.new()
+	_drawer_col.add_theme_constant_override("separation", 6)
+	_drawer_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_context_drawer.add_child(_drawer_col)
 
 	_lbl_selected = _make_status_label("ATC vs VID", Color(0.88, 0.96, 1.0, 1.0))
+	_lbl_selected.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_queues = _make_status_label("Q:0", Color(0.46, 0.94, 0.72, 1.0))
+	_lbl_queues.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_pings = _make_status_label("PINGS:0 | BLIPS:0", Color(0.92, 0.80, 0.42, 1.0))
-	drawer_col.add_child(_lbl_selected)
-	drawer_col.add_child(_lbl_queues)
-	drawer_col.add_child(_lbl_pings)
+	_lbl_pings.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	for dl in [_lbl_selected, _lbl_queues, _lbl_pings]:
+		dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_drawer_col.add_child(dl)
+		_drawer_labels.append(dl)
 
-	var cmd_grid := GridContainer.new()
-	cmd_grid.columns = 4
-	cmd_grid.add_theme_constant_override("h_separation", 6)
-	cmd_grid.add_theme_constant_override("v_separation", 6)
-	drawer_col.add_child(cmd_grid)
+	_cmd_grid = GridContainer.new()
+	_cmd_grid.columns = 4
+	_cmd_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cmd_grid.add_theme_constant_override("h_separation", 6)
+	_cmd_grid.add_theme_constant_override("v_separation", 6)
+	_drawer_col.add_child(_cmd_grid)
 
-	cmd_grid.add_child(_make_touch_button("PWR", func():
+	_add_drawer_cmd_button("PWR", func():
 		if touch_fsm != null:
 			touch_fsm.enter_build_placement("atc_fusion_plant", Vector2i(2, 2))
-	))
-	cmd_grid.add_child(_make_touch_button("INF", func():
+	)
+	_add_drawer_cmd_button("INF", func():
 		_enqueue_from_owned_producer("atc_infantry_barracks", "atc_sentinel_squad")
-	))
-	cmd_grid.add_child(_make_touch_button("MBT", func():
+	)
+	_add_drawer_cmd_button("MBT", func():
 		_enqueue_from_owned_producer("atc_war_factory", "atc_vanguard_mbt")
-	))
-	cmd_grid.add_child(_make_touch_button("PAUSE", func():
+	)
+	_add_drawer_cmd_button("PAUSE", func():
 		_pause_owned_producer("atc_infantry_barracks")
-	))
-	cmd_grid.add_child(_make_touch_button("RALLY", func():
+	)
+	_add_drawer_cmd_button("RALLY", func():
 		if sim_bridge != null and camera_controller != null:
 			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
 			if prod_id > 0:
 				sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, 5400, 6600, 0, 0, PackedInt32Array())
-	))
-	cmd_grid.add_child(_make_touch_button("PING", func():
+	)
+	_add_drawer_cmd_button("PING", func():
 		if sim_bridge != null and camera_controller != null:
 			var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
 			var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
 			sim_bridge.call("submit_command", local_player_slot, 25, 0, 0, 0, fx, fy, 0, 0, PackedInt32Array())
-	))
-	cmd_grid.add_child(_make_touch_button("MCR", func():
+	)
+	_add_drawer_cmd_button("MCR", func():
 		if sim_bridge != null:
 			var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_command_mcr")
 			if mcr_id > 0:
 				sim_bridge.call("submit_command", local_player_slot, 15, 0, mcr_id, 0, 0, 0, 0, 0, PackedInt32Array([mcr_id]))
-	))
-	cmd_grid.add_child(_make_touch_button("A-MV", func():
+	)
+	_add_drawer_cmd_button("A-MV", func():
 		if touch_fsm != null:
 			touch_fsm.toggle_attack_move_armed()
-	))
+	)
 
 	# 6. 6-Slice Radial Wheel & Lasso Overlays
 	_radial_overlay = _RadialAndLassoOverlay.new()
@@ -556,17 +632,245 @@ func _build_hud_tree() -> void:
 	_radial_overlay.hud_owner = self
 	_root_ctrl.add_child(_radial_overlay)
 
+func _on_viewport_size_changed() -> void:
+	_apply_language_and_handedness()
+
+func _sync_responsive_layout_if_changed() -> void:
+	if _root_ctrl == null:
+		return
+	var vp_sz := get_viewport().get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return
+	var safe_px := _query_safe_area_insets_px()
+	var insets_canvas := _insets_px_to_canvas(vp_sz, safe_px)
+	var scale := _compute_responsive_ui_scale(vp_sz, insets_canvas.x, insets_canvas.z)
+	var top_overflow := _top_bar != null and _top_bar.size.x > 10.0 and _top_bar.get_combined_minimum_size().x > _top_bar.size.x + 1.0
+	if vp_sz != _last_layout_vp_size or safe_px != _safe_insets_px or absf(scale - _last_target_ui_scale) > 0.01 or top_overflow:
+		_apply_language_and_handedness()
+
+func _query_safe_area_insets_px() -> Vector4i:
+	if _debug_safe_area_override_px.x >= 0:
+		return Vector4i(
+			maxi(0, _debug_safe_area_override_px.x),
+			maxi(0, _debug_safe_area_override_px.y),
+			maxi(0, _debug_safe_area_override_px.z),
+			maxi(0, _debug_safe_area_override_px.w)
+		)
+	if platform_services != null:
+		return platform_services.get_safe_area_insets_px()
+	var safe_rect := DisplayServer.get_display_safe_area()
+	var win_size := DisplayServer.window_get_size()
+	if win_size.x <= 0 or win_size.y <= 0 or safe_rect.size.x <= 0 or safe_rect.size.y <= 0:
+		return Vector4i.ZERO
+	return Vector4i(
+		clampi(safe_rect.position.x, 0, int(float(win_size.x) * 0.25)),
+		clampi(safe_rect.position.y, 0, int(float(win_size.y) * 0.25)),
+		clampi(win_size.x - (safe_rect.position.x + safe_rect.size.x), 0, int(float(win_size.x) * 0.25)),
+		clampi(win_size.y - (safe_rect.position.y + safe_rect.size.y), 0, int(float(win_size.y) * 0.25))
+	)
+
+func _effective_window_size_for_vp(vp_sz: Vector2) -> Vector2:
+	var win_sz := Vector2(DisplayServer.window_get_size())
+	if win_sz.x <= 1.0 or win_sz.y <= 1.0:
+		return vp_sz
+	if absf((win_sz.x / win_sz.y) - (vp_sz.x / vp_sz.y)) > 0.2:
+		return vp_sz
+	return win_sz
+
+func _insets_px_to_canvas(vp_sz: Vector2, safe_px: Vector4i) -> Vector4:
+	var win_sz := _effective_window_size_for_vp(vp_sz)
+	var scale_x := vp_sz.x / maxf(1.0, win_sz.x)
+	var scale_y := vp_sz.y / maxf(1.0, win_sz.y)
+	return Vector4(
+		clampf(float(safe_px.x) * scale_x, 0.0, vp_sz.x * 0.25),
+		clampf(float(safe_px.y) * scale_y, 0.0, vp_sz.y * 0.25),
+		clampf(float(safe_px.z) * scale_x, 0.0, vp_sz.x * 0.25),
+		clampf(float(safe_px.w) * scale_y, 0.0, vp_sz.y * 0.25)
+	)
+
+func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r: float = 0.0) -> float:
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return 1.0
+	var win_sz := _effective_window_size_for_vp(vp_sz)
+	var dpi := _debug_dpi_override if _debug_dpi_override > 0.0 else float(DisplayServer.screen_get_dpi())
+	var is_mobile := (
+		(_debug_mobile_override == 1)
+		or (_debug_mobile_override < 0 and (OS.has_feature("android") or OS.has_feature("mobile")))
+	)
+	if dpi <= 1.0:
+		dpi = 320.0 if is_mobile else 96.0
+
+	var canvas_per_dp := (vp_sz.y / win_sz.y) * (dpi / 160.0)
+	var aspect := vp_sz.x / vp_sz.y
+	var ui_s := 1.0
+	if is_mobile or dpi >= 180.0:
+		ui_s = clampf(canvas_per_dp * 0.72, 1.45, 1.82)
+		if aspect >= 1.95:
+			ui_s = maxf(ui_s, 1.68)
+	elif aspect >= 1.95 and win_sz.y <= 1200.0 and dpi >= 130.0:
+		ui_s = 1.55
+	ui_s = clampf(ui_s, 1.0, 1.82)
+
+	# Keep combined visible HUD + alert banner coverage strictly <= 0.255 (well under <= 0.28 cap).
+	var vp_area := maxf(1.0, vp_sz.x * vp_sz.y)
+	var top_w := maxf(100.0, vp_sz.x - inset_l - inset_r)
+	for _attempt in range(6):
+		var pad_px := roundf(6.0 * lerpf(1.0, ui_s, 0.50))
+		var est_top_h := maxf(
+			roundf(60.0 * lerpf(1.0, ui_s, 0.55)),
+			roundf(48.0 * lerpf(1.0, ui_s, 0.65)) + pad_px * 2.0 + 4.0
+		)
+		var est_mm := roundf(216.0 * lerpf(1.0, ui_s, 0.50)) + pad_px * 2.0
+		var est_pill_w := roundf(386.0 * lerpf(1.0, ui_s, 0.85))
+		var est_pill_h := maxf(
+			roundf(60.0 * lerpf(1.0, ui_s, 0.72)),
+			roundf(48.0 * lerpf(1.0, ui_s, 0.75)) + pad_px * 2.0 + 4.0
+		)
+		var est_drw_w := roundf(384.0 * lerpf(1.0, ui_s, 0.78))
+		var est_drw_h := roundf(216.0 * lerpf(1.0, ui_s, 0.68))
+		var est_banner := (0.36 * vp_sz.x) * roundf(38.0 * lerpf(1.0, ui_s, 0.52))
+		var est_ratio := (top_w * est_top_h + est_mm * est_mm + est_pill_w * est_pill_h + est_drw_w * est_drw_h + est_banner) / vp_area
+		if est_ratio <= 0.255 or ui_s <= 1.01:
+			break
+		ui_s = maxf(1.0, ui_s * 0.90)
+	return ui_s
+
+func _apply_scaled_theme_metrics(ui_s: float, top_sep_scale: float = 1.0) -> void:
+	var top_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.92)))
+	var drawer_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.80)))
+	var btn_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.88)))
+	var top_btn_sz := roundf(48.0 * lerpf(1.0, ui_s, 0.65))
+	var pill_btn_sz := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.85)), roundf(48.0 * lerpf(1.0, ui_s, 0.75)))
+	var drawer_btn_min := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.75)), roundf(48.0 * lerpf(1.0, ui_s, 0.68)))
+	var pad_px := int(round(6.0 * lerpf(1.0, ui_s, 0.50)))
+
+	if _panel_style != null:
+		_panel_style.set_content_margin_all(pad_px)
+	if _top_row != null:
+		_top_row.add_theme_constant_override("separation", maxi(4, int(round(12.0 * lerpf(1.0, ui_s, 0.60) * top_sep_scale))))
+	if _pill_row != null:
+		_pill_row.add_theme_constant_override("separation", int(round(6.0 * lerpf(1.0, ui_s, 0.55))))
+	if _drawer_col != null:
+		_drawer_col.add_theme_constant_override("separation", int(round(6.0 * lerpf(1.0, ui_s, 0.50))))
+	if _cmd_grid != null:
+		var g_sep := int(round(6.0 * lerpf(1.0, ui_s, 0.55)))
+		_cmd_grid.add_theme_constant_override("h_separation", g_sep)
+		_cmd_grid.add_theme_constant_override("v_separation", g_sep)
+
+	for lbl in _top_labels:
+		lbl.add_theme_font_size_override("font_size", top_font_px)
+	for dl in _drawer_labels:
+		dl.add_theme_font_size_override("font_size", drawer_font_px)
+	for tb in _top_buttons:
+		tb.custom_minimum_size = Vector2(top_btn_sz, top_btn_sz)
+		tb.add_theme_font_size_override("font_size", btn_font_px)
+	for pb in _pill_buttons:
+		pb.custom_minimum_size = pill_btn_sz
+		pb.add_theme_font_size_override("font_size", btn_font_px)
+	for db in _drawer_buttons:
+		db.custom_minimum_size = drawer_btn_min
+		db.add_theme_font_size_override("font_size", btn_font_px)
+
+	var mm_inner := roundf(216.0 * lerpf(1.0, ui_s, 0.50))
+	var mm_outer := mm_inner + float(pad_px * 2)
+	if _minimap_wrap != null:
+		_minimap_wrap.custom_minimum_size = Vector2(mm_inner, mm_inner)
+	_minimap_panel.custom_minimum_size = Vector2(mm_outer, mm_outer)
+
+	var target_drawer_w := roundf(380.0 * lerpf(1.0, ui_s, 0.78))
+	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
+	_context_drawer.custom_minimum_size = Vector2(target_drawer_w, target_drawer_h)
+
 func _apply_language_and_handedness() -> void:
 	if _root_ctrl == null:
 		return
+	var vp_sz := get_viewport().get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		vp_sz = Vector2(1920.0, 1080.0)
+	_last_layout_vp_size = vp_sz
+
+	_safe_insets_px = _query_safe_area_insets_px()
+	var insets_c := _insets_px_to_canvas(vp_sz, _safe_insets_px)
+	var inset_l := insets_c.x
+	var inset_t := insets_c.y
+	var inset_r := insets_c.z
+	var inset_b := insets_c.w
+	_safe_insets_canvas = insets_c
+
+	var ui_s := _compute_responsive_ui_scale(vp_sz, inset_l, inset_r)
+	_last_target_ui_scale = ui_s
+	_ui_scale = ui_s
+
+	# Keep outer anchored PanelContainers strictly LTR so Godot never mirrors anchors/cutout insets on RTL;
+	# apply RTL solely to the inner layout containers so reading order flips without breaking LH/RH or cutouts!
 	var dir := Control.LAYOUT_DIRECTION_RTL if is_arabic_rtl else Control.LAYOUT_DIRECTION_LTR
-	_top_bar.layout_direction = dir
-	_context_drawer.layout_direction = dir
-	_left_pill_bar.layout_direction = dir
+	_top_bar.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	_banner_panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	_minimap_panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	_left_pill_bar.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	_context_drawer.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	if _top_row != null:
+		_top_row.layout_direction = dir
+	if _pill_row != null:
+		_pill_row.layout_direction = dir
+	if _drawer_col != null:
+		_drawer_col.layout_direction = dir
+	if _cmd_grid != null:
+		_cmd_grid.layout_direction = dir
+	if _lbl_banner != null:
+		_lbl_banner.layout_direction = dir
+
 	_btn_lang.text = "AR" if is_arabic_rtl else "EN"
 	_btn_hand.text = "LH" if is_left_handed else "RH"
 	var tr: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
 	_btn_drawer_toggle.text = tr["drawer_close"] if drawer_expanded else tr["drawer_open"]
+
+	_apply_scaled_theme_metrics(ui_s)
+	var available_top_w := maxf(320.0, vp_sz.x - inset_l - inset_r)
+	if _top_bar.get_combined_minimum_size().x > available_top_w:
+		_apply_scaled_theme_metrics(ui_s, 0.5)
+		if _top_bar.get_combined_minimum_size().x > available_top_w and ui_s > 1.0:
+			var fit_s := maxf(1.0, ui_s * (available_top_w / maxf(1.0, _top_bar.get_combined_minimum_size().x)))
+			_apply_scaled_theme_metrics(fit_s, 0.5)
+			ui_s = fit_s
+			_ui_scale = ui_s
+
+	var pad_px := int(round(6.0 * lerpf(1.0, ui_s, 0.50)))
+	var mm_inner := roundf(216.0 * lerpf(1.0, ui_s, 0.50))
+	var mm_outer := mm_inner + float(pad_px * 2)
+	var target_drawer_w := roundf(380.0 * lerpf(1.0, ui_s, 0.78))
+	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
+
+	var top_bar_h := maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.55)), _top_bar.get_combined_minimum_size().y)
+	_top_bar.offset_left = inset_l
+	_top_bar.offset_right = -inset_r
+	_top_bar.offset_top = inset_t
+	_top_bar.offset_bottom = inset_t + top_bar_h
+
+	var banner_h := maxf(roundf(38.0 * lerpf(1.0, ui_s, 0.52)), _banner_panel.get_combined_minimum_size().y)
+	_banner_panel.offset_top = inset_t + top_bar_h + 6.0
+	_banner_panel.offset_bottom = inset_t + top_bar_h + 6.0 + banner_h
+
+	var margin_x := roundf(10.0 * lerpf(1.0, ui_s, 0.30))
+	var margin_top := roundf(8.0 * lerpf(1.0, ui_s, 0.30))
+	var margin_bottom := roundf(8.0 * lerpf(1.0, ui_s, 0.30))
+
+	var mm_sz := Vector2(
+		maxf(mm_outer, _minimap_panel.get_combined_minimum_size().x),
+		maxf(mm_outer, _minimap_panel.get_combined_minimum_size().y)
+	)
+	var pill_min := _left_pill_bar.get_combined_minimum_size()
+	var pill_sz := Vector2(
+		maxf(roundf(386.0 * lerpf(1.0, ui_s, 0.85)), pill_min.x),
+		maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.72)), pill_min.y)
+	)
+	var drawer_min := _context_drawer.get_combined_minimum_size()
+	var drawer_sz := Vector2(
+		maxf(target_drawer_w + 4.0, drawer_min.x),
+		maxf(target_drawer_h + 4.0, drawer_min.y)
+	)
+
+	var top_anchor_y := inset_t + top_bar_h + margin_top
 
 	# Decoupled Handedness anchoring (`Right-Handed`: Minimap Top-Left, Pills Bottom-Left, Drawer Bottom-Right)
 	if not is_left_handed:
@@ -574,55 +878,58 @@ func _apply_language_and_handedness() -> void:
 		_minimap_panel.anchor_right = 0.0
 		_minimap_panel.anchor_top = 0.0
 		_minimap_panel.anchor_bottom = 0.0
-		_minimap_panel.offset_left = 10.0
-		_minimap_panel.offset_top = 68.0
-		_minimap_panel.offset_right = 238.0
-		_minimap_panel.offset_bottom = 296.0
+		_minimap_panel.offset_left = margin_x + inset_l
+		_minimap_panel.offset_top = top_anchor_y
+		_minimap_panel.offset_right = margin_x + inset_l + mm_sz.x
+		_minimap_panel.offset_bottom = top_anchor_y + mm_sz.y
 
 		_left_pill_bar.anchor_left = 0.0
 		_left_pill_bar.anchor_right = 0.0
 		_left_pill_bar.anchor_top = 1.0
 		_left_pill_bar.anchor_bottom = 1.0
-		_left_pill_bar.offset_left = 10.0
-		_left_pill_bar.offset_top = -68.0
-		_left_pill_bar.offset_right = 396.0
-		_left_pill_bar.offset_bottom = -8.0
+		_left_pill_bar.offset_left = margin_x + inset_l
+		_left_pill_bar.offset_top = -margin_bottom - inset_b - pill_sz.y
+		_left_pill_bar.offset_right = margin_x + inset_l + pill_sz.x
+		_left_pill_bar.offset_bottom = -margin_bottom - inset_b
 
 		_context_drawer.anchor_left = 1.0
 		_context_drawer.anchor_right = 1.0
 		_context_drawer.anchor_top = 1.0
 		_context_drawer.anchor_bottom = 1.0
-		_context_drawer.offset_left = -394.0
-		_context_drawer.offset_top = -224.0
-		_context_drawer.offset_right = -10.0
-		_context_drawer.offset_bottom = -8.0
+		_context_drawer.offset_left = -margin_x - inset_r - drawer_sz.x
+		_context_drawer.offset_top = -margin_bottom - inset_b - drawer_sz.y
+		_context_drawer.offset_right = -margin_x - inset_r
+		_context_drawer.offset_bottom = -margin_bottom - inset_b
 	else:
 		_minimap_panel.anchor_left = 1.0
 		_minimap_panel.anchor_right = 1.0
 		_minimap_panel.anchor_top = 0.0
 		_minimap_panel.anchor_bottom = 0.0
-		_minimap_panel.offset_left = -238.0
-		_minimap_panel.offset_top = 68.0
-		_minimap_panel.offset_right = -10.0
-		_minimap_panel.offset_bottom = 296.0
+		_minimap_panel.offset_left = -margin_x - inset_r - mm_sz.x
+		_minimap_panel.offset_top = top_anchor_y
+		_minimap_panel.offset_right = -margin_x - inset_r
+		_minimap_panel.offset_bottom = top_anchor_y + mm_sz.y
 
 		_left_pill_bar.anchor_left = 1.0
 		_left_pill_bar.anchor_right = 1.0
 		_left_pill_bar.anchor_top = 1.0
 		_left_pill_bar.anchor_bottom = 1.0
-		_left_pill_bar.offset_left = -396.0
-		_left_pill_bar.offset_top = -68.0
-		_left_pill_bar.offset_right = -10.0
-		_left_pill_bar.offset_bottom = -8.0
+		_left_pill_bar.offset_left = -margin_x - inset_r - pill_sz.x
+		_left_pill_bar.offset_top = -margin_bottom - inset_b - pill_sz.y
+		_left_pill_bar.offset_right = -margin_x - inset_r
+		_left_pill_bar.offset_bottom = -margin_bottom - inset_b
 
 		_context_drawer.anchor_left = 0.0
 		_context_drawer.anchor_right = 0.0
 		_context_drawer.anchor_top = 1.0
 		_context_drawer.anchor_bottom = 1.0
-		_context_drawer.offset_left = 10.0
-		_context_drawer.offset_top = -224.0
-		_context_drawer.offset_right = 394.0
-		_context_drawer.offset_bottom = -8.0
+		_context_drawer.offset_left = margin_x + inset_l
+		_context_drawer.offset_top = -margin_bottom - inset_b - drawer_sz.y
+		_context_drawer.offset_right = margin_x + inset_l + drawer_sz.x
+		_context_drawer.offset_bottom = -margin_bottom - inset_b
+
+	if _minimap_frustum_overlay != null:
+		_minimap_frustum_overlay.queue_redraw()
 
 func _enqueue_from_owned_producer(producer_proto: String, unit_proto: String) -> void:
 	if sim_bridge == null:
@@ -683,6 +990,13 @@ func _on_camera_snap_changed(snap_index: int, _az_cdeg: int) -> void:
 	if _btn_compass != null:
 		const COMPASS_LABELS := ["N", "E", "S", "W"]
 		_btn_compass.text = COMPASS_LABELS[snap_index & 3]
+
+func _add_drawer_cmd_button(label_text: String, on_pressed: Callable) -> void:
+	var c_btn := _make_touch_button(label_text, on_pressed)
+	c_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cmd_grid.add_child(c_btn)
+	_drawer_buttons.append(c_btn)
 
 static func _make_status_label(text: String, col: Color) -> Label:
 	var lbl := Label.new()

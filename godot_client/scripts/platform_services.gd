@@ -245,31 +245,72 @@ func request_play_integrity_token(nonce: String) -> void:
 		# unless built with opt-in `dev_mock_attestation` feature).
 		integrity_token_ready.emit("DEV_MOCK_NONCE:" + clean_nonce)
 
+func get_safe_area_insets_px() -> Vector4i:
+	var ds := _query_display_server_safe_area_px()
+	var pl_left := 0
+	var pl_top := 0
+	var pl_right := 0
+	var pl_bottom := 0
+	if _using_native_plugin and _android_plugin != null:
+		if _android_plugin.has_method("getSafeAreaInsets"):
+			var raw_arr: Variant = _android_plugin.call("getSafeAreaInsets")
+			if raw_arr is PackedInt32Array or raw_arr is Array:
+				if raw_arr.size() >= 4:
+					pl_left = maxi(0, int(raw_arr[0]))
+					pl_top = maxi(0, int(raw_arr[1]))
+					pl_right = maxi(0, int(raw_arr[2]))
+					pl_bottom = maxi(0, int(raw_arr[3]))
+		elif _android_plugin.has_method("getDeviceTierHints"):
+			var raw_dict: Variant = _android_plugin.call("getDeviceTierHints")
+			if typeof(raw_dict) == TYPE_DICTIONARY:
+				pl_left = maxi(0, int(raw_dict.get("safe_area_left", 0)))
+				pl_top = maxi(0, int(raw_dict.get("safe_area_top", 0)))
+				pl_right = maxi(0, int(raw_dict.get("safe_area_right", 0)))
+				pl_bottom = maxi(0, int(raw_dict.get("safe_area_bottom", 0)))
+	return Vector4i(
+		maxi(ds.x, pl_left),
+		maxi(ds.y, pl_top),
+		maxi(ds.z, pl_right),
+		maxi(ds.w, pl_bottom)
+	)
+
+func _query_display_server_safe_area_px() -> Vector4i:
+	var safe_rect := DisplayServer.get_display_safe_area()
+	var win_size := DisplayServer.window_get_size()
+	if win_size.x <= 0 or win_size.y <= 0 or safe_rect.size.x <= 0 or safe_rect.size.y <= 0:
+		return Vector4i.ZERO
+	return Vector4i(
+		clampi(safe_rect.position.x, 0, int(float(win_size.x) * 0.25)),
+		clampi(safe_rect.position.y, 0, int(float(win_size.y) * 0.25)),
+		clampi(win_size.x - (safe_rect.position.x + safe_rect.size.x), 0, int(float(win_size.x) * 0.25)),
+		clampi(win_size.y - (safe_rect.position.y + safe_rect.size.y), 0, int(float(win_size.y) * 0.25))
+	)
+
 func get_device_tier_hints() -> Dictionary:
 	var renderer := get_active_renderer_backend()
+	var ds := _query_display_server_safe_area_px()
+
 	if _using_native_plugin and _android_plugin != null and _android_plugin.has_method("getDeviceTierHints"):
 		var raw: Variant = _android_plugin.call("getDeviceTierHints")
 		if typeof(raw) == TYPE_DICTIONARY:
 			var hints: Dictionary = raw.duplicate()
+			hints["safe_area_left"] = maxi(int(hints.get("safe_area_left", 0)), ds.x)
+			hints["safe_area_top"] = maxi(int(hints.get("safe_area_top", 0)), ds.y)
+			hints["safe_area_right"] = maxi(int(hints.get("safe_area_right", 0)), ds.z)
+			hints["safe_area_bottom"] = maxi(int(hints.get("safe_area_bottom", 0)), ds.w)
 			hints["renderer_backend"] = renderer
 			hints["native_plugin"] = true
 			return hints
 
-	var safe_rect := DisplayServer.get_display_safe_area()
-	var win_size := DisplayServer.window_get_size()
-	var safe_left := maxi(0, safe_rect.position.x)
-	var safe_top := maxi(0, safe_rect.position.y)
-	var safe_right := maxi(0, win_size.x - (safe_rect.position.x + safe_rect.size.x))
-	var safe_bottom := maxi(0, win_size.y - (safe_rect.position.y + safe_rect.size.y))
 	return {
 		"total_ram_mb": 4096,
 		"cpu_cores": OS.get_processor_count(),
 		"vulkan_api_version": 0x00401000 if renderer == "vulkan_mobile" else 0,
 		"sdk_int": 0,
-		"safe_area_left": safe_left,
-		"safe_area_top": safe_top,
-		"safe_area_right": safe_right,
-		"safe_area_bottom": safe_bottom,
+		"safe_area_left": ds.x,
+		"safe_area_top": ds.y,
+		"safe_area_right": ds.z,
+		"safe_area_bottom": ds.w,
 		"renderer_backend": renderer,
 		"native_plugin": false,
 	}

@@ -93,6 +93,10 @@ func _run_smoke_pipeline() -> void:
 	if int(dev_hints.get("cpu_cores", 0)) <= 0 or int(dev_hints.get("total_ram_mb", 0)) <= 0:
 		_fail("PlatformServices device tier hints invalid: %s" % str(dev_hints))
 		return
+	var safe_vec := platform.get_safe_area_insets_px()
+	if safe_vec.x < 0 or safe_vec.y < 0 or safe_vec.z < 0 or safe_vec.w < 0:
+		_fail("PlatformServices safe_area_insets_px negative: %s" % str(safe_vec))
+		return
 	var nonce_box := {"token": ""}
 	platform.integrity_token_ready.connect(func(tok: String) -> void: nonce_box["token"] = tok, CONNECT_ONE_SHOT)
 	platform.request_play_integrity_token("m04_smoke_nonce_001")
@@ -389,6 +393,399 @@ func _run_smoke_pipeline() -> void:
 	f.store_string(JSON.stringify(receipt, "\t"))
 	f.close()
 
+	# 10. Verify p95 60Hz VSync Governor Recovery, SafeArea Insets, 20:9 HiDPI HUD Scale & HQ Ring
+	# 10a. p95 Governor: drop to 30Hz on 35ms startup spike, then recover via <= 18.0ms 60Hz VSync frames
+	hud.p95_frame_ms = 16.67
+	hud.governor_fps_cap = 60
+	for _i in range(120):
+		hud.hud_frame_count += 1
+		hud._update_p95_governor(35.0)
+	if hud.get_governor_fps_cap() != 30:
+		_fail("HUD p95 governor failed to drop to 30Hz under 35ms frame time (got %d)" % hud.get_governor_fps_cap())
+		return
+	for _i in range(120):
+		hud.hud_frame_count += 1
+		hud._update_p95_governor(18.5)
+	if hud.get_governor_fps_cap() != 45:
+		_fail("HUD p95 governor failed to step up 30->45Hz at 18.5ms (got %d)" % hud.get_governor_fps_cap())
+		return
+	for _i in range(120):
+		hud.hud_frame_count += 1
+		hud._update_p95_governor(16.67)
+	if hud.get_governor_fps_cap() != 60:
+		_fail("HUD p95 governor stayed stuck below 60Hz at 16.67ms 60Hz VSync (got %d)" % hud.get_governor_fps_cap())
+		return
+
+	# 10b. 20:9 HiDPI Phone Layout + SafeArea Cutout Insets (RH+EN and LH+AR RTL)
+	vp.size = Vector2i(2400, 1080)
+	hud.set_debug_responsive_overrides(Vector4i(120, 16, 40, 24), 400.0, 1)
+	await RenderingServer.frame_post_draw
+	var vp_20_9 := vp.get_visible_rect().size
+	if hud.get_ui_scale() < 1.60:
+		_fail("Expected responsive phone ui_scale >= 1.60 on 2400x1080@400dpi, got %.2f" % hud.get_ui_scale())
+		return
+	if hud._lbl_cash.get_theme_font_size("font_size") < 24:
+		_fail("Expected phone status font_size >= 24, got %d" % hud._lbl_cash.get_theme_font_size("font_size"))
+		return
+	var top_rect := hud._top_bar.get_global_rect()
+	var mm_rect_rh := hud._minimap_panel.get_global_rect()
+	var pill_rect_rh := hud._left_pill_bar.get_global_rect()
+	var drw_rect_rh := hud._context_drawer.get_global_rect()
+	if top_rect.position.x < 119.0 or top_rect.end.x > vp_20_9.x - 39.0 or top_rect.position.y < 15.0:
+		_fail("TopStatusBar violated safe-area cutout insets on 20:9 phone: %s vs vp=%s" % [str(top_rect), str(vp_20_9)])
+		return
+	if mm_rect_rh.position.x < 119.0 or pill_rect_rh.position.x < 119.0 or pill_rect_rh.end.y > vp_20_9.y - 23.0 or drw_rect_rh.end.x > vp_20_9.x - 39.0:
+		_fail("RH panels violated safe-area cutout insets: mm=%s pill=%s drw=%s" % [str(mm_rect_rh), str(pill_rect_rh), str(drw_rect_rh)])
+		return
+	if mm_rect_rh.end.x > vp_20_9.x * 0.5 or pill_rect_rh.end.x > vp_20_9.x * 0.5 or drw_rect_rh.position.x < vp_20_9.x * 0.5:
+		_fail("RH panel side assignment invalid: mm=%s pill=%s drw=%s" % [str(mm_rect_rh), str(pill_rect_rh), str(drw_rect_rh)])
+		return
+	var cov_20_9_rh := hud.measure_hud_coverage_ratio()
+	if cov_20_9_rh > MAX_HUD_COVERAGE_RATIO:
+		_fail("20:9 RH HUD coverage %.3f exceeded <= %.2f cap" % [cov_20_9_rh, MAX_HUD_COVERAGE_RATIO])
+		return
+
+	hud.set_left_handed(true)
+	hud.set_language_rtl(true)
+	await RenderingServer.frame_post_draw
+	var top_rect_lh_ar := hud._top_bar.get_global_rect()
+	var mm_rect_lh := hud._minimap_panel.get_global_rect()
+	var pill_rect_lh := hud._left_pill_bar.get_global_rect()
+	var drw_rect_lh := hud._context_drawer.get_global_rect()
+	if top_rect_lh_ar.position.x < 119.0 or top_rect_lh_ar.end.x > vp_20_9.x - 39.0 or top_rect_lh_ar.position.y < 15.0:
+		_fail("TopStatusBar violated safe-area cutout insets in LH+AR RTL mode: %s vs vp=%s" % [str(top_rect_lh_ar), str(vp_20_9)])
+		return
+	if mm_rect_lh.end.x > vp_20_9.x - 39.0 or pill_rect_lh.end.x > vp_20_9.x - 39.0 or drw_rect_lh.position.x < 119.0 or pill_rect_lh.end.y > vp_20_9.y - 23.0 or drw_rect_lh.end.y > vp_20_9.y - 23.0:
+		_fail("LH+AR panels violated safe-area cutout insets: mm=%s pill=%s drw=%s" % [str(mm_rect_lh), str(pill_rect_lh), str(drw_rect_lh)])
+		return
+	if mm_rect_lh.position.x < vp_20_9.x * 0.5 or pill_rect_lh.position.x < vp_20_9.x * 0.5 or drw_rect_lh.end.x > vp_20_9.x * 0.5:
+		_fail("LH+AR panel handedness decoupled invariant broken (RTL mirrored panels!): mm=%s pill=%s drw=%s" % [str(mm_rect_lh), str(pill_rect_lh), str(drw_rect_lh)])
+		return
+	var cov_20_9_lh := hud.measure_hud_coverage_ratio()
+	if cov_20_9_lh > MAX_HUD_COVERAGE_RATIO:
+		_fail("20:9 LH+AR HUD coverage %.3f exceeded <= %.2f cap" % [cov_20_9_lh, MAX_HUD_COVERAGE_RATIO])
+		return
+
+	# Verify 16:9 mobile (1920x1080 @ 400dpi) has 0 steady-state relayout thrash AND stays <= 0.28 coverage even WITH alert banner
+	vp.size = Vector2i(1920, 1080)
+	hud.set_debug_responsive_overrides(Vector4i(0, 0, 0, 0), 400.0, 1)
+	await RenderingServer.frame_post_draw
+	var cached_scale := hud.get_ui_scale()
+	var sync_insets := hud._insets_px_to_canvas(vp.get_visible_rect().size, hud._query_safe_area_insets_px())
+	var recomputed_scale := hud._compute_responsive_ui_scale(vp.get_visible_rect().size, sync_insets.x, sync_insets.z)
+	if absf(recomputed_scale - hud._last_target_ui_scale) > 0.01:
+		_fail("1920x1080@400dpi steady-state scale drift would thrash relayout: recomputed=%.3f last_target=%.3f (ui_scale=%.3f)" % [
+			recomputed_scale, hud._last_target_ui_scale, cached_scale
+		])
+		return
+	hud.set_debug_responsive_overrides(Vector4i(96, 0, 0, 20), 400.0, 1)
+	await RenderingServer.frame_post_draw
+	var prev_banner_vis := hud._banner_panel.visible
+	hud._banner_panel.visible = true
+	var cov_16_9_mobile := hud.measure_hud_coverage_ratio()
+	hud._banner_panel.visible = prev_banner_vis
+	if cov_16_9_mobile > MAX_HUD_COVERAGE_RATIO:
+		_fail("16:9 HiDPI mobile HUD coverage with banner %.3f exceeded <= %.2f cap" % [cov_16_9_mobile, MAX_HUD_COVERAGE_RATIO])
+		return
+
+	vp.size = Vector2i(2400, 1080)
+	hud.set_debug_responsive_overrides(Vector4i(120, 16, 40, 24), 400.0, 1)
+	await RenderingServer.frame_post_draw
+
+	# 10c. Undamaged HQ (#1 atc_command_hq, HP 4000/4000) selection ring check:
+	#      Ring MUST render cleanly WITHOUT any green/dark HP bar above it (`g_norm >= 0.999`).
+	hud.set_left_handed(false)
+	hud.set_language_rtl(false)
+	var hq_id := int(bridge.call("get_owned_entity_id_by_prototype", 0, "atc_command_hq"))
+	if hq_id <= 0:
+		_fail("Expected owned atc_command_hq entity for undamaged selection ring gate")
+		return
+	var hq_info: Dictionary = bridge.call("get_entity_summary", hq_id)
+	if int(hq_info.get("hp_ratio_bps", 0)) != 10000:
+		_fail("Expected atc_command_hq at full 10000 bps HP before undamaged ring gate, got %s" % str(hq_info))
+		return
+	fsm.set_selection_explicit(PackedInt32Array([hq_id]), hq_id)
+	cam.set_quantized_zoom_preset(1, true)
+	cam.configure_map_bounds(SMOKE_MAP_W, SMOKE_MAP_H, Vector2i(3600, 4200))
+	match_root._sync_camera_culling_to_bridge()
+	bridge.call("step_simulation_ticks", 1)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var hq_img := vp.get_texture().get_image()
+	if hq_img == null or hq_img.is_empty():
+		_fail("Failed to capture undamaged HQ viewport image")
+		return
+	hq_img.convert(Image.FORMAT_RGBA8)
+	var hq_ring_scale := 208.0 * (sqrt(2.0) / 16.0) * 1.18
+	var hq_world := _sim_cm_to_godot_yup(
+		int(hq_info.get("pos_x_cm", 2400)),
+		int(hq_info.get("pos_y_cm", 3000)),
+		int(hq_info.get("pos_z_cm", 0))
+	)
+	var hq_az := cam.get_camera_azimuth_cdeg()
+	var hq_ring_px := _count_selection_ring_pixels(hq_img, cam, hq_world, hq_ring_scale, hq_az)
+	if hq_ring_px < 6:
+		_fail("Undamaged HQ selection ring not visibly rendered (ring_green_px=%d)" % hq_ring_px)
+		return
+	var hq_ground_bar_counts := _count_hp_bar_pixels(hq_img, cam, hq_world, hq_ring_scale, hq_az)
+	var hq_billboard_counts := _count_billboard_hp_bar_pixels(hq_img, cam, hq_world, 7.60, 0.80, 6.79, 3.6, hq_az)
+	if int(hq_ground_bar_counts["bright_fill"]) > 0 or int(hq_ground_bar_counts["dark_track"]) > 0 or int(hq_billboard_counts["bright_fill"]) > 0 or int(hq_billboard_counts["dark_track"]) > 0 or int(hq_billboard_counts["gold_pips"]) > 0:
+		_fail("Undamaged HQ (100%% HP) illegally rendered an HP bar: ground=%s billboard=%s" % [
+			str(hq_ground_bar_counts), str(hq_billboard_counts)
+		])
+		return
+	if user_args.has("--save-phone-preview"):
+		hq_img.save_png(reports_dir.path_join("%s_phone_20_9_hq_preview.png" % backend_key))
+
+	hud.set_left_handed(true)
+	hud.set_language_rtl(true)
+	cam.rotate_snap_90(1)
+	match_root._sync_camera_culling_to_bridge()
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var hq_snap1_img := vp.get_texture().get_image()
+	if hq_snap1_img != null and not hq_snap1_img.is_empty():
+		hq_snap1_img.convert(Image.FORMAT_RGBA8)
+		var snap1_az := cam.get_camera_azimuth_cdeg()
+		var snap1_ground_counts := _count_hp_bar_pixels(hq_snap1_img, cam, hq_world, hq_ring_scale, snap1_az)
+		var snap1_billboard_counts := _count_billboard_hp_bar_pixels(hq_snap1_img, cam, hq_world, 7.60, 0.80, 6.79, 3.6, snap1_az)
+		if int(snap1_ground_counts["bright_fill"]) > 0 or int(snap1_ground_counts["dark_track"]) > 0 or int(snap1_billboard_counts["bright_fill"]) > 0 or int(snap1_billboard_counts["dark_track"]) > 0 or int(snap1_billboard_counts["gold_pips"]) > 0:
+			_fail("Undamaged HQ (100%% HP) illegally rendered an HP bar at snap1: ground=%s billboard=%s" % [
+				str(snap1_ground_counts), str(snap1_billboard_counts)
+			])
+			return
+		if user_args.has("--save-phone-preview"):
+			hq_snap1_img.save_png(reports_dir.path_join("%s_phone_20_9_ar_lh_snap1_preview.png" % backend_key))
+
+	# 10d. Damaged entity selection ring + floating horizontal HP bar check (`g_norm < 0.999`):
+	#      Issue Stop to mbt_id and AttackGround from atc_talon_strike_jet (25% allied HE splash)
+	#      until mbt_id takes genuine simulation damage (`0 < hp_ratio_bps < 10000`), then verify
+	#      BOTH the selection ring AND the horizontal HP bar (filled + dark track/border) render cleanly.
+	hud.set_left_handed(false)
+	hud.set_language_rtl(false)
+	cam.reset_north_up_compass()
+	bridge.call("submit_command", 0, 7, 0, 0, 0, 0, 0, 0, 0, PackedInt32Array([mbt_id, inf_id, rover_id]))
+	bridge.call("step_simulation_ticks", 2)
+	var mbt_dmg_info: Dictionary = bridge.call("get_entity_summary", mbt_id)
+	var bomb_x := int(mbt_dmg_info.get("pos_x_cm", 5100))
+	var bomb_y := int(mbt_dmg_info.get("pos_y_cm", 5400))
+	if jet_id <= 0:
+		_fail("Expected atc_talon_strike_jet to test damaged unit HP bar")
+		return
+	bridge.call("submit_command", 0, 5, 0, 0, 0, bomb_x, bomb_y, 0, 0, PackedInt32Array([jet_id]))
+	var got_damaged := false
+	for _t in range(200):
+		bridge.call("step_simulation_ticks", 1)
+		mbt_dmg_info = bridge.call("get_entity_summary", mbt_id)
+		var bps := int(mbt_dmg_info.get("hp_ratio_bps", 10000))
+		if bps > 0 and bps < 10000:
+			got_damaged = true
+			break
+	if got_damaged and int(mbt_dmg_info.get("hp_ratio_bps", 10000)) > 8800:
+		for _t2 in range(45):
+			bridge.call("step_simulation_ticks", 1)
+			mbt_dmg_info = bridge.call("get_entity_summary", mbt_id)
+			if int(mbt_dmg_info.get("hp_ratio_bps", 10000)) <= 8800:
+				break
+	bridge.call("submit_command", 0, 7, 0, 0, 0, 0, 0, 0, 0, PackedInt32Array([jet_id]))
+	bridge.call("step_simulation_ticks", 2)
+	mbt_dmg_info = bridge.call("get_entity_summary", mbt_id)
+	var final_mbt_bps := int(mbt_dmg_info.get("hp_ratio_bps", 10000))
+	if not got_damaged or final_mbt_bps <= 0 or final_mbt_bps >= 10000:
+		_fail("Failed to damage atc_vanguard_mbt via Strike Jet AttackGround splash (hp_ratio_bps=%d)" % final_mbt_bps)
+		return
+
+	fsm.set_selection_explicit(PackedInt32Array([mbt_id]), mbt_id)
+	cam.set_quantized_zoom_preset(0, true)
+	cam.configure_map_bounds(
+		SMOKE_MAP_W,
+		SMOKE_MAP_H,
+		Vector2i(int(mbt_dmg_info.get("pos_x_cm", bomb_x)), int(mbt_dmg_info.get("pos_y_cm", bomb_y)))
+	)
+	match_root._sync_camera_culling_to_bridge()
+	bridge.call("step_simulation_ticks", 1)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var dmg_img := vp.get_texture().get_image()
+	if dmg_img == null or dmg_img.is_empty():
+		_fail("Failed to capture damaged unit viewport image")
+		return
+	dmg_img.convert(Image.FORMAT_RGBA8)
+	var mbt_dmg_world := _sim_cm_to_godot_yup(
+		int(mbt_dmg_info.get("pos_x_cm", bomb_x)),
+		int(mbt_dmg_info.get("pos_y_cm", bomb_y)),
+		int(mbt_dmg_info.get("pos_z_cm", 0))
+	)
+	var mbt_ring_scale := 3.45
+	var mbt_az := cam.get_camera_azimuth_cdeg()
+	var mbt_ring_px := _count_selection_ring_pixels(dmg_img, cam, mbt_dmg_world, mbt_ring_scale, mbt_az)
+	if mbt_ring_px < 4:
+		_fail("Damaged unit selection ring not visibly rendered (ring_green_px=%d)" % mbt_ring_px)
+		return
+	var mbt_bar_counts := _count_billboard_hp_bar_pixels(dmg_img, cam, mbt_dmg_world, 3.4, 0.68, 2.49, 2.2, mbt_az)
+	if user_args.has("--save-phone-preview"):
+		dmg_img.save_png(reports_dir.path_join("%s_phone_20_9_damaged_unit_preview.png" % backend_key))
+	if int(mbt_bar_counts["bright_fill"]) < 6 or int(mbt_bar_counts["dark_track"]) < 1:
+		_fail("Damaged unit (hp_ratio_bps=%d) missing expected floating HP bar fill+track above ring: %s" % [
+			final_mbt_bps, str(mbt_bar_counts)
+		])
+		return
+
+	# 10e. Damaged 4x4 Structure (#1 atc_command_hq) selection ring + floating HP bar check:
+	var hq_x := int(hq_info.get("pos_x_cm", 2400))
+	var hq_y := int(hq_info.get("pos_y_cm", 3000))
+	bridge.call("submit_command", 0, 5, 0, 0, 0, hq_x, hq_y, 0, 0, PackedInt32Array([jet_id]))
+	var hq_damaged := false
+	for _thq in range(360):
+		bridge.call("step_simulation_ticks", 1)
+		hq_info = bridge.call("get_entity_summary", hq_id)
+		var hq_bps := int(hq_info.get("hp_ratio_bps", 10000))
+		if hq_bps > 0 and hq_bps < 10000:
+			hq_damaged = true
+			break
+	bridge.call("submit_command", 0, 7, 0, 0, 0, 0, 0, 0, 0, PackedInt32Array([jet_id]))
+	bridge.call("step_simulation_ticks", 2)
+	hq_info = bridge.call("get_entity_summary", hq_id)
+	var final_hq_bps := int(hq_info.get("hp_ratio_bps", 10000))
+	if not hq_damaged or final_hq_bps <= 0 or final_hq_bps >= 10000:
+		_fail("Failed to damage atc_command_hq via Strike Jet AttackGround splash (hp_ratio_bps=%d)" % final_hq_bps)
+		return
+	fsm.set_selection_explicit(PackedInt32Array([hq_id]), hq_id)
+	cam.set_quantized_zoom_preset(1, true)
+	cam.configure_map_bounds(SMOKE_MAP_W, SMOKE_MAP_H, Vector2i(hq_x + 600, hq_y + 600))
+	match_root._sync_camera_culling_to_bridge()
+	bridge.call("step_simulation_ticks", 1)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var dmg_hq_img := vp.get_texture().get_image()
+	if dmg_hq_img == null or dmg_hq_img.is_empty():
+		_fail("Failed to capture damaged HQ viewport image")
+		return
+	dmg_hq_img.convert(Image.FORMAT_RGBA8)
+	var dmg_hq_az := cam.get_camera_azimuth_cdeg()
+	var dmg_hq_ring_px := _count_selection_ring_pixels(dmg_hq_img, cam, hq_world, hq_ring_scale, dmg_hq_az)
+	if dmg_hq_ring_px < 6:
+		_fail("Damaged HQ selection ring not visibly rendered (ring_green_px=%d)" % dmg_hq_ring_px)
+		return
+	var dmg_hq_bar := _count_billboard_hp_bar_pixels(dmg_hq_img, cam, hq_world, 7.60, 0.80, 6.79, 3.6, dmg_hq_az)
+	if user_args.has("--save-phone-preview"):
+		dmg_hq_img.save_png(reports_dir.path_join("%s_phone_20_9_damaged_hq_preview.png" % backend_key))
+	if int(dmg_hq_bar["bright_fill"]) < 8 or int(dmg_hq_bar["dark_track"]) < 1:
+		_fail("Damaged HQ (hp_ratio_bps=%d) missing expected floating HP bar above building: %s" % [
+			final_hq_bps, str(dmg_hq_bar)
+		])
+		return
+
+	# 10f. Elevated Tier-1 Plateau selection ring check (`pos_z_cm >= 250`, `world_pos.y + 0.04`):
+	bridge.call("submit_command", 0, 1, 0, 0, 0, 9600, 8450, 0, 0, PackedInt32Array([rover_id]))
+	bridge.call("step_simulation_ticks", 75)
+	bridge.call("submit_command", 0, 1, 0, 0, 0, 9600, 9600, 0, 0, PackedInt32Array([rover_id]))
+	var on_plateau := false
+	var rover_info: Dictionary = {}
+	for _tp in range(120):
+		bridge.call("step_simulation_ticks", 1)
+		rover_info = bridge.call("get_entity_summary", rover_id)
+		if int(rover_info.get("pos_z_cm", 0)) >= 250 and int(rover_info.get("pos_y_cm", 0)) >= 9300:
+			on_plateau = true
+			break
+	if not on_plateau:
+		_fail("atc_hound_ew_rover failed to climb Tier-1 plateau for elevation ring gate: %s" % str(rover_info))
+		return
+	fsm.set_selection_explicit(PackedInt32Array([rover_id]), rover_id)
+	cam.set_quantized_zoom_preset(1, true)
+	cam.configure_map_bounds(
+		SMOKE_MAP_W,
+		SMOKE_MAP_H,
+		Vector2i(int(rover_info.get("pos_x_cm", 9600)), int(rover_info.get("pos_y_cm", 9600)))
+	)
+	match_root._sync_camera_culling_to_bridge()
+	bridge.call("step_simulation_ticks", 1)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var plat_img := vp.get_texture().get_image()
+	if plat_img == null or plat_img.is_empty():
+		_fail("Failed to capture plateau unit viewport image")
+		return
+	plat_img.convert(Image.FORMAT_RGBA8)
+	var rover_plat_world := _sim_cm_to_godot_yup(
+		int(rover_info.get("pos_x_cm", 9600)),
+		int(rover_info.get("pos_y_cm", 9600)),
+		int(rover_info.get("pos_z_cm", 300))
+	)
+	var plat_ring_px := _count_selection_ring_pixels(plat_img, cam, rover_plat_world, 3.45, cam.get_camera_azimuth_cdeg())
+	if plat_ring_px < 6:
+		_fail("Plateau unit (pos_z_cm=%d) selection ring clipped/occluded by plateau (ring_green_px=%d)" % [
+			int(rover_info.get("pos_z_cm", 0)), plat_ring_px
+		])
+		return
+
+	# 10g. Full-HP Veteran Unit (`veterancy_rank >= 1`, `hp_ratio_bps == 10000`) check:
+	#      Move rover_id north of vid_reactor_core ($600 >= $550, 0 weapons, out of enemy combat range),
+	#      destroy vid_reactor_core to earn genuine V1 promotion at 100% HP, and verify gold veterancy
+	#      pips render cleanly centered with ZERO green/red HP bar fill pixels!
+	bridge.call("submit_command", 0, 1, 0, 0, 0, 14700, 12900, 0, 0, PackedInt32Array([rover_id]))
+	for _tm in range(180):
+		bridge.call("step_simulation_ticks", 1)
+		rover_info = bridge.call("get_entity_summary", rover_id)
+		var dx := int(rover_info.get("pos_x_cm", 0)) - 14700
+		var dy := int(rover_info.get("pos_y_cm", 0)) - 12900
+		if dx * dx + dy * dy <= 700 * 700:
+			break
+	var vid_pwr_id := int(bridge.call("get_owned_entity_id_by_prototype", 1, "vid_reactor_core"))
+	if vid_pwr_id <= 0:
+		_fail("Expected vid_reactor_core visible to promote veteran rover_id")
+		return
+	bridge.call("submit_command", 0, 3, 0, 0, vid_pwr_id, 0, 0, 0, 0, PackedInt32Array([rover_id]))
+	var promoted_vet := false
+	for _tv in range(900):
+		bridge.call("step_simulation_ticks", 1)
+		rover_info = bridge.call("get_entity_summary", rover_id)
+		if int(rover_info.get("veterancy_rank", 0)) >= 1:
+			promoted_vet = true
+			break
+	rover_info = bridge.call("get_entity_summary", rover_id)
+	if not promoted_vet or int(rover_info.get("hp_ratio_bps", 0)) != 10000:
+		_fail("Failed to promote full-HP veteran rover_id cleanly: %s" % str(rover_info))
+		return
+	fsm.set_selection_explicit(PackedInt32Array([rover_id]), rover_id)
+	cam.set_quantized_zoom_preset(0, true)
+	cam.configure_map_bounds(
+		SMOKE_MAP_W,
+		SMOKE_MAP_H,
+		Vector2i(int(rover_info.get("pos_x_cm", 14700)), int(rover_info.get("pos_y_cm", 12900)))
+	)
+	match_root._sync_camera_culling_to_bridge()
+	bridge.call("step_simulation_ticks", 1)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var vet_img := vp.get_texture().get_image()
+	if vet_img == null or vet_img.is_empty():
+		_fail("Failed to capture full-HP veteran unit viewport image")
+		return
+	vet_img.convert(Image.FORMAT_RGBA8)
+	var vet_world := _sim_cm_to_godot_yup(
+		int(rover_info.get("pos_x_cm", 14700)),
+		int(rover_info.get("pos_y_cm", 12900)),
+		int(rover_info.get("pos_z_cm", 0))
+	)
+	var vet_az := cam.get_camera_azimuth_cdeg()
+	var vet_ring_px := _count_selection_ring_pixels(vet_img, cam, vet_world, 3.45, vet_az)
+	var vet_bar_counts := _count_billboard_hp_bar_pixels(vet_img, cam, vet_world, 3.4, 0.68, 2.05, 2.2, vet_az)
+	var vet_outer_hp_counts := _count_billboard_hp_bar_pixels(
+		vet_img, cam, vet_world, 3.4, 0.68, 2.05, 2.2, vet_az,
+		[0.12, 0.24, 0.34, 0.66, 0.76, 0.88]
+	)
+	if user_args.has("--save-phone-preview"):
+		vet_img.save_png(reports_dir.path_join("%s_phone_20_9_veteran_fullhp_preview.png" % backend_key))
+	if vet_ring_px < 4:
+		_fail("Full-HP veteran unit missing selection ring (ring_green_px=%d)" % vet_ring_px)
+		return
+	if int(vet_bar_counts["gold_pips"]) < 4 or int(vet_bar_counts["bright_fill"]) > 0 or int(vet_outer_hp_counts["dark_track"]) > 0:
+		_fail("Full-HP veteran unit (V%d, 100%% HP) failed clean gold-pips-only gate: all=%s outer=%s" % [
+			int(rover_info.get("veterancy_rank", 0)), str(vet_bar_counts), str(vet_outer_hp_counts)
+		])
+		return
+
 	print("[SMOKE_PASS] backend=%s tick=%d frames=%d sha256=%s draw_calls=%d vram_mib=%.2f hud_cov=%.3f mm_uploads=%d parity=%s" % [
 		backend_key,
 		final_tick,
@@ -512,4 +909,174 @@ static func _compute_visual_parity(img_a: Image, img_b: Image) -> Dictionary:
 	return {
 		"mae": snappedf(mae, 0.0001),
 		"block_8x8_corr": snappedf(corr, 0.0001),
+	}
+
+static func _sim_cm_to_godot_yup(x_cm: int, y_cm: int, z_cm: int) -> Vector3:
+	return Vector3(
+		float(x_cm) * 0.01,
+		float(z_cm) * 0.01 * 0.8164966,
+		float(y_cm) * 0.01
+	)
+
+static func _project_ring_uv_px(
+	cam: IronHorizonCameraController,
+	world_pos: Vector3,
+	ring_scale: float,
+	az_cdeg: int,
+	u: float,
+	v: float
+) -> Vector2:
+	var az_rad := float(az_cdeg) * (PI / 18000.0)
+	var sin_a := sin(az_rad)
+	var cos_a := cos(az_rad)
+	var right := Vector3(cos_a * ring_scale, 0.0, -sin_a * ring_scale)
+	var back := Vector3(sin_a * ring_scale, 0.0, cos_a * ring_scale)
+	var pt := world_pos + Vector3(0.0, 0.07, 0.0) + right * (u - 0.5) + back * (v - 0.5)
+	return cam.camera_3d.unproject_position(pt)
+
+static func _count_selection_ring_pixels(
+	img: Image,
+	cam: IronHorizonCameraController,
+	world_pos: Vector3,
+	ring_scale: float,
+	az_cdeg: int
+) -> int:
+	var samples := [
+		Vector2(0.50, 0.865),
+		Vector2(0.135, 0.50),
+		Vector2(0.865, 0.50),
+	]
+	var count := 0
+	var w := img.get_width()
+	var h := img.get_height()
+	for uv in samples:
+		var px := _project_ring_uv_px(cam, world_pos, ring_scale, az_cdeg, uv.x, uv.y)
+		var cx := int(round(px.x))
+		var cy := int(round(px.y))
+		for dy in range(-3, 4):
+			for dx in range(-3, 4):
+				var sx := cx + dx
+				var sy := cy + dy
+				if sx < 0 or sy < 0 or sx >= w or sy >= h:
+					continue
+				var c := img.get_pixel(sx, sy)
+				if c.g >= 0.78 and (c.g - c.r) >= 0.25:
+					count += 1
+	return count
+
+static func _count_hp_bar_pixels(
+	img: Image,
+	cam: IronHorizonCameraController,
+	world_pos: Vector3,
+	ring_scale: float,
+	az_cdeg: int
+) -> Dictionary:
+	var bright_fill := 0
+	var dark_track := 0
+	var w := img.get_width()
+	var h := img.get_height()
+	var visited := {}
+	for v in [0.025, 0.045, 0.065]:
+		for u in [0.22, 0.30, 0.38, 0.47, 0.56, 0.65, 0.73]:
+			var px := _project_ring_uv_px(cam, world_pos, ring_scale, az_cdeg, u, v)
+			var cx := int(round(px.x))
+			var cy := int(round(px.y))
+			for dy in range(-2, 3):
+				for dx in range(-2, 3):
+					var sx := cx + dx
+					var sy := cy + dy
+					if sx < 0 or sy < 0 or sx >= w or sy >= h:
+						continue
+					var key := sy * w + sx
+					if visited.has(key):
+						continue
+					visited[key] = true
+					var c := img.get_pixel(sx, sy)
+					var is_fill := (c.g >= 0.78 and (c.g - c.r) >= 0.22) or (c.r >= 0.78 and (c.r - c.b) >= 0.28)
+					var is_track := (c.b > c.r + 0.02) and (c.b >= c.g) and (c.g < 0.52)
+					if is_fill:
+						bright_fill += 1
+					elif is_track:
+						dark_track += 1
+	return {
+		"bright_fill": bright_fill,
+		"dark_track": dark_track,
+	}
+
+static func _project_billboard_uv_px(
+	cam: IronHorizonCameraController,
+	world_pos: Vector3,
+	bar_w_m: float,
+	bar_h_m: float,
+	lift_y_m: float,
+	fwd_bias_m: float,
+	az_cdeg: int,
+	u: float,
+	v: float
+) -> Vector2:
+	var az_rad := float(az_cdeg) * (PI / 18000.0)
+	var sin_a := sin(az_rad)
+	var cos_a := cos(az_rad)
+	var cos30 := 0.8660254
+	var sin30 := 0.5
+	var cam_right := Vector3(cos_a, 0.0, -sin_a)
+	var cam_up := Vector3(-sin30 * sin_a, cos30, -sin30 * cos_a)
+	var cam_back := Vector3(cos30 * sin_a, sin30, cos30 * cos_a)
+	var pt := (
+		Vector3(world_pos.x, world_pos.y + lift_y_m, world_pos.z)
+		+ cam_back * (fwd_bias_m + 0.03)
+		+ cam_right * ((u - 0.5) * bar_w_m)
+		- cam_up * ((v - 0.5) * bar_h_m)
+	)
+	return cam.camera_3d.unproject_position(pt)
+
+static func _count_billboard_hp_bar_pixels(
+	img: Image,
+	cam: IronHorizonCameraController,
+	world_pos: Vector3,
+	bar_w_m: float,
+	bar_h_m: float,
+	lift_y_m: float,
+	fwd_bias_m: float,
+	az_cdeg: int,
+	u_samples: Array = [0.10, 0.22, 0.34, 0.44, 0.50, 0.56, 0.68, 0.80, 0.88, 0.91]
+) -> Dictionary:
+	var bright_fill := 0
+	var dark_track := 0
+	var gold_pips := 0
+	var w := img.get_width()
+	var h := img.get_height()
+	var visited := {}
+	for v in [0.22, 0.36, 0.50, 0.64, 0.78]:
+		for u in u_samples:
+			var px := _project_billboard_uv_px(cam, world_pos, bar_w_m, bar_h_m, lift_y_m, fwd_bias_m, az_cdeg, u, v)
+			var cx := int(round(px.x))
+			var cy := int(round(px.y))
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var sx := cx + dx
+					var sy := cy + dy
+					if sx < 0 or sy < 0 or sx >= w or sy >= h:
+						continue
+					var key := sy * w + sx
+					if visited.has(key):
+						continue
+					visited[key] = true
+					var c := img.get_pixel(sx, sy)
+					var is_gold := (c.r >= 0.85) and (c.g >= 0.72) and ((c.r - c.b) >= 0.35)
+					var is_fill := (not is_gold) and (
+						(c.g >= 0.78 and (c.g - c.r) >= 0.22)
+						or (c.r >= 0.78 and c.g < 0.75 and (c.r - c.b) >= 0.28)
+					)
+					var is_track := (c.b > c.r + 0.015) and (c.b >= c.g) and (c.g < 0.50)
+					if is_gold:
+						gold_pips += 1
+					elif is_fill:
+						bright_fill += 1
+					elif is_track:
+						dark_track += 1
+	return {
+		"bright_fill": bright_fill,
+		"dark_track": dark_track,
+		"gold_pips": gold_pips,
 	}

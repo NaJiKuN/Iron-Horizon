@@ -12,10 +12,11 @@ use godot::prelude::*;
 use crate::asset_manifest_loader::AssetManifest;
 use crate::coords_and_picking::{
     ArchetypePickProfile, METERS_PER_PIXEL, compute_infantry_128_frame_idx,
-    interpolate_entity_pose, interpolate_projectile_pose, okabe_ito_team_color,
-    pack_entity_instance_custom_fp16_safe, pick_entity_ortho, quantize_direction_index,
-    quantize_strike_jet_bank_state, rotate_local_offset_to_godot_xz, sim_cm_to_godot_yup,
-    squad_member_local_offset_m,
+    health_bar_billboard_layout, health_bar_billboard_transform, interpolate_entity_pose,
+    interpolate_projectile_pose, okabe_ito_team_color, pack_entity_instance_custom_fp16_safe,
+    pack_health_bar_custom_fp16_safe, pack_selection_ring_custom_fp16_safe, pick_entity_ortho,
+    quantize_direction_index, quantize_strike_jet_bank_state, rotate_local_offset_to_godot_xz,
+    selection_ring_transform, sim_cm_to_godot_yup, squad_member_local_offset_m,
 };
 use crate::multimesh_pools::{
     FactionVisualSlot, MatchAtlasLoadPlan, MultiMeshBucketKey, MultiMeshPoolManager,
@@ -524,6 +525,7 @@ impl IronHorizonSimBridge {
             out.set("pos_y_cm", ent.pos_y_cm);
             out.set("pos_z_cm", ent.pos_z_cm);
             out.set("hp_ratio_bps", ent.hp_ratio_bps as i32);
+            out.set("veterancy_rank", ent.veterancy_rank as i32);
             out.set(
                 "is_frozen_ghost",
                 (ent.flags & core_sim::RenderEntityFlags::FROZEN_GHOST) != 0,
@@ -1711,21 +1713,42 @@ impl IronHorizonSimBridge {
                 }
             }
 
-            // Selection ring overlay + HP/Veterancy bar for selected entities
+            // Selection ring overlay + floating Health/Veterancy bar (`Damaged & Selected`)
             if self.selected_unit_ids.contains(&ent.entity_id) {
-                let ring_scale = if arch.is_structure { w_m } else { 2.6 };
-                let ring_basis = Basis::IDENTITY.scaled(Vector3::new(ring_scale, 1.0, ring_scale));
-                let ground_pos = Vector3::new(pose.world_pos.x, 0.04, pose.world_pos.z);
-                let hp_u11 = ((ent.hp_ratio_bps as u32 * 2_047) / 10_000).min(2_047) as f32;
-                let ring_custom = Color::from_rgba(0.0, hp_u11, ent.veterancy_rank as f32, 2_047.0);
+                let ring_scale = if arch.is_structure { w_m * 1.18 } else { 3.45 };
+                let ring_xform =
+                    selection_ring_transform(pose.world_pos, ring_scale, self.cam_azimuth_cdeg);
+                let ring_custom = pack_selection_ring_custom_fp16_safe(10_000, 0);
                 if let Some(pools) = self.multimesh_pools.as_mut()
                     && let Some(rb) = pools.bucket_mut(MultiMeshBucketKey::OverlaySelectionRings)
                 {
                     let _ = rb.push_instance(
-                        Transform3D::new(ring_basis, ground_pos),
+                        ring_xform,
                         Color::from_rgba(0.22, 0.95, 0.55, 0.92),
                         ring_custom,
                     );
+                    if ent.hp_ratio_bps < 10_000 || ent.veterancy_rank > 0 {
+                        let (bar_w, bar_h, lift_y, fwd_bias) = health_bar_billboard_layout(
+                            arch.frame_size_px,
+                            arch.is_structure,
+                            arch.has_turret,
+                        );
+                        let bar_xform = health_bar_billboard_transform(
+                            pose.world_pos,
+                            bar_w,
+                            bar_h,
+                            lift_y,
+                            fwd_bias,
+                            self.cam_azimuth_cdeg,
+                        );
+                        let bar_custom =
+                            pack_health_bar_custom_fp16_safe(ent.hp_ratio_bps, ent.veterancy_rank);
+                        let _ = rb.push_instance(
+                            bar_xform,
+                            Color::from_rgba(0.22, 0.95, 0.55, 0.96),
+                            bar_custom,
+                        );
+                    }
                 }
             }
         }

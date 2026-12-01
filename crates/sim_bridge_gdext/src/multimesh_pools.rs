@@ -14,7 +14,7 @@ pub const CAP_NEUTRAL_PROPS: i32 = 384;
 pub const CAP_PROJECTILES: i32 = 384;
 
 /// Tactical ground overlay `MultiMesh` capacities (instanced ground pools, zero mid-match realloc).
-pub const CAP_SELECTION_RINGS: i32 = 256;
+pub const CAP_SELECTION_RINGS: i32 = 512;
 pub const CAP_WAYPOINT_SEGMENTS: i32 = 256;
 pub const CAP_RALLY_SEGMENTS: i32 = 32;
 pub const CAP_CONFIRMATION_LINES: i32 = 64;
