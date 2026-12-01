@@ -28,8 +28,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Build xtask CLI
-        run: cargo build --release -p xtask
+      - name: Fetch workspace crates & build xtask CLI
+        run: |
+          cargo fetch --locked
+          cargo build --release -p xtask
 
       - name: Architectural Isolation Gate (<1s) + Self-Test Falsification Probes
         run: |
@@ -127,7 +129,7 @@ jobs:
       - name: Install Xvfb, Mesa lavapipe/llvmpipe, and Godot 4.4.1-stable
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers libgl1-mesa-dri libvulkan1 libxcursor1 libxinerama1 libxrandr2 libxi6 libasound2t64 unzip curl
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 libgl1 libegl1 libvulkan1 libfontconfig1 libx11-6 libxext6 libxrender1 libxcursor1 libxinerama1 libxrandr2 libxi6 libasound2t64 unzip curl
           curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip"
           unzip -q -o /tmp/godot.zip -d /tmp/godot_bin
           sudo mv /tmp/godot_bin/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
@@ -137,11 +139,12 @@ jobs:
         run: |
           cargo build --workspace --release
           cp target/release/libsim_bridge_gdext.so godot_client/bin/libsim_bridge_gdext.so
-          rm -rf target/smoke_reports
+          rm -rf target/smoke_reports /tmp/smoke_vulkan.log /tmp/smoke_gles3.log
           godot --headless --audio-driver Dummy --path godot_client --import --quit
-          xvfb-run -a godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
-          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_smoke_test.gd -- --require-backend-parity
-          ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
+          xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd 2>&1 | tee /tmp/smoke_vulkan.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_smoke_test.gd -- --require-backend-parity 2>&1 | tee /tmp/smoke_gles3.log
+          ! grep -Eq 'SHADER ERROR|SCRIPT ERROR|ERROR:' /tmp/smoke_vulkan.log /tmp/smoke_gles3.log
+          ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
 
   android-arm64-16kb:
     name: Android arm64-v8a 16KB ELF, Kotlin .aar, Native APK & PAD <= 940MB
@@ -174,8 +177,22 @@ jobs:
       - name: Install cargo-ndk, Android NDK r28c, platforms/android-36 & Godot 4.4.1 templates
         run: |
           cargo install cargo-ndk --locked
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "ERROR: Android sdkmanager not found under ${SDK_ROOT}" >&2
+            exit 1
+          fi
+          (yes 2>/dev/null || true) | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --licenses >/dev/null
+          (yes 2>/dev/null || true) | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=${SDK_ROOT}/ndk/28.2.13676358" >> "$GITHUB_ENV"
           curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip"
           unzip -q -o /tmp/godot.zip -d /tmp/godot_bin
           sudo mv /tmp/godot_bin/Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot

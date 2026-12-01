@@ -572,6 +572,7 @@ fn collect_scanned_files(
             || name_str == "target"
             || name_str == "node_modules"
             || name_str == "build"
+            || name_str == "build_staged"
         {
             continue;
         }
