@@ -4,6 +4,14 @@ extends Node3D
 ## Thin scene coordinator wiring IronHorizonSimBridge, IronHorizonCameraController,
 ## IronHorizonTouchInputFsm, and IronHorizonHudController with ZERO per-unit GDScript loops.
 
+const MAP_CYCLE_ENTRIES: Array[Dictionary] = [
+	{"id": "vertical_slice", "label_en": "SLICE", "label_ar": "شريحة", "path": "", "preset": "1v1", "seed": 420303},
+	{"id": "official_metro_crossing", "label_en": "METRO", "label_ar": "مترو", "path": "res://../data/maps/official_metro_crossing.json", "preset": "1v1", "seed": 420601},
+	{"id": "official_scorched_wadi", "label_en": "WADI", "label_ar": "وادي", "path": "res://../data/maps/official_scorched_wadi.json", "preset": "1v1", "seed": 420602},
+	{"id": "official_highland_hydro_dam", "label_en": "DAM", "label_ar": "سد", "path": "res://../data/maps/official_highland_hydro_dam.json", "preset": "1v1", "seed": 420603},
+	{"id": "official_archipelago_strait", "label_en": "STRAIT", "label_ar": "مضيق", "path": "res://../data/maps/official_archipelago_strait.json", "preset": "2v2", "seed": 420604},
+]
+
 @export var auto_boot_on_ready: bool = true
 @export var default_map_tiles: Vector2i = Vector2i(64, 64)
 @export var default_seed: int = 420303
@@ -15,6 +23,7 @@ extends Node3D
 @onready var hud_layer: IronHorizonHudController = $HudLayer
 
 var is_booted: bool = false
+var current_map_cycle_index: int = 0
 
 func _ready() -> void:
 	if auto_boot_on_ready and not is_booted:
@@ -26,6 +35,7 @@ func boot_match(map_w: int, map_h: int, seed_val: int) -> bool:
 	var ok: bool = bool(sim_bridge.call("boot_vertical_slice", map_w, map_h, seed_val))
 	if not ok:
 		return false
+	current_map_cycle_index = 0
 	return _bind_post_boot(map_w, map_h, Vector2i(4200, 4800))
 
 func boot_official_map(
@@ -44,11 +54,33 @@ func boot_official_map(
 	var w: int = int(sim_bridge.call("map_width"))
 	var h: int = int(sim_bridge.call("map_height"))
 	var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+	var loaded_id := str(meta.get("map_id", ""))
+	for i in range(MAP_CYCLE_ENTRIES.size()):
+		if str(MAP_CYCLE_ENTRIES[i]["id"]) == loaded_id:
+			current_map_cycle_index = i
+			break
 	var spawn_cm := Vector2i(
 		int(meta.get("first_spawn_x_cm", 4200)),
 		int(meta.get("first_spawn_y_cm", 4800))
 	)
 	return _bind_post_boot(w, h, spawn_cm)
+
+func cycle_next_map() -> bool:
+	var next_idx := (current_map_cycle_index + 1) % MAP_CYCLE_ENTRIES.size()
+	var entry: Dictionary = MAP_CYCLE_ENTRIES[next_idx]
+	if next_idx == 0:
+		return boot_match(default_map_tiles.x, default_map_tiles.y, int(entry["seed"]))
+	return boot_official_map(
+		str(entry["path"]),
+		str(entry["preset"]),
+		int(entry["seed"]),
+		true
+	)
+
+func get_current_map_label(arabic: bool = false) -> String:
+	var idx := clampi(current_map_cycle_index, 0, MAP_CYCLE_ENTRIES.size() - 1)
+	var entry: Dictionary = MAP_CYCLE_ENTRIES[idx]
+	return str(entry["label_ar"] if arabic else entry["label_en"])
 
 func _bind_post_boot(map_w: int, map_h: int, focus_cm: Vector2i) -> bool:
 	is_booted = true

@@ -4,11 +4,16 @@ use std::path::{Path, PathBuf};
 use core_sim::{
     AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers, AltitudeBand, BalanceMatrix,
     CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch, FactionRegistry,
-    INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapData, ProductionCategory,
-    RenderEntityPacked, RenderFrameArena, SimWorld, SimulationWorld, SocketTables, SplitSubHashes,
-    TILE_SIZE_CM, TilePacked4B, apply_official_map_to_world, prototype_hash_id_from_str,
+    INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapBuilder, OfficialMapData,
+    OfficialMapId, ProductionCategory, RenderEntityPacked, RenderFrameArena, SimWorld,
+    SimulationWorld, SocketTables, SplitSubHashes, TILE_SIZE_CM, TilePacked4B,
+    apply_official_map_to_world, prototype_hash_id_from_str,
 };
-use godot::classes::{INode, Node, Node3D, ProjectSettings};
+#[cfg(not(test))]
+use godot::classes::file_access::ModeFlags;
+#[cfg(not(test))]
+use godot::classes::{FileAccess, ProjectSettings};
+use godot::classes::{INode, Node, Node3D};
 use godot::prelude::*;
 
 use crate::asset_manifest_loader::AssetManifest;
@@ -24,7 +29,7 @@ use crate::multimesh_pools::{
     FactionVisualSlot, MatchAtlasLoadPlan, MultiMeshBucketKey, MultiMeshPoolManager,
 };
 use crate::net::{LocalLoopbackTransport, MatchTransport};
-use crate::terrain_chunk_builder::TerrainChunkManager;
+use crate::terrain_chunk_builder::{ELEVATION_TIER_GODOT_Y_M, TerrainChunkManager};
 use crate::visual_material_binder::DynamicFowMaterialBinder;
 
 const BALANCE_JSON: &str = include_str!("../../../data/balance_matrix.json");
@@ -267,6 +272,8 @@ impl IronHorizonSimBridge {
 
     /// Boots one of the 4 official maps (`data/maps/*.json` or `res://...` or map slug) with
     /// deterministic `seed`, `preset_name` (`"1v1"`, `"2v2"`, `"4v4"`), and optional Adaptive AI opponents.
+    /// Supports: (a) Godot `FileAccess::open` for `res://`/`user://` Android APK assets,
+    /// (b) host `std::fs::read_to_string`, and (c) direct built-in `OfficialMapBuilder::build` fallback.
     #[func]
     pub fn boot_official_map(
         &mut self,
@@ -276,13 +283,7 @@ impl IronHorizonSimBridge {
         ai_enabled: bool,
     ) -> bool {
         let raw_path = map_json_path.to_string();
-        let Some(resolved) = Self::resolve_map_json_path(&raw_path) else {
-            return false;
-        };
-        let Ok(json_text) = std::fs::read_to_string(&resolved) else {
-            return false;
-        };
-        let Ok(map) = OfficialMapData::from_json_str(&json_text) else {
+        let Some(map) = Self::resolve_official_map_data(&raw_path) else {
             return false;
         };
         self.boot_official_map_data(map, &preset_name.to_string(), seed as u64, ai_enabled)
@@ -626,6 +627,102 @@ impl IronHorizonSimBridge {
         } else {
             INVALID_ENTITY_ID
         };
+        if let Some(world) = self.sim_world.as_deref() {
+            let viewer = self.local_viewer_slot;
+            let inspected = self.inspected_entity_id;
+            self.curr_frame.with_buffer(|buf| {
+                world.extract_render_state(viewer, buf, inspected);
+            });
+            self.sync_visual_frame(self.render_interp_alpha);
+        }
+    }
+
+    /// Intersects an orthographic screen ray against the elevated `TerrainGrid` surface (`Tier 0..3`)
+    /// so ground orders, lasso boxes, and build footprints on elevated plateaus align 1:1 with the cursor.
+    #[func]
+    pub fn raycast_terrain_cm(&self, ray_origin: Vector3, ray_dir: Vector3) -> Vector2i {
+        if ray_dir.y.abs() < 1e-4 {
+            return Vector2i::new(
+                (ray_origin.x * 100.0).round() as i32,
+                (ray_origin.z * 100.0).round() as i32,
+            );
+        }
+        let Some(world) = self.sim_world.as_deref() else {
+            let t = -ray_origin.y / ray_dir.y;
+            let hit = ray_origin + ray_dir * t;
+            return Vector2i::new(
+                (hit.x * 100.0).round() as i32,
+                (hit.z * 100.0).round() as i32,
+            );
+        };
+
+        let max_y = 3.0 * ELEVATION_TIER_GODOT_Y_M + 0.05;
+        let t_top = (max_y - ray_origin.y) / ray_dir.y;
+        let t_bot = (0.0 - ray_origin.y) / ray_dir.y;
+        let t_min = t_top.min(t_bot);
+        let t_max = t_top.max(t_bot);
+
+        const STEPS: i32 = 24;
+        let mut prev_t = t_min;
+        let mut hit_bracket: Option<(f32, f32)> = None;
+        for step in 0..=STEPS {
+            let frac = (step as f32) / (STEPS as f32);
+            let t = t_min + (t_max - t_min) * frac;
+            let p = ray_origin + ray_dir * t;
+            let x_cm = (p.x * 100.0).round() as i32;
+            let y_cm = (p.z * 100.0).round() as i32;
+            let surf_y = if x_cm >= 0
+                && y_cm >= 0
+                && x_cm < (world.map_width() as i32) * TILE_SIZE_CM
+                && y_cm < (world.map_height() as i32) * TILE_SIZE_CM
+            {
+                let z_cm = world
+                    .terrain
+                    .sample_surface_z_cm(x_cm, y_cm, NavDomain::Ground);
+                sim_cm_to_godot_yup(x_cm, y_cm, z_cm).y
+            } else {
+                0.0
+            };
+            if p.y <= surf_y {
+                hit_bracket = Some((prev_t, t));
+                break;
+            }
+            prev_t = t;
+        }
+
+        let final_t = if let Some((mut lo, mut hi)) = hit_bracket {
+            for _ in 0..6 {
+                let mid = (lo + hi) * 0.5;
+                let p = ray_origin + ray_dir * mid;
+                let x_cm = (p.x * 100.0).round() as i32;
+                let y_cm = (p.z * 100.0).round() as i32;
+                let surf_y = if x_cm >= 0
+                    && y_cm >= 0
+                    && x_cm < (world.map_width() as i32) * TILE_SIZE_CM
+                    && y_cm < (world.map_height() as i32) * TILE_SIZE_CM
+                {
+                    let z_cm = world
+                        .terrain
+                        .sample_surface_z_cm(x_cm, y_cm, NavDomain::Ground);
+                    sim_cm_to_godot_yup(x_cm, y_cm, z_cm).y
+                } else {
+                    0.0
+                };
+                if p.y <= surf_y {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            (lo + hi) * 0.5
+        } else {
+            t_bot
+        };
+        let hit = ray_origin + ray_dir * final_t;
+        Vector2i::new(
+            (hit.x * 100.0).round() as i32,
+            (hit.z * 100.0).round() as i32,
+        )
     }
 
     #[func]
@@ -1987,13 +2084,21 @@ impl IronHorizonSimBridge {
         }
 
         // Waypoint segments (`<= 256`), Rally points (`<= 32`), `1.0s` Fading Confirmation Lines, & Formation Markers
+        let sample_z_cm = |x_cm: i32, y_cm: i32| -> i32 {
+            self.sim_world
+                .as_deref()
+                .map(|w| w.terrain.sample_surface_z_cm(x_cm, y_cm, NavDomain::Ground))
+                .unwrap_or(0)
+        };
         let wp_len = (self.curr_frame.waypoint_segment_count as usize)
             .min(self.curr_frame.waypoint_segments.len());
         for idx in 0..wp_len {
             let seg = self.curr_frame.waypoint_segments[idx];
-            if let Some(xform) =
-                Self::ribbon_segment_transform(seg.x0_cm, seg.y0_cm, seg.x1_cm, seg.y1_cm, 0.24)
-            {
+            let z0_cm = sample_z_cm(seg.x0_cm, seg.y0_cm);
+            let z1_cm = sample_z_cm(seg.x1_cm, seg.y1_cm);
+            if let Some(xform) = Self::ribbon_segment_transform(
+                seg.x0_cm, seg.y0_cm, z0_cm, seg.x1_cm, seg.y1_cm, z1_cm, 0.24,
+            ) {
                 let col = match seg.order_type {
                     1 | 2 => Color::from_rgba(1.0, 0.32, 0.20, 0.85),
                     _ => Color::from_rgba(0.25, 0.90, 0.48, 0.82),
@@ -2011,11 +2116,15 @@ impl IronHorizonSimBridge {
             (self.curr_frame.rally_point_count as usize).min(self.curr_frame.rally_points.len());
         for idx in 0..rl_len {
             let rl = self.curr_frame.rally_points[idx];
+            let z0_cm = sample_z_cm(rl.origin_x_cm, rl.origin_y_cm);
+            let z1_cm = sample_z_cm(rl.target_x_cm, rl.target_y_cm);
             if let Some(xform) = Self::ribbon_segment_transform(
                 rl.origin_x_cm,
                 rl.origin_y_cm,
+                z0_cm,
                 rl.target_x_cm,
                 rl.target_y_cm,
+                z1_cm,
                 0.28,
             ) {
                 let col = Color::from_rgba(0.98, 0.78, 0.18, 0.85);
@@ -2029,9 +2138,11 @@ impl IronHorizonSimBridge {
         }
 
         for line in &self.confirmation_lines {
-            if let Some(xform) =
-                Self::ribbon_segment_transform(line.x0_cm, line.y0_cm, line.x1_cm, line.y1_cm, 0.30)
-            {
+            let z0_cm = sample_z_cm(line.x0_cm, line.y0_cm);
+            let z1_cm = sample_z_cm(line.x1_cm, line.y1_cm);
+            if let Some(xform) = Self::ribbon_segment_transform(
+                line.x0_cm, line.y0_cm, z0_cm, line.x1_cm, line.y1_cm, z1_cm, 0.30,
+            ) {
                 let fade = line.remaining_sec.clamp(0.0, 1.0);
                 let col = match line.order_kind {
                     1 | 2 => Color::from_rgba(1.0, 0.30, 0.18, fade),
@@ -2049,13 +2160,14 @@ impl IronHorizonSimBridge {
 
         let marker_basis = Basis::IDENTITY.scaled(Vector3::new(1.3, 1.0, 1.3));
         for &(fx_cm, fy_cm) in &self.formation_preview_slots_cm {
-            let gp = sim_cm_to_godot_yup(fx_cm, fy_cm, 0);
+            let fz_cm = sample_z_cm(fx_cm, fy_cm);
+            let gp = sim_cm_to_godot_yup(fx_cm, fy_cm, fz_cm);
             let custom = Color::from_rgba(4.0, 2_047.0, 0.0, 2_047.0);
             if let Some(pools) = self.multimesh_pools.as_mut()
                 && let Some(fb) = pools.bucket_mut(MultiMeshBucketKey::OverlayFormationMarkers)
             {
                 let _ = fb.push_instance(
-                    Transform3D::new(marker_basis, Vector3::new(gp.x, 0.05, gp.z)),
+                    Transform3D::new(marker_basis, Vector3::new(gp.x, gp.y + 0.05, gp.z)),
                     Color::from_rgba(0.26, 0.90, 0.98, 0.88),
                     custom,
                 );
@@ -2070,12 +2182,14 @@ impl IronHorizonSimBridge {
     fn ribbon_segment_transform(
         x0_cm: i32,
         y0_cm: i32,
+        z0_cm: i32,
         x1_cm: i32,
         y1_cm: i32,
+        z1_cm: i32,
         thickness_m: f32,
     ) -> Option<Transform3D> {
-        let p0 = sim_cm_to_godot_yup(x0_cm, y0_cm, 0);
-        let p1 = sim_cm_to_godot_yup(x1_cm, y1_cm, 0);
+        let p0 = sim_cm_to_godot_yup(x0_cm, y0_cm, z0_cm);
+        let p1 = sim_cm_to_godot_yup(x1_cm, y1_cm, z1_cm);
         let delta = p1 - p0;
         let len = (delta.x * delta.x + delta.z * delta.z).sqrt();
         if len < 0.05 {
@@ -2085,8 +2199,12 @@ impl IronHorizonSimBridge {
         let dir_z = delta.z / len;
         let right = Vector3::new(-dir_z * thickness_m, 0.0, dir_x * thickness_m);
         let up = Vector3::new(0.0, 1.0, 0.0);
-        let fwd = Vector3::new(dir_x * len, 0.0, dir_z * len);
-        let mid = Vector3::new((p0.x + p1.x) * 0.5, 0.06, (p0.z + p1.z) * 0.5);
+        let fwd = Vector3::new(dir_x * len, delta.y, dir_z * len);
+        let mid = Vector3::new(
+            (p0.x + p1.x) * 0.5,
+            (p0.y + p1.y) * 0.5 + 0.06,
+            (p0.z + p1.z) * 0.5,
+        );
         Some(Transform3D::new(Basis::from_cols(right, up, fwd), mid))
     }
 
@@ -2342,11 +2460,59 @@ impl IronHorizonSimBridge {
         })
     }
 
+    fn resolve_official_map_data(raw: &str) -> Option<OfficialMapData> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let file_name = if trimmed.ends_with(".json") {
+            Path::new(trimmed)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| String::from(trimmed))
+        } else {
+            format!("{trimmed}.json")
+        };
+        let slug = file_name.trim_end_matches(".json");
+
+        // (a) Godot FileAccess for res:// and user:// (including Android APK assets/.pck)
+        #[cfg(not(test))]
+        {
+            let mut vfs_candidates: Vec<String> = Vec::new();
+            if trimmed.starts_with("res://") || trimmed.starts_with("user://") {
+                vfs_candidates.push(String::from(trimmed));
+            }
+            vfs_candidates.push(format!("res://data/maps/{file_name}"));
+            vfs_candidates.push(format!("res://../data/maps/{file_name}"));
+            for cand in vfs_candidates {
+                let gs = GString::from(cand.as_str());
+                if let Some(fh) = FileAccess::open(&gs, ModeFlags::READ) {
+                    let text = fh.get_as_text().to_string();
+                    if let Ok(map) = OfficialMapData::from_json_str(&text) {
+                        return Some(map);
+                    }
+                }
+            }
+        }
+
+        // (b) Host filesystem path resolution
+        if let Some(resolved) = Self::resolve_map_json_path(trimmed)
+            && let Ok(json_text) = std::fs::read_to_string(&resolved)
+            && let Ok(map) = OfficialMapData::from_json_str(&json_text)
+        {
+            return Some(map);
+        }
+
+        // (c) Direct built-in fallback for the 4 canonical official maps
+        OfficialMapId::from_slug(slug).map(OfficialMapBuilder::build)
+    }
+
     fn resolve_map_json_path(raw: &str) -> Option<PathBuf> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return None;
         }
+        #[cfg(not(test))]
         if trimmed.starts_with("res://") || trimmed.starts_with("user://") {
             let globalized = ProjectSettings::singleton()
                 .globalize_path(trimmed)
@@ -2540,5 +2706,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn resolve_official_map_data_supports_res_and_slug_builtin_fallback() {
+        let m1 = IronHorizonSimBridge::resolve_official_map_data(
+            "res://nonexistent_apk_assets/official_highland_hydro_dam.json",
+        )
+        .expect("res:// APK fallback should load via OfficialMapBuilder");
+        assert_eq!(m1.map_id, "official_highland_hydro_dam");
+        assert_eq!(m1.width, 192);
+
+        let m2 = IronHorizonSimBridge::resolve_official_map_data("official_archipelago_strait")
+            .expect("slug should load");
+        assert_eq!(m2.map_id, "official_archipelago_strait");
+        assert_eq!(m2.width, 256);
+
+        assert!(IronHorizonSimBridge::resolve_official_map_data("nonexistent_map_xyz").is_none());
     }
 }

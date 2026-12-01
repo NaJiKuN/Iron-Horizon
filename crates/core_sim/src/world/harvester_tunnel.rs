@@ -871,6 +871,11 @@ impl LogisticsAndTunnelArena {
                 }
             }
 
+            if let Some(h_mut) = entities.get_mut(rec.harvester_id) {
+                h_mut.pos_z_cm =
+                    terrain.sample_surface_z_cm(h_mut.pos_x_cm, h_mut.pos_y_cm, h_mut.domain);
+            }
+
             self.harvesters[h_idx as usize] = rec;
             h_idx += 1;
         }

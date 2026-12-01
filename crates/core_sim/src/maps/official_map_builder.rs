@@ -13,7 +13,7 @@ use crate::data::faction_registry::{
 use crate::data::pure_int_json::{PureIntJsonError, PureIntJsonValue, parse_pure_int_json};
 use crate::data::socket_tables::{CANONICAL_SOUTH_FACING_CDEG, SocketTables};
 use crate::pathfinding::terrain_grid::{
-    MAX_BRIDGE_SPANS, MAX_HYDRO_DAMS, TILE_SIZE_CM, TerrainGrid,
+    ELEVATION_STEP_CM, MAX_BRIDGE_SPANS, MAX_HYDRO_DAMS, TILE_SIZE_CM, TerrainGrid,
 };
 use crate::pathfinding::tile_packed::{
     BridgeAxis, CardinalDir, DamBreachState, NavDomain, PassabilityBits, TileCoord, TileCoverKind,
@@ -1164,6 +1164,11 @@ pub fn apply_official_map_to_world(
                 let eid = world.economy.allocate_entity_id();
                 let cx = (node.tile_x as i32) * TILE_SIZE_CM + TILE_SIZE_CM;
                 let cy = (node.tile_y as i32) * TILE_SIZE_CM + TILE_SIZE_CM;
+                let cz = (world
+                    .terrain
+                    .tile_at(node.tile_x, node.tile_y)
+                    .base_elevation() as i32)
+                    * ELEVATION_STEP_CM;
                 let ent = EntityState {
                     entity_id: eid,
                     prototype_hash_id: prototype_hash_id_from_str("neutral_tech_oil_derrick"),
@@ -1175,6 +1180,7 @@ pub fn apply_official_map_to_world(
                     armor_class: ArmorClass::StructureReinforced,
                     pos_x_cm: cx,
                     pos_y_cm: cy,
+                    pos_z_cm: cz,
                     footprint_x0: node.tile_x,
                     footprint_y0: node.tile_y,
                     footprint_w: 2,
@@ -1206,6 +1212,11 @@ pub fn apply_official_map_to_world(
                 let eid = world.economy.allocate_entity_id();
                 let cx = (node.tile_x as i32) * TILE_SIZE_CM + TILE_SIZE_CM;
                 let cy = (node.tile_y as i32) * TILE_SIZE_CM + TILE_SIZE_CM;
+                let cz = (world
+                    .terrain
+                    .tile_at(node.tile_x, node.tile_y)
+                    .base_elevation() as i32)
+                    * ELEVATION_STEP_CM;
                 let ent = EntityState {
                     entity_id: eid,
                     prototype_hash_id: prototype_hash_id_from_str("civ_garrison_2x2"),
@@ -1217,6 +1228,7 @@ pub fn apply_official_map_to_world(
                     armor_class: ArmorClass::StructureReinforced,
                     pos_x_cm: cx,
                     pos_y_cm: cy,
+                    pos_z_cm: cz,
                     footprint_x0: node.tile_x,
                     footprint_y0: node.tile_y,
                     footprint_w: 2,

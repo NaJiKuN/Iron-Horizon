@@ -11,6 +11,9 @@ use crate::coords_and_picking::SQRT_6_DIV_3;
 
 pub const TILE_WORLD_M: f32 = (TILE_SIZE_CM as f32) * 0.01; // 3.0m
 pub const ELEVATION_TIER_GODOT_Y_M: f32 = (ELEVATION_STEP_CM as f32) * 0.01 * SQRT_6_DIV_3; // ~2.44949m = exact 24px!
+/// Number of `16x16` sim chunks grouped per axis into one rendered `MeshInstance3D` (`2x2` = `32x32` tiles = `96m x 96m`),
+/// cutting max strategic-zoom terrain/water draw calls by ~4x while keeping `16x16` dirty-chunk granularity.
+pub const VISUAL_CHUNK_GROUP_SIDE: u16 = 2;
 
 /// Pure-Rust deterministic 3D geometry buffers for one `16x16` terrain chunk (`SPEC.md` §3.2).
 #[derive(Clone, Debug, Default)]
@@ -355,11 +358,15 @@ pub fn build_chunk_geometry_pure(
                 } else {
                     0.5
                 };
-                let wave_g = (wave_step as f32) / 15.0;
-                let foam_b = if is_active_flood || is_shallow_water {
-                    0.75
+                let wave_g = if is_active_flood {
+                    0.5 + 0.5 * ((wave_step as f32) / 15.0)
                 } else {
-                    0.25
+                    0.0
+                };
+                let foam_b = if is_active_flood || is_shallow_water {
+                    0.85
+                } else {
+                    0.20
                 };
                 let water_col = Color::from_rgba(depth_r, wave_g, foam_b, 0.86);
 
@@ -383,6 +390,67 @@ pub fn build_chunk_geometry_pure(
     }
 
     out
+}
+
+/// Batches up to `VISUAL_CHUNK_GROUP_SIDE x VISUAL_CHUNK_GROUP_SIDE` (`2x2` = `32x32` tiles) sim chunks
+/// into one combined `BuiltChunkGeometry` with shifted vertex indices.
+#[allow(clippy::too_many_arguments)]
+pub fn build_visual_chunk_group_geometry(
+    tiles: &[TilePacked4B],
+    map_width: u16,
+    map_height: u16,
+    bridges: &[BridgeSpanRecord],
+    dams: &[DamBreachState],
+    sim_chunks_x: u16,
+    sim_chunks_y: u16,
+    vis_x: u16,
+    vis_y: u16,
+) -> BuiltChunkGeometry {
+    let mut combined = BuiltChunkGeometry {
+        chunk_x: vis_x,
+        chunk_y: vis_y,
+        ..Default::default()
+    };
+    let start_cx = vis_x.saturating_mul(VISUAL_CHUNK_GROUP_SIDE);
+    let start_cy = vis_y.saturating_mul(VISUAL_CHUNK_GROUP_SIDE);
+    let end_cx = (start_cx + VISUAL_CHUNK_GROUP_SIDE).min(sim_chunks_x);
+    let end_cy = (start_cy + VISUAL_CHUNK_GROUP_SIDE).min(sim_chunks_y);
+
+    for cy in start_cy..end_cy {
+        for cx in start_cx..end_cx {
+            let sub =
+                build_chunk_geometry_pure(tiles, map_width, map_height, bridges, dams, cx, cy);
+            if !sub.terrain_positions.is_empty() {
+                let base = combined.terrain_positions.len() as i32;
+                combined
+                    .terrain_positions
+                    .extend_from_slice(&sub.terrain_positions);
+                combined
+                    .terrain_normals
+                    .extend_from_slice(&sub.terrain_normals);
+                combined.terrain_uvs.extend_from_slice(&sub.terrain_uvs);
+                combined
+                    .terrain_colors
+                    .extend_from_slice(&sub.terrain_colors);
+                combined
+                    .terrain_indices
+                    .extend(sub.terrain_indices.iter().map(|&idx| base + idx));
+            }
+            if !sub.water_positions.is_empty() {
+                let base = combined.water_positions.len() as i32;
+                combined
+                    .water_positions
+                    .extend_from_slice(&sub.water_positions);
+                combined.water_normals.extend_from_slice(&sub.water_normals);
+                combined.water_uvs.extend_from_slice(&sub.water_uvs);
+                combined.water_colors.extend_from_slice(&sub.water_colors);
+                combined
+                    .water_indices
+                    .extend(sub.water_indices.iter().map(|&idx| base + idx));
+            }
+        }
+    }
+    combined
 }
 
 fn upload_surface_to_array_mesh(
@@ -420,17 +488,20 @@ fn upload_surface_to_array_mesh(
 struct ChunkSceneNodes {
     chunk_x: u16,
     chunk_y: u16,
-    last_version: u32,
     terrain_node: Gd<MeshInstance3D>,
     water_node: Gd<MeshInstance3D>,
 }
 
-/// Manages `16x16` chunk `MeshInstance3D` nodes and incremental dirty-chunk rebuilds via `copy_dirty_chunks`.
+/// Manages `32x32`-tile visual chunk `MeshInstance3D` nodes (`2x2` `16x16` sim chunks each)
+/// and incremental dirty-chunk rebuilds via `copy_dirty_chunks`.
 pub struct TerrainChunkManager {
     chunks_x: u16,
     chunks_y: u16,
+    vis_chunks_x: u16,
+    vis_chunks_y: u16,
     last_synced_tick: u32,
     dirty_scratch: Vec<u32>,
+    vis_dirty_flags: Vec<bool>,
     chunks: Vec<ChunkSceneNodes>,
     terrain_material: Option<Gd<Material>>,
     water_material: Option<Gd<Material>>,
@@ -441,8 +512,11 @@ impl TerrainChunkManager {
         Self {
             chunks_x: 0,
             chunks_y: 0,
+            vis_chunks_x: 0,
+            vis_chunks_y: 0,
             last_synced_tick: 0,
             dirty_scratch: vec![0_u32; 512],
+            vis_dirty_flags: Vec::new(),
             chunks: Vec::new(),
             terrain_material: None,
             water_material: None,
@@ -474,30 +548,46 @@ impl TerrainChunkManager {
         let side = CHUNK_SIDE_TILES;
         self.chunks_x = map_w.div_ceil(side);
         self.chunks_y = map_h.div_ceil(side);
-        let total = (self.chunks_x as usize) * (self.chunks_y as usize);
-        if self.dirty_scratch.len() < total {
-            self.dirty_scratch.resize(total, 0);
+        self.vis_chunks_x = self.chunks_x.div_ceil(VISUAL_CHUNK_GROUP_SIDE);
+        self.vis_chunks_y = self.chunks_y.div_ceil(VISUAL_CHUNK_GROUP_SIDE);
+
+        let total_sim = (self.chunks_x as usize) * (self.chunks_y as usize);
+        if self.dirty_scratch.len() < total_sim {
+            self.dirty_scratch.resize(total_sim, 0);
         }
+        let total_vis = (self.vis_chunks_x as usize) * (self.vis_chunks_y as usize);
+        self.vis_dirty_flags.resize(total_vis, false);
+        self.vis_dirty_flags.fill(false);
 
         let tiles = world.terrain_tiles();
         let bridges = world.bridge_spans();
         let dams = world.dam_breach_states();
 
-        for cy in 0..self.chunks_y {
-            for cx in 0..self.chunks_x {
+        for vy in 0..self.vis_chunks_y {
+            for vx in 0..self.vis_chunks_x {
                 let mut t_node = MeshInstance3D::new_alloc();
-                t_node.set_name(&format!("terrain_chunk_{cx}_{cy}"));
+                t_node.set_name(&format!("terrain_vis_chunk_{vx}_{vy}"));
                 if let Some(tm) = &self.terrain_material {
                     t_node.set_material_override(tm);
                 }
 
                 let mut w_node = MeshInstance3D::new_alloc();
-                w_node.set_name(&format!("water_chunk_{cx}_{cy}"));
+                w_node.set_name(&format!("water_vis_chunk_{vx}_{vy}"));
                 if let Some(wm) = &self.water_material {
                     w_node.set_material_override(wm);
                 }
 
-                let built = build_chunk_geometry_pure(tiles, map_w, map_h, bridges, dams, cx, cy);
+                let built = build_visual_chunk_group_geometry(
+                    tiles,
+                    map_w,
+                    map_h,
+                    bridges,
+                    dams,
+                    self.chunks_x,
+                    self.chunks_y,
+                    vx,
+                    vy,
+                );
                 if let Some(t_mesh) = upload_surface_to_array_mesh(
                     &built.terrain_positions,
                     &built.terrain_normals,
@@ -524,9 +614,8 @@ impl TerrainChunkManager {
                 parent.add_child(&w_node);
 
                 self.chunks.push(ChunkSceneNodes {
-                    chunk_x: cx,
-                    chunk_y: cy,
-                    last_version: world.chunk_terrain_version(cx, cy),
+                    chunk_x: vx,
+                    chunk_y: vy,
                     terrain_node: t_node,
                     water_node: w_node,
                 });
@@ -536,7 +625,7 @@ impl TerrainChunkManager {
         self.last_synced_tick = world.current_tick();
     }
 
-    /// Incrementally rebuilds only dirty `16x16` chunks reported by `SimulationWorld::copy_dirty_chunks`.
+    /// Incrementally rebuilds only visual `2x2` groups owning dirty `16x16` chunks reported by `copy_dirty_chunks`.
     pub fn sync_dirty_chunks(&mut self, world: &dyn SimulationWorld) -> u32 {
         if self.chunks.is_empty() {
             return 0;
@@ -547,13 +636,7 @@ impl TerrainChunkManager {
             return 0;
         }
 
-        let map_w = world.map_width();
-        let map_h = world.map_height();
-        let tiles = world.terrain_tiles();
-        let bridges = world.bridge_spans();
-        let dams = world.dam_breach_states();
-        let mut rebuilt: u32 = 0;
-
+        self.vis_dirty_flags.fill(false);
         for i in 0..(dirty_count as usize).min(self.dirty_scratch.len()) {
             let packed = self.dirty_scratch[i];
             let cx = (packed & 0xFFFF) as u16;
@@ -561,17 +644,42 @@ impl TerrainChunkManager {
             if cx >= self.chunks_x || cy >= self.chunks_y {
                 continue;
             }
-            let idx = (cy as usize) * (self.chunks_x as usize) + (cx as usize);
-            let Some(entry) = self.chunks.get_mut(idx) else {
+            let vx = cx / VISUAL_CHUNK_GROUP_SIDE;
+            let vy = cy / VISUAL_CHUNK_GROUP_SIDE;
+            let v_idx = (vy as usize) * (self.vis_chunks_x as usize) + (vx as usize);
+            if let Some(flag) = self.vis_dirty_flags.get_mut(v_idx) {
+                *flag = true;
+            }
+        }
+
+        let map_w = world.map_width();
+        let map_h = world.map_height();
+        let tiles = world.terrain_tiles();
+        let bridges = world.bridge_spans();
+        let dams = world.dam_breach_states();
+        let mut rebuilt: u32 = 0;
+
+        for (v_idx, &is_dirty) in self.vis_dirty_flags.iter().enumerate() {
+            if !is_dirty {
+                continue;
+            }
+            let vx = (v_idx % (self.vis_chunks_x as usize)) as u16;
+            let vy = (v_idx / (self.vis_chunks_x as usize)) as u16;
+            let Some(entry) = self.chunks.get_mut(v_idx) else {
                 continue;
             };
-            let ver = world.chunk_terrain_version(cx, cy);
-            if ver == entry.last_version && entry.chunk_x == cx && entry.chunk_y == cy {
-                // Still rebuild if flood wave advanced inside cover_flood
-            }
-            entry.last_version = ver;
 
-            let built = build_chunk_geometry_pure(tiles, map_w, map_h, bridges, dams, cx, cy);
+            let built = build_visual_chunk_group_geometry(
+                tiles,
+                map_w,
+                map_h,
+                bridges,
+                dams,
+                self.chunks_x,
+                self.chunks_y,
+                vx,
+                vy,
+            );
             if let Some(t_mesh) = upload_surface_to_array_mesh(
                 &built.terrain_positions,
                 &built.terrain_normals,
@@ -589,7 +697,9 @@ impl TerrainChunkManager {
                 &built.water_indices,
             ) {
                 entry.water_node.set_mesh(&w_mesh);
-                entry.water_node.set_visible(true);
+                entry
+                    .water_node
+                    .set_visible(entry.terrain_node.is_visible());
             } else {
                 entry.water_node.set_visible(false);
             }
@@ -598,7 +708,7 @@ impl TerrainChunkManager {
         rebuilt
     }
 
-    /// Frustum-culls `16x16` chunks (`48m x 48m`) against expanded camera ground bounds.
+    /// Frustum-culls `32x32`-tile visual chunks (`96m x 96m`) against expanded camera ground bounds.
     pub fn apply_chunk_frustum_culling(
         &mut self,
         min_x_m: f32,
@@ -606,7 +716,8 @@ impl TerrainChunkManager {
         max_x_m: f32,
         max_z_m: f32,
     ) {
-        let chunk_span_m = (CHUNK_SIDE_TILES as f32) * TILE_WORLD_M; // 48.0m
+        let chunk_span_m =
+            (CHUNK_SIDE_TILES as f32) * (VISUAL_CHUNK_GROUP_SIDE as f32) * TILE_WORLD_M; // 96.0m
         let pad = 24.0;
         for c in &mut self.chunks {
             let x0 = (c.chunk_x as f32) * chunk_span_m;
@@ -655,8 +766,11 @@ impl TerrainChunkManager {
             c.terrain_node.queue_free();
             c.water_node.queue_free();
         }
+        self.vis_dirty_flags.clear();
         self.chunks_x = 0;
         self.chunks_y = 0;
+        self.vis_chunks_x = 0;
+        self.vis_chunks_y = 0;
     }
 }
 
@@ -719,6 +833,26 @@ mod tests {
             geom.terrain_positions
                 .iter()
                 .any(|p| (p.y - expected_t2).abs() < 1e-4)
+        );
+    }
+
+    #[test]
+    fn visual_chunk_group_batches_2x2_sim_chunks_with_shifted_indices() {
+        let map_w: u16 = 32;
+        let map_h: u16 = 32;
+        let mut tiles = vec![TilePacked4B::flat_dry_land(0, 0); (map_w * map_h) as usize];
+        // Put water in two different 16x16 sim chunks: (0,0) and (1,1)
+        tiles[2 * 32 + 2] = TilePacked4B::deep_naval_water(0, 0);
+        tiles[20 * 32 + 20] = TilePacked4B::deep_naval_water(0, 0);
+        let bridges = [BridgeSpanRecord::default(); 16];
+        let dams = [DamBreachState::default(); 4];
+        let combined =
+            build_visual_chunk_group_geometry(&tiles, map_w, map_h, &bridges, &dams, 2, 2, 0, 0);
+        assert_eq!(combined.terrain_positions.len(), 1024 * 4);
+        assert_eq!(combined.water_positions.len(), 8);
+        assert_eq!(
+            combined.water_indices,
+            vec![0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6]
         );
     }
 }

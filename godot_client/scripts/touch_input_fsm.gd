@@ -609,6 +609,8 @@ func screen_to_ground_cm(screen_px: Vector2) -> Vector2i:
 	var ray := camera_controller.screen_to_ray(screen_px)
 	var origin: Vector3 = ray["origin"]
 	var dir: Vector3 = ray["dir"]
+	if sim_bridge != null and sim_bridge.has_method("raycast_terrain_cm"):
+		return sim_bridge.call("raycast_terrain_cm", origin, dir)
 	if absf(dir.y) < 0.0001:
 		return Vector2i(int(round(origin.x * 100.0)), int(round(origin.z * 100.0)))
 	var t := -origin.y / dir.y

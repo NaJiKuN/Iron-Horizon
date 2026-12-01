@@ -23,7 +23,7 @@ use crate::math::xoshiro256ss::Xoshiro256StarStar;
 use crate::pathfinding::chunked_hpa::{ChunkedHpaStar, resolve_destination_with_radial_fallback};
 use crate::pathfinding::lazy_flow_field::LazyFlowFieldCache;
 use crate::pathfinding::rvo_nonholonomic::{LocomotionMode, RvoAgentState, RvoLocomotionArena};
-use crate::pathfinding::terrain_grid::{TILE_SIZE_CM, TerrainGrid};
+use crate::pathfinding::terrain_grid::{ELEVATION_STEP_CM, TILE_SIZE_CM, TerrainGrid};
 use crate::pathfinding::tile_packed::{
     BridgeSpanRecord, DamBreachState, NavDomain, PassabilityBits, TilePacked4B,
 };
@@ -529,8 +529,16 @@ impl SimWorld {
         credits_pool: i32,
         is_rich: bool,
     ) -> Option<u32> {
-        self.economy
-            .spawn_supply_node(tile_x, tile_y, credits_pool, is_rich, &mut self.entities)
+        let pos_z_cm =
+            (self.terrain.tile_at(tile_x, tile_y).base_elevation() as i32) * ELEVATION_STEP_CM;
+        self.economy.spawn_supply_node_with_z(
+            tile_x,
+            tile_y,
+            pos_z_cm,
+            credits_pool,
+            is_rich,
+            &mut self.entities,
+        )
     }
 
     /// Force-refreshes `SensorGrid4Hz` and `PerPlayerGhostMap` immediately at current tick (useful right after scenario/test spawn).
@@ -667,6 +675,16 @@ impl SimWorld {
                 && ent_snap.kind == EntityKind::Unit
                 && ent_snap.hp_current > 0
             {
+                if ent_snap.domain != NavDomain::Air {
+                    let surface_z = self.terrain.sample_surface_z_cm(
+                        ent_snap.pos_x_cm,
+                        ent_snap.pos_y_cm,
+                        ent_snap.domain,
+                    );
+                    if let Some(u_mut) = self.entities.get_mut(eid) {
+                        u_mut.pos_z_cm = surface_z;
+                    }
+                }
                 if ent_snap.domain == NavDomain::Air {
                     let home_af = self.find_airfield_for_new_aircraft(
                         ent_snap.owner_slot,

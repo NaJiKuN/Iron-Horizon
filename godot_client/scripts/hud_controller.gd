@@ -18,6 +18,7 @@ const LABELS_EN: Dictionary = {
 	"power": "POWER",
 	"cap": "CAP",
 	"xp": "XP",
+	"map": "MAP",
 	"drawer_open": "CMD",
 	"drawer_close": "HIDE",
 	"lasso": "LASSO",
@@ -26,10 +27,21 @@ const LABELS_EN: Dictionary = {
 	"train_inf": "INF",
 	"train_tank": "MBT",
 	"build_pwr": "PWR",
+	"build_ref": "REF",
+	"build_bks": "BKS",
+	"build_fac": "FAC",
+	"build_tur": "TUR",
 	"pause_q": "PAUSE",
 	"rally": "RALLY",
 	"ping": "PING",
 	"mcr": "MCR",
+	"atk_move": "A-MV",
+	"queue": "Q",
+	"paused": "PAUSED",
+	"pings": "PINGS",
+	"blips": "BLIPS",
+	"tick": "T",
+	"vis": "VIS",
 	"low_power": "LOW POWER — RADAR OFFLINE",
 	"blackout": "BLACKOUT — SYSTEMS DOWN",
 	"stalemate": "STALEMATE DRAW IN",
@@ -43,6 +55,7 @@ const LABELS_AR: Dictionary = {
 	"power": "طاقة",
 	"cap": "وحدات",
 	"xp": "خبرة",
+	"map": "خريطة",
 	"drawer_open": "أوامر",
 	"drawer_close": "إخفاء",
 	"lasso": "تحديد",
@@ -51,10 +64,21 @@ const LABELS_AR: Dictionary = {
 	"train_inf": "مشاة",
 	"train_tank": "دبابة",
 	"build_pwr": "محطة",
+	"build_ref": "مصفاة",
+	"build_bks": "ثكنة",
+	"build_fac": "مصنع",
+	"build_tur": "برج",
 	"pause_q": "إيقاف",
 	"rally": "تجمع",
 	"ping": "إشارة",
 	"mcr": "قيادة",
+	"atk_move": "هجوم",
+	"queue": "طابور",
+	"paused": "متوقف",
+	"pings": "إشارات",
+	"blips": "أهداف",
+	"tick": "د",
+	"vis": "مرئي",
 	"low_power": "طاقة منخفضة — الرادار متوقف",
 	"blackout": "انقطاع كامل للطاقة",
 	"stalemate": "تعادل تلقائي خلال",
@@ -94,6 +118,7 @@ var _drawer_labels: Array[Label] = []
 var _top_buttons: Array[Button] = []
 var _pill_buttons: Array[Button] = []
 var _drawer_buttons: Array[Button] = []
+var _drawer_btn_keys: Array[String] = []
 
 var _ui_scale: float = 1.0
 var _last_target_ui_scale: float = 1.0
@@ -112,12 +137,14 @@ var _lbl_xp: Label = null
 var _lbl_sw: Label = null
 var _lbl_fps: Label = null
 var _lbl_banner: Label = null
+var _btn_map: Button = null
 var _btn_compass: Button = null
 var _btn_lang: Button = null
 var _btn_hand: Button = null
 var _btn_drawer_toggle: Button = null
 var _btn_lasso: Button = null
 var _btn_form: Button = null
+var _btn_deselect: Button = null
 var _lbl_selected: Label = null
 var _lbl_queues: Label = null
 var _lbl_pings: Label = null
@@ -280,8 +307,12 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 		var sq_m := int(sel.get("squad_max", 0))
 		_lbl_selected.text = "#%d %s | HP %d/%d | V%d | SQ %d/%d" % [sel_id, proto, hp_c, hp_m, vet, sq_a, sq_m]
 	else:
-		_lbl_selected.text = "ATC vs VID | T:%d | VIS:%d" % [
+		var map_lbl := _resolve_current_map_badge()
+		_lbl_selected.text = "%s | %s:%d | %s:%d" % [
+			map_lbl,
+			tr["tick"],
 			int(latest_telemetry.get("tick", 0)),
+			tr["vis"],
 			int(latest_telemetry.get("visible_entity_count", 0))
 		]
 
@@ -290,15 +321,17 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	if queues.size() > 0:
 		var q0: Dictionary = queues[0]
 		var pct := int(int(q0.get("progress_bps", 0)) / 100)
-		var paused_str := " [PAUSED]" if bool(q0.get("is_paused", false)) else ""
-		_lbl_queues.text = "Q:%d | x%d %d%%%s" % [queues.size(), int(q0.get("queued_count", 0)), pct, paused_str]
+		var paused_str := (" [%s]" % tr["paused"]) if bool(q0.get("is_paused", false)) else ""
+		_lbl_queues.text = "%s:%d | x%d %d%%%s" % [tr["queue"], queues.size(), int(q0.get("queued_count", 0)), pct, paused_str]
 	else:
-		_lbl_queues.text = "Q:0"
+		_lbl_queues.text = "%s:0" % tr["queue"]
 
 	# Tactical Pings (`tactical_pings[16]`)
 	var pings: Array = latest_telemetry.get("tactical_pings", [])
-	_lbl_pings.text = "PINGS:%d | BLIPS:%d" % [
+	_lbl_pings.text = "%s:%d | %s:%d" % [
+		tr["pings"],
 		pings.size(),
+		tr["blips"],
 		(latest_telemetry.get("radar_blips", PackedInt32Array()) as PackedInt32Array).size()
 	]
 
@@ -422,6 +455,7 @@ func _build_hud_tree() -> void:
 	_top_buttons.clear()
 	_pill_buttons.clear()
 	_drawer_buttons.clear()
+	_drawer_btn_keys.clear()
 
 	# 1. Top Slim Status Bar (`height = 56 px`, all buttons >= 48x48)
 	_top_bar = PanelContainer.new()
@@ -455,6 +489,11 @@ func _build_hud_tree() -> void:
 	_top_row.add_child(spacer)
 	_top_row.add_child(_lbl_fps)
 
+	_btn_map = _make_touch_button("MAP:SLICE", func():
+		var p := get_parent()
+		if p != null and p.has_method("cycle_next_map"):
+			p.call("cycle_next_map")
+	)
 	_btn_compass = _make_touch_button("N", func():
 		if camera_controller != null:
 			camera_controller.reset_north_up_compass()
@@ -468,7 +507,7 @@ func _build_hud_tree() -> void:
 	_btn_drawer_toggle = _make_touch_button("HIDE", func():
 		set_drawer_expanded(!drawer_expanded)
 	)
-	for b in [_btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
+	for b in [_btn_map, _btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
 		_top_row.add_child(b)
 		_top_buttons.append(b)
 
@@ -499,11 +538,13 @@ func _build_hud_tree() -> void:
 
 	_minimap_wrap = Control.new()
 	_minimap_wrap.custom_minimum_size = Vector2(216.0, 216.0)
+	_minimap_wrap.clip_contents = true
 	_minimap_wrap.gui_input.connect(_on_minimap_gui_input)
 	_minimap_panel.add_child(_minimap_wrap)
 
 	_minimap_rect = TextureRect.new()
 	_minimap_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_minimap_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_minimap_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	_minimap_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_minimap_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -540,11 +581,11 @@ func _build_hud_tree() -> void:
 		if touch_fsm != null:
 			touch_fsm.set_form_pill_held(false)
 	)
-	var btn_deselect := _make_touch_button("X", func():
+	_btn_deselect = _make_touch_button("X", func():
 		if touch_fsm != null:
 			touch_fsm.clear_selection()
 	)
-	for pb in [_btn_lasso, _btn_form, btn_deselect]:
+	for pb in [_btn_lasso, _btn_form, _btn_deselect]:
 		_pill_row.add_child(pb)
 		_pill_buttons.append(pb)
 
@@ -557,11 +598,11 @@ func _build_hud_tree() -> void:
 		_pill_row.add_child(b_btn)
 		_pill_buttons.append(b_btn)
 
-	# 5. Collapsible Context Command Drawer (`<= 380x220` compact tactical drawer at 1.0x)
+	# 5. Collapsible Context Command Drawer (`<= 396x212` compact 6x2 tactical drawer at 1.0x)
 	_context_drawer = PanelContainer.new()
 	_context_drawer.name = "ContextCommandDrawer"
 	_context_drawer.add_theme_stylebox_override("panel", _panel_style)
-	_context_drawer.custom_minimum_size = Vector2(380.0, 212.0)
+	_context_drawer.custom_minimum_size = Vector2(396.0, 212.0)
 	_root_ctrl.add_child(_context_drawer)
 
 	_drawer_col = VBoxContainer.new()
@@ -570,7 +611,7 @@ func _build_hud_tree() -> void:
 	_drawer_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_context_drawer.add_child(_drawer_col)
 
-	_lbl_selected = _make_status_label("ATC vs VID", Color(0.88, 0.96, 1.0, 1.0))
+	_lbl_selected = _make_status_label("SLICE", Color(0.88, 0.96, 1.0, 1.0))
 	_lbl_selected.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_queues = _make_status_label("Q:0", Color(0.46, 0.94, 0.72, 1.0))
 	_lbl_queues.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -582,45 +623,73 @@ func _build_hud_tree() -> void:
 		_drawer_labels.append(dl)
 
 	_cmd_grid = GridContainer.new()
-	_cmd_grid.columns = 4
+	_cmd_grid.columns = 6
 	_cmd_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cmd_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_cmd_grid.add_theme_constant_override("h_separation", 6)
 	_cmd_grid.add_theme_constant_override("v_separation", 6)
 	_drawer_col.add_child(_cmd_grid)
 
-	_add_drawer_cmd_button("PWR", func():
+	_add_drawer_cmd_button("build_pwr", "PWR", func():
 		if touch_fsm != null:
 			touch_fsm.enter_build_placement("atc_fusion_plant", Vector2i(2, 2))
 	)
-	_add_drawer_cmd_button("INF", func():
-		_enqueue_from_owned_producer("atc_infantry_barracks", "atc_sentinel_squad")
+	_add_drawer_cmd_button("build_ref", "REF", func():
+		if touch_fsm != null:
+			touch_fsm.enter_build_placement("atc_supply_refinery", Vector2i(3, 3))
 	)
-	_add_drawer_cmd_button("MBT", func():
-		_enqueue_from_owned_producer("atc_war_factory", "atc_vanguard_mbt")
+	_add_drawer_cmd_button("build_bks", "BKS", func():
+		if touch_fsm != null:
+			touch_fsm.enter_build_placement("atc_infantry_barracks", Vector2i(2, 2))
 	)
-	_add_drawer_cmd_button("PAUSE", func():
-		_pause_owned_producer("atc_infantry_barracks")
+	_add_drawer_cmd_button("build_fac", "FAC", func():
+		if touch_fsm != null:
+			touch_fsm.enter_build_placement("atc_war_factory", Vector2i(3, 3))
 	)
-	_add_drawer_cmd_button("RALLY", func():
-		if sim_bridge != null and camera_controller != null:
-			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
-			if prod_id > 0:
-				sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, 5400, 6600, 0, 0, PackedInt32Array())
+	_add_drawer_cmd_button("build_tur", "TUR", func():
+		if touch_fsm != null:
+			touch_fsm.enter_build_placement("atc_laser_ciws_turret", Vector2i(1, 1))
 	)
-	_add_drawer_cmd_button("PING", func():
+	_add_drawer_cmd_button("ping", "PING", func():
 		if sim_bridge != null and camera_controller != null:
 			var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
 			var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
 			sim_bridge.call("submit_command", local_player_slot, 25, 0, 0, 0, fx, fy, 0, 0, PackedInt32Array())
 	)
-	_add_drawer_cmd_button("MCR", func():
+	_add_drawer_cmd_button("train_inf", "INF", func():
+		_enqueue_from_owned_producer("atc_infantry_barracks", "atc_sentinel_squad")
+	)
+	_add_drawer_cmd_button("train_tank", "MBT", func():
+		_enqueue_from_owned_producer("atc_war_factory", "atc_vanguard_mbt")
+	)
+	_add_drawer_cmd_button("pause_q", "PAUSE", func():
+		if sim_bridge == null:
+			return
+		var bks_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_infantry_barracks")
+		var wf_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
+		var prod_id := bks_id if bks_id > 0 else wf_id
+		if prod_id > 0:
+			sim_bridge.call("submit_command", local_player_slot, 28, 0, prod_id, 0, 0, 0, 0, 0, PackedInt32Array())
+	)
+	_add_drawer_cmd_button("rally", "RALLY", func():
+		if sim_bridge != null and camera_controller != null:
+			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
+			if prod_id <= 0:
+				prod_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_infantry_barracks")
+			if prod_id > 0:
+				var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
+				var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
+				sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, fx, fy, 0, 0, PackedInt32Array())
+	)
+	_add_drawer_cmd_button("mcr", "MCR", func():
 		if sim_bridge != null:
 			var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_command_mcr")
+			if mcr_id <= 0:
+				mcr_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_command_hq")
 			if mcr_id > 0:
 				sim_bridge.call("submit_command", local_player_slot, 15, 0, mcr_id, 0, 0, 0, 0, 0, PackedInt32Array([mcr_id]))
 	)
-	_add_drawer_cmd_button("A-MV", func():
+	_add_drawer_cmd_button("atk_move", "A-MV", func():
 		if touch_fsm != null:
 			touch_fsm.toggle_attack_move_armed()
 	)
@@ -726,7 +795,7 @@ func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r:
 			roundf(60.0 * lerpf(1.0, ui_s, 0.72)),
 			roundf(48.0 * lerpf(1.0, ui_s, 0.75)) + pad_px * 2.0 + 4.0
 		)
-		var est_drw_w := roundf(384.0 * lerpf(1.0, ui_s, 0.78))
+		var est_drw_w := roundf(400.0 * lerpf(1.0, ui_s, 0.78))
 		var est_drw_h := roundf(216.0 * lerpf(1.0, ui_s, 0.68))
 		var est_banner := (0.36 * vp_sz.x) * roundf(38.0 * lerpf(1.0, ui_s, 0.52))
 		var est_ratio := (top_w * est_top_h + est_mm * est_mm + est_pill_w * est_pill_h + est_drw_w * est_drw_h + est_banner) / vp_area
@@ -777,7 +846,7 @@ func _apply_scaled_theme_metrics(ui_s: float, top_sep_scale: float = 1.0) -> voi
 		_minimap_wrap.custom_minimum_size = Vector2(mm_inner, mm_inner)
 	_minimap_panel.custom_minimum_size = Vector2(mm_outer, mm_outer)
 
-	var target_drawer_w := roundf(380.0 * lerpf(1.0, ui_s, 0.78))
+	var target_drawer_w := roundf(396.0 * lerpf(1.0, ui_s, 0.78))
 	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
 	_context_drawer.custom_minimum_size = Vector2(target_drawer_w, target_drawer_h)
 
@@ -824,6 +893,18 @@ func _apply_language_and_handedness() -> void:
 	_btn_hand.text = "LH" if is_left_handed else "RH"
 	var tr: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
 	_btn_drawer_toggle.text = tr["drawer_close"] if drawer_expanded else tr["drawer_open"]
+	if _btn_map != null:
+		_btn_map.text = "%s:%s" % [tr["map"], _resolve_current_map_badge()]
+	if _btn_lasso != null:
+		_btn_lasso.text = tr["lasso"]
+	if _btn_form != null:
+		_btn_form.text = tr["form"]
+	if _btn_deselect != null:
+		_btn_deselect.text = tr["deselect"]
+	for i in range(mini(_drawer_buttons.size(), _drawer_btn_keys.size())):
+		var k: String = _drawer_btn_keys[i]
+		if tr.has(k):
+			_drawer_buttons[i].text = str(tr[k])
 
 	_apply_scaled_theme_metrics(ui_s)
 	var available_top_w := maxf(320.0, vp_sz.x - inset_l - inset_r)
@@ -838,7 +919,7 @@ func _apply_language_and_handedness() -> void:
 	var pad_px := int(round(6.0 * lerpf(1.0, ui_s, 0.50)))
 	var mm_inner := roundf(216.0 * lerpf(1.0, ui_s, 0.50))
 	var mm_outer := mm_inner + float(pad_px * 2)
-	var target_drawer_w := roundf(380.0 * lerpf(1.0, ui_s, 0.78))
+	var target_drawer_w := roundf(396.0 * lerpf(1.0, ui_s, 0.78))
 	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
 
 	var top_bar_h := maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.55)), _top_bar.get_combined_minimum_size().y)
@@ -991,12 +1072,30 @@ func _on_camera_snap_changed(snap_index: int, _az_cdeg: int) -> void:
 		const COMPASS_LABELS := ["N", "E", "S", "W"]
 		_btn_compass.text = COMPASS_LABELS[snap_index & 3]
 
-func _add_drawer_cmd_button(label_text: String, on_pressed: Callable) -> void:
+func _resolve_current_map_badge() -> String:
+	var p := get_parent()
+	if p != null and p.has_method("get_current_map_label"):
+		return str(p.call("get_current_map_label", is_arabic_rtl))
+	if sim_bridge != null:
+		var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+		var mid := str(meta.get("map_id", ""))
+		if mid == "official_metro_crossing":
+			return "مترو" if is_arabic_rtl else "METRO"
+		if mid == "official_scorched_wadi":
+			return "وادي" if is_arabic_rtl else "WADI"
+		if mid == "official_highland_hydro_dam":
+			return "سد" if is_arabic_rtl else "DAM"
+		if mid == "official_archipelago_strait":
+			return "مضيق" if is_arabic_rtl else "STRAIT"
+	return "شريحة" if is_arabic_rtl else "SLICE"
+
+func _add_drawer_cmd_button(label_key: String, label_text: String, on_pressed: Callable) -> void:
 	var c_btn := _make_touch_button(label_text, on_pressed)
 	c_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	c_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_cmd_grid.add_child(c_btn)
 	_drawer_buttons.append(c_btn)
+	_drawer_btn_keys.append(label_key)
 
 static func _make_status_label(text: String, col: Color) -> Label:
 	var lbl := Label.new()

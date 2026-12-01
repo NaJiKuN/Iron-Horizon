@@ -8,7 +8,7 @@ use crate::data::faction_registry::{
     AltitudeBand, BuildLineKind, ProductionCategory, prototype_hash_id_from_str,
 };
 use crate::data::socket_tables::{CANONICAL_SOUTH_FACING_CDEG, SocketTables};
-use crate::pathfinding::terrain_grid::{TILE_SIZE_CM, TerrainGrid};
+use crate::pathfinding::terrain_grid::{ELEVATION_STEP_CM, TILE_SIZE_CM, TerrainGrid};
 use crate::pathfinding::tile_packed::{NavDomain, PassabilityBits};
 use crate::serialization::codec::DeterministicXxh64;
 use crate::serialization::lz4_snapshot::{SnapshotError, SnapshotReader, SnapshotWriter};
@@ -611,6 +611,8 @@ impl EconomyProductionSystem {
             (tile_x0 as i32) * TILE_SIZE_CM + ((spec.footprint_w as i32) * TILE_SIZE_CM) / 2;
         let center_y_cm =
             (tile_y0 as i32) * TILE_SIZE_CM + ((spec.footprint_h as i32) * TILE_SIZE_CM) / 2;
+        let pos_z_cm =
+            (terrain.tile_at(tile_x0, tile_y0).base_elevation() as i32) * ELEVATION_STEP_CM;
 
         let ent = EntityState {
             entity_id: eid,
@@ -625,7 +627,7 @@ impl EconomyProductionSystem {
             armor_class: spec.armor_class,
             pos_x_cm: center_x_cm,
             pos_y_cm: center_y_cm,
-            pos_z_cm: 0,
+            pos_z_cm,
             footprint_x0: tile_x0,
             footprint_y0: tile_y0,
             footprint_w: spec.footprint_w,
@@ -684,6 +686,18 @@ impl EconomyProductionSystem {
         is_rich: bool,
         entities: &mut SparseSet<EntityState>,
     ) -> Option<u32> {
+        self.spawn_supply_node_with_z(tile_x, tile_y, 0, credits_pool, is_rich, entities)
+    }
+
+    pub fn spawn_supply_node_with_z(
+        &mut self,
+        tile_x: u16,
+        tile_y: u16,
+        pos_z_cm: i32,
+        credits_pool: i32,
+        is_rich: bool,
+        entities: &mut SparseSet<EntityState>,
+    ) -> Option<u32> {
         let eid = self.allocate_entity_id();
         let cx = (tile_x as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2;
         let cy = (tile_y as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2;
@@ -700,6 +714,7 @@ impl EconomyProductionSystem {
             armor_class: ArmorClass::StructureReinforced,
             pos_x_cm: cx,
             pos_y_cm: cy,
+            pos_z_cm,
             footprint_x0: tile_x,
             footprint_y0: tile_y,
             footprint_w: 1,
@@ -1026,6 +1041,7 @@ impl EconomyProductionSystem {
             spec.build_ticks.max(1)
         };
 
+        let pos_z_cm = (terrain.tile_at(tx0, ty0).base_elevation() as i32) * ELEVATION_STEP_CM;
         let eid = self.allocate_entity_id();
         let ent = EntityState {
             entity_id: eid,
@@ -1040,7 +1056,7 @@ impl EconomyProductionSystem {
             armor_class: spec.armor_class,
             pos_x_cm: center_x_cm,
             pos_y_cm: center_y_cm,
-            pos_z_cm: 0,
+            pos_z_cm,
             footprint_x0: tx0,
             footprint_y0: ty0,
             footprint_w: spec.footprint_w,

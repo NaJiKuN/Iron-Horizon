@@ -5,10 +5,10 @@ use std::time::Instant;
 use common::counting_alloc::CountingAllocator;
 use core_sim::{
     AiCatalog, AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers, BalanceMatrix,
-    CommandOpcode, CounterTelemetry30s, EntityKind, FactionRegistry, FixedAiCommandBuffer,
-    INVALID_ENTITY_ID, MatchEndReason, NavDomain, OfficialMapData, ProductionCategory,
-    RenderFrameArena, SimWorld, SimulationWorld, SocketTables, TILE_SIZE_CM,
-    build_world_for_official_map, prototype_hash_id_from_str,
+    CommandHeader, CommandOpcode, CounterTelemetry30s, ELEVATION_STEP_CM, EntityKind,
+    FactionRegistry, FixedAiCommandBuffer, INVALID_ENTITY_ID, LockstepCommandView, MatchEndReason,
+    NavDomain, OfficialMapData, ProductionCategory, RenderFrameArena, SimWorld, SimulationWorld,
+    SocketTables, TILE_SIZE_CM, build_world_for_official_map, prototype_hash_id_from_str,
 };
 
 #[global_allocator]
@@ -1033,4 +1033,125 @@ fn naval_skipped_on_dry_maps_and_allowed_on_water_maps() {
     // Ensure NavDomain::Naval isn't spuriously used on dry maps
     assert_ne!(NavDomain::Naval, NavDomain::Ground);
     assert_eq!(ProductionCategory::Naval as u8, 3);
+}
+
+#[test]
+fn elevated_terrain_structures_scaffolds_neutrals_and_harvesters_match_tile_z_cm() {
+    let _guard = ALLOC.lock_test_window();
+    let (balance, sockets, registry) = load_mini_data();
+    let map = OfficialMapData::from_json_str(METRO_MAP_JSON).expect("valid metro json");
+    let mut world = build_world_for_official_map(
+        &map,
+        "1v1",
+        707,
+        true,
+        balance,
+        sockets,
+        &registry,
+        &["atc", "vid"],
+    )
+    .expect("build metro 1v1");
+
+    let mut checked_elevated_struct = false;
+    let mut checked_elevated_neutral = false;
+    let mut hq_tile = (0_u16, 0_u16);
+    for ent in world.entities.as_slice() {
+        let tx = ent.footprint_x0;
+        let ty = ent.footprint_y0;
+        let expected_z =
+            (world.terrain.tile_at(tx, ty).base_elevation() as i32) * ELEVATION_STEP_CM;
+        if ent.kind == EntityKind::Structure {
+            assert_eq!(
+                ent.pos_z_cm, expected_z,
+                "structure #{} pos_z_cm must match tile ({tx},{ty}) elevation",
+                ent.entity_id
+            );
+            if expected_z > 0 {
+                checked_elevated_struct = true;
+                if ent.owner_slot == 0 && ent.is_hq_structure {
+                    hq_tile = (tx, ty);
+                }
+            }
+        } else if matches!(
+            ent.kind,
+            EntityKind::NeutralSupplyNode
+                | EntityKind::NeutralTechOilDerrick
+                | EntityKind::NeutralGarrison
+        ) {
+            assert_eq!(
+                ent.pos_z_cm, expected_z,
+                "neutral #{} pos_z_cm must match tile ({tx},{ty}) elevation",
+                ent.entity_id
+            );
+            if expected_z > 0 {
+                checked_elevated_neutral = true;
+            }
+        }
+    }
+    assert!(
+        checked_elevated_struct,
+        "MetroCrossing must spawn HQ on Tier >= 1 terrain"
+    );
+    assert!(
+        checked_elevated_neutral,
+        "MetroCrossing must spawn neutral entities on Tier >= 1 terrain"
+    );
+
+    // Place a scaffold on Tier-1 ground next to Player 0 HQ and verify scaffold pos_z_cm == 300
+    let sx = hq_tile.0 + 5;
+    let sy = hq_tile.1;
+    let pwr_hash = prototype_hash_id_from_str("atc_fusion_plant");
+    let hdr = CommandHeader {
+        turn_id: world.current_tick(),
+        player_slot: 0,
+        opcode: CommandOpcode::PlaceScaffold,
+        flags: 0,
+        primary_id: pwr_hash,
+        target_entity_id: 0,
+        target_x_cm: (sx as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2,
+        target_y_cm: (sy as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2,
+        aux_x_cm: 0,
+        aux_y_cm: 0,
+        sel_count: 0,
+        reserved: 0,
+    };
+    let view = LockstepCommandView { hdr, unit_ids: &[] };
+    world.step_tick(&[view]);
+
+    let expected_pwr_z =
+        (world.terrain.tile_at(sx, sy).base_elevation() as i32) * ELEVATION_STEP_CM;
+    assert!(expected_pwr_z > 0, "scaffold test tile must be Tier >= 1");
+    let pwr_ent = world
+        .entities
+        .as_slice()
+        .iter()
+        .find(|e| e.owner_slot == 0 && e.prototype_hash_id == pwr_hash)
+        .expect("placed power scaffold must exist");
+    assert_eq!(pwr_ent.pos_z_cm, expected_pwr_z);
+
+    // Spawn a harvester on Tier-1 ground and ensure pos_z_cm matches immediately & after step_tick
+    let harv_id = world
+        .spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_mule_harvester"),
+            (sx as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2,
+            ((sy + 3) as i32) * TILE_SIZE_CM + TILE_SIZE_CM / 2,
+            0,
+        )
+        .expect("spawn harvester");
+    let expected_harv_z =
+        (world.terrain.tile_at(sx, sy + 3).base_elevation() as i32) * ELEVATION_STEP_CM;
+    assert_eq!(
+        world.entities.get(harv_id).unwrap().pos_z_cm,
+        expected_harv_z
+    );
+    world.step_tick(&[]);
+    assert_eq!(
+        world.entities.get(harv_id).unwrap().pos_z_cm,
+        world.terrain.sample_surface_z_cm(
+            world.entities.get(harv_id).unwrap().pos_x_cm,
+            world.entities.get(harv_id).unwrap().pos_y_cm,
+            NavDomain::Ground
+        )
+    );
 }
