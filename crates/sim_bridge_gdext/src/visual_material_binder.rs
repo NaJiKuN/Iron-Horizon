@@ -366,6 +366,17 @@ impl DynamicFowMaterialBinder {
         }
     }
 
+    pub fn fow_texture_dimensions(&self) -> (u16, u16) {
+        if let Some(tex) = self.fow_curr_tex.as_ref() {
+            (
+                tex.get_width().max(0) as u16,
+                tex.get_height().max(0) as u16,
+            )
+        } else {
+            (self.fow_width, self.fow_height)
+        }
+    }
+
     pub fn update_build_and_range_preview(
         &mut self,
         preview_rect_m: Vector4,

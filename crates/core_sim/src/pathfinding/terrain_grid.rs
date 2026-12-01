@@ -52,6 +52,8 @@ pub struct TerrainGrid {
     dirty_domain_mask: u8,
     batch_defer_island_flush: bool,
     bfs_queue_scratch: Vec<u32>,
+    pass_scratch: Vec<u8>,
+    adj_scratch: Vec<u8>,
 }
 
 impl TerrainGrid {
@@ -111,6 +113,8 @@ impl TerrainGrid {
             dirty_domain_mask: DIRTY_DOMAIN_ALL,
             batch_defer_island_flush: false,
             bfs_queue_scratch: vec![0_u32; tile_count as usize],
+            pass_scratch: vec![0_u8; tile_count as usize],
+            adj_scratch: vec![0_u8; tile_count as usize],
         };
         grid.recompute_all_clearances_and_islands();
         grid.recompute_version_digest();
@@ -314,16 +318,21 @@ impl TerrainGrid {
         let eff_w = x_end - x0;
         let eff_h = y_end - y0;
 
+        let mut any_deep_naval_changed = false;
         let mut ty = y0;
         while ty < y_end {
             let mut tx = x0;
             while tx < x_end {
                 let idx = self.tile_index(tx, ty);
                 let mut t = self.tiles[idx as usize];
+                let was_deep = t.is_deep_naval_only();
                 if blocked {
                     t.set_passability_mask(PassabilityBits::NONE);
                 } else {
                     t.set_passability_mask(restored_passability);
+                }
+                if t.is_deep_naval_only() != was_deep {
+                    any_deep_naval_changed = true;
                 }
                 self.tiles[idx as usize] = t;
                 tx += 1;
@@ -365,7 +374,9 @@ impl TerrainGrid {
         ) {
             self.dirty_domain_mask |= DIRTY_DOMAIN_AMPHIB;
         }
-        self.dirty_domain_mask |= DIRTY_DOMAIN_LANDMASS;
+        if any_deep_naval_changed {
+            self.dirty_domain_mask |= DIRTY_DOMAIN_LANDMASS;
+        }
 
         if !self.batch_defer_island_flush {
             self.flush_dirty_islands();
@@ -870,6 +881,142 @@ impl TerrainGrid {
             && self.can_cardinal_base_step(from_x, to_y, to_x, to_y, domain)
     }
 
+    /// Pure-integer supercover line-of-sight passability test (`0` heap allocs, `0` floats).
+    /// Returns `true` iff `src` -> `dst` is unobstructed within `max_chebyshev_tiles` so RVO
+    /// can steer straight without building a full-grid `LazyFlowField`.
+    pub fn has_unobstructed_line(
+        &self,
+        src: TileCoord,
+        dst: TileCoord,
+        domain: NavDomain,
+        clearance_tier: u8,
+        max_chebyshev_tiles: u16,
+    ) -> bool {
+        if domain == NavDomain::Air {
+            return true;
+        }
+        if src == dst {
+            return true;
+        }
+        let dx_i = (dst.x as i32) - (src.x as i32);
+        let dy_i = (dst.y as i32) - (src.y as i32);
+        let adx = dx_i.abs();
+        let ady = dy_i.abs();
+        if adx.max(ady) > (max_chebyshev_tiles as i32) {
+            return false;
+        }
+        if !self.is_tile_passable_for(src.x, src.y, domain, clearance_tier)
+            || !self.is_tile_passable_for(dst.x, dst.y, domain, clearance_tier)
+        {
+            return false;
+        }
+
+        let sx = dx_i.signum();
+        let sy = dy_i.signum();
+        let mut x = src.x as i32;
+        let mut y = src.y as i32;
+        let mut err = adx - ady;
+        let mut guard: i32 = adx + ady + 2;
+
+        while (x != (dst.x as i32) || y != (dst.y as i32)) && guard > 0 {
+            guard -= 1;
+            let e2 = err * 2;
+            let step_x = e2 > -ady;
+            let step_y = e2 < adx;
+            let nx = if step_x { x + sx } else { x };
+            let ny = if step_y { y + sy } else { y };
+            if step_x {
+                err -= ady;
+            }
+            if step_y {
+                err += adx;
+            }
+            let cur_x = x as u16;
+            let cur_y = y as u16;
+            let nxt_x = nx as u16;
+            let nxt_y = ny as u16;
+            let step_ok = if domain == NavDomain::Ground
+                && nxt_x < self.width
+                && nxt_y < self.height
+            {
+                let w_u32 = self.width as u32;
+                let c_idx = (cur_y as u32) * w_u32 + (cur_x as u32);
+                let n_idx = (nxt_y as u32) * w_u32 + (nxt_x as u32);
+                let ta = self.tiles[c_idx as usize];
+                let tb = self.tiles[n_idx as usize];
+                if !ta.has_bridge()
+                    && !tb.has_bridge()
+                    && ta.slope_kind() == TileSlopeKind::Flat
+                    && tb.slope_kind() == TileSlopeKind::Flat
+                    && (ta.passability_mask() & PassabilityBits::GROUND) != 0
+                    && (tb.passability_mask() & PassabilityBits::GROUND) != 0
+                    && ta.base_elevation() == tb.base_elevation()
+                    && (clearance_tier == 0
+                        || (self.clearance_ground[c_idx as usize] >= clearance_tier
+                            && self.clearance_ground[n_idx as usize] >= clearance_tier))
+                {
+                    if step_x && step_y {
+                        let i1 = (cur_y as u32) * w_u32 + (nxt_x as u32);
+                        let i2 = (nxt_y as u32) * w_u32 + (cur_x as u32);
+                        let t1 = self.tiles[i1 as usize];
+                        let t2 = self.tiles[i2 as usize];
+                        if !t1.has_bridge()
+                            && !t2.has_bridge()
+                            && t1.slope_kind() == TileSlopeKind::Flat
+                            && t2.slope_kind() == TileSlopeKind::Flat
+                            && (t1.passability_mask() & PassabilityBits::GROUND) != 0
+                            && (t2.passability_mask() & PassabilityBits::GROUND) != 0
+                            && t1.base_elevation() == ta.base_elevation()
+                            && t2.base_elevation() == ta.base_elevation()
+                            && (clearance_tier == 0
+                                || (self.clearance_ground[i1 as usize] >= clearance_tier
+                                    && self.clearance_ground[i2 as usize] >= clearance_tier))
+                        {
+                            true
+                        } else {
+                            self.can_step_domain(cur_x, cur_y, nxt_x, nxt_y, domain, clearance_tier)
+                        }
+                    } else {
+                        true
+                    }
+                } else {
+                    self.can_step_domain(cur_x, cur_y, nxt_x, nxt_y, domain, clearance_tier)
+                }
+            } else {
+                self.can_step_domain(cur_x, cur_y, nxt_x, nxt_y, domain, clearance_tier)
+            };
+            if !step_ok {
+                return false;
+            }
+            x = nx;
+            y = ny;
+        }
+        x == (dst.x as i32) && y == (dst.y as i32)
+    }
+
+    pub fn can_cardinal_base_step_assuming_passable(
+        &self,
+        ax: u16,
+        ay: u16,
+        bx: u16,
+        by: u16,
+        domain: NavDomain,
+    ) -> bool {
+        match domain {
+            NavDomain::Air => true,
+            NavDomain::Naval => {
+                let ta = self.tile_at(ax, ay);
+                let tb = self.tile_at(bx, by);
+                self.effective_water_elevation(ta) == self.effective_water_elevation(tb)
+            }
+            NavDomain::Ground => self.can_cardinal_surface_ramp_or_deck_step(ax, ay, bx, by),
+            NavDomain::Amphibious => {
+                self.can_cardinal_surface_ramp_or_deck_step(ax, ay, bx, by)
+                    || self.can_cardinal_amphib_water_or_shore_step(ax, ay, bx, by)
+            }
+        }
+    }
+
     fn can_cardinal_base_step(
         &self,
         ax: u16,
@@ -883,15 +1030,7 @@ impl TerrainGrid {
         {
             return false;
         }
-        match domain {
-            NavDomain::Air => true,
-            NavDomain::Naval => self.can_cardinal_water_step(ax, ay, bx, by),
-            NavDomain::Ground => self.can_cardinal_ground_step(ax, ay, bx, by),
-            NavDomain::Amphibious => {
-                self.can_cardinal_surface_ramp_or_deck_step(ax, ay, bx, by)
-                    || self.can_cardinal_amphib_water_or_shore_step(ax, ay, bx, by)
-            }
-        }
+        self.can_cardinal_base_step_assuming_passable(ax, ay, bx, by, domain)
     }
 
     fn effective_water_elevation(&self, t: TilePacked4B) -> u8 {
@@ -910,26 +1049,6 @@ impl TerrainGrid {
         } else {
             t.base_elevation()
         }
-    }
-
-    fn can_cardinal_water_step(&self, ax: u16, ay: u16, bx: u16, by: u16) -> bool {
-        let ta = self.tile_at(ax, ay);
-        let tb = self.tile_at(bx, by);
-        if !self.is_tile_base_passable(ax, ay, NavDomain::Naval)
-            || !self.is_tile_base_passable(bx, by, NavDomain::Naval)
-        {
-            return false;
-        }
-        self.effective_water_elevation(ta) == self.effective_water_elevation(tb)
-    }
-
-    fn can_cardinal_ground_step(&self, ax: u16, ay: u16, bx: u16, by: u16) -> bool {
-        if !self.is_tile_base_passable(ax, ay, NavDomain::Ground)
-            || !self.is_tile_base_passable(bx, by, NavDomain::Ground)
-        {
-            return false;
-        }
-        self.can_cardinal_surface_ramp_or_deck_step(ax, ay, bx, by)
     }
 
     fn can_cardinal_surface_ramp_or_deck_step(&self, ax: u16, ay: u16, bx: u16, by: u16) -> bool {
@@ -1380,67 +1499,77 @@ impl TerrainGrid {
     }
 
     fn rebuild_domain_islands_zero_alloc(&mut self, domain: NavDomain) {
-        let total = (self.width as u32) * (self.height as u32);
-        let mut clr_i: u32 = 0;
-        while clr_i < total {
-            match domain {
-                NavDomain::Ground => self.island_ground[clr_i as usize] = 0,
-                NavDomain::Naval => self.island_naval[clr_i as usize] = 0,
-                NavDomain::Amphibious => self.island_amphib[clr_i as usize] = 0,
-                NavDomain::Air => {}
-            }
-            clr_i += 1;
+        if domain == NavDomain::Air {
+            return;
         }
+        let width = self.width;
+        let height = self.height;
+        let w_u32 = width as u32;
+        let w_i32 = width as i32;
+        let total = w_u32 * (height as u32);
+        let nbr_offset: [i32; 8] = [
+            1,
+            w_i32 + 1,
+            w_i32,
+            w_i32 - 1,
+            -1,
+            -w_i32 - 1,
+            -w_i32,
+            -w_i32 + 1,
+        ];
+
+        let mut pass_scratch = core::mem::take(&mut self.pass_scratch);
+        let mut adj_scratch = core::mem::take(&mut self.adj_scratch);
+        self.write_adj_mask_fast(domain, 0, &mut pass_scratch, &mut adj_scratch);
+        self.pass_scratch = pass_scratch;
+
+        let island_slice: &mut [u16] = match domain {
+            NavDomain::Ground => &mut self.island_ground,
+            NavDomain::Naval => &mut self.island_naval,
+            NavDomain::Amphibious => &mut self.island_amphib,
+            NavDomain::Air => {
+                self.adj_scratch = adj_scratch;
+                return;
+            }
+        };
+        island_slice.fill(0);
 
         let mut next_island_id: u16 = 1;
-        let mut sy: u16 = 0;
-        while sy < self.height {
-            let mut sx: u16 = 0;
-            while sx < self.width {
-                if self.domain_island_id(domain, sx, sy) == 0
-                    && self.is_tile_base_passable(sx, sy, domain)
-                {
-                    let assigned_id = next_island_id;
-                    next_island_id = next_island_id.saturating_add(1);
-                    if next_island_id == 0 {
-                        next_island_id = u16::MAX;
-                    }
+        let mut start_idx: u32 = 0;
+        while start_idx < total {
+            if island_slice[start_idx as usize] == 0
+                && (self.pass_scratch[start_idx as usize] & 1) != 0
+            {
+                let assigned_id = next_island_id;
+                next_island_id = next_island_id.saturating_add(1);
+                if next_island_id == 0 {
+                    next_island_id = u16::MAX;
+                }
 
-                    self.set_domain_island_entry(domain, sx, sy, assigned_id);
-                    let start_idx = self.tile_index(sx, sy);
-                    self.bfs_queue_scratch[0] = start_idx;
-                    let mut head: u32 = 0;
-                    let mut tail: u32 = 1;
+                island_slice[start_idx as usize] = assigned_id;
+                self.bfs_queue_scratch[0] = start_idx;
+                let mut head: u32 = 0;
+                let mut tail: u32 = 1;
 
-                    while head < tail {
-                        let cur_idx = self.bfs_queue_scratch[head as usize];
-                        head += 1;
-                        let cx = (cur_idx % (self.width as u32)) as u16;
-                        let cy = (cur_idx / (self.width as u32)) as u16;
-
-                        let mut dir_i: u32 = 0;
-                        while dir_i < 8 {
-                            let nx_i32 = (cx as i32) + DIR8_DX[dir_i as usize];
-                            let ny_i32 = (cy as i32) + DIR8_DY[dir_i as usize];
-                            if self.in_bounds(nx_i32, ny_i32) {
-                                let nx = nx_i32 as u16;
-                                let ny = ny_i32 as u16;
-                                if self.domain_island_id(domain, nx, ny) == 0
-                                    && self.can_step_domain(cx, cy, nx, ny, domain, 0)
-                                {
-                                    self.set_domain_island_entry(domain, nx, ny, assigned_id);
-                                    self.bfs_queue_scratch[tail as usize] = self.tile_index(nx, ny);
-                                    tail += 1;
-                                }
-                            }
-                            dir_i += 1;
+                while head < tail {
+                    let cur_idx = self.bfs_queue_scratch[head as usize];
+                    head += 1;
+                    let mut m = adj_scratch[cur_idx as usize];
+                    while m != 0 {
+                        let d = m.trailing_zeros() as u8;
+                        m &= m - 1;
+                        let n_idx = ((cur_idx as i32) + nbr_offset[d as usize]) as u32;
+                        if island_slice[n_idx as usize] == 0 {
+                            island_slice[n_idx as usize] = assigned_id;
+                            self.bfs_queue_scratch[tail as usize] = n_idx;
+                            tail += 1;
                         }
                     }
                 }
-                sx += 1;
             }
-            sy += 1;
+            start_idx += 1;
         }
+        self.adj_scratch = adj_scratch;
     }
 
     fn rebuild_landmass_islands_zero_alloc(&mut self) {
@@ -1662,5 +1791,256 @@ impl TerrainGrid {
         self.recompute_all_clearances_and_islands();
         self.recompute_version_digest();
         Ok(())
+    }
+
+    /// Populates `adj_mask[0..w*h]` directly from `self.tiles` and `self.clearance_*` (`0` heap allocs).
+    pub fn write_adj_mask_fast(
+        &self,
+        domain: NavDomain,
+        clearance_tier: u8,
+        scratch: &mut [u8],
+        adj_mask: &mut [u8],
+    ) {
+        if self.width == 0 || self.height == 0 {
+            return;
+        }
+        self.write_adj_mask_rect(
+            0,
+            0,
+            self.width - 1,
+            self.height - 1,
+            domain,
+            clearance_tier,
+            scratch,
+            adj_mask,
+        );
+    }
+
+    /// Incrementally updates `adj_mask` across `[rx0..=rx1] x [ry0..=ry1]` (`0` heap allocs).
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_adj_mask_rect(
+        &self,
+        rx0: u16,
+        ry0: u16,
+        rx1: u16,
+        ry1: u16,
+        domain: NavDomain,
+        clearance_tier: u8,
+        scratch: &mut [u8],
+        adj_mask: &mut [u8],
+    ) {
+        const PASS_BIT: u8 = 1 << 0;
+        const EAST_BIT: u8 = 1 << 1;
+        const SOUTH_BIT: u8 = 1 << 2;
+
+        let width = self.width;
+        let height = self.height;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let max_x = width - 1;
+        let max_y = height - 1;
+        let rx0 = rx0.min(max_x);
+        let ry0 = ry0.min(max_y);
+        let rx1 = rx1.min(max_x);
+        let ry1 = ry1.min(max_y);
+        if rx0 > rx1 || ry0 > ry1 {
+            return;
+        }
+
+        let px0 = rx0.saturating_sub(1);
+        let py0 = ry0.saturating_sub(1);
+        let px1 = rx1.saturating_add(2).min(max_x);
+        let py1 = ry1.saturating_add(2).min(max_y);
+
+        let cx0 = px0;
+        let cy0 = py0;
+        let cx1 = rx1.saturating_add(1).min(max_x);
+        let cy1 = ry1.saturating_add(1).min(max_y);
+
+        let w_u32 = width as u32;
+        let tiles = &self.tiles;
+        let check_clearance = domain != NavDomain::Air && clearance_tier > 0;
+        let clear_slice: &[u8] = match domain {
+            NavDomain::Ground => &self.clearance_ground,
+            NavDomain::Naval => &self.clearance_naval,
+            NavDomain::Amphibious => &self.clearance_amphib,
+            NavDomain::Air => &[],
+        };
+
+        let mut py = py0;
+        while py <= py1 {
+            let row_base = (py as u32) * w_u32;
+            let mut px = px0;
+            while px <= px1 {
+                let idx = row_base + (px as u32);
+                let t = tiles[idx as usize];
+                let base_ok = if domain == NavDomain::Air {
+                    true
+                } else if t.has_bridge() {
+                    let bid = t.bridge_or_struct_id() as u32;
+                    let rec = self.bridge_spans[bid as usize];
+                    match domain {
+                        NavDomain::Ground => rec.is_intact() && t.is_intact(),
+                        NavDomain::Naval => {
+                            rec.is_water_navigable_under()
+                                && (t.passability_mask() & PassabilityBits::NAVAL) != 0
+                        }
+                        NavDomain::Amphibious => {
+                            (rec.is_intact() && t.is_intact())
+                                || (rec.is_water_navigable_under()
+                                    && (t.passability_mask()
+                                        & (PassabilityBits::AMPHIBIOUS | PassabilityBits::NAVAL))
+                                        != 0)
+                        }
+                        NavDomain::Air => true,
+                    }
+                } else if t.slope_kind() == TileSlopeKind::Cliff {
+                    false
+                } else {
+                    let mask = t.passability_mask();
+                    match domain {
+                        NavDomain::Ground => (mask & PassabilityBits::GROUND) != 0,
+                        NavDomain::Naval => (mask & PassabilityBits::NAVAL) != 0,
+                        NavDomain::Amphibious => (mask & PassabilityBits::AMPHIBIOUS) != 0,
+                        NavDomain::Air => true,
+                    }
+                };
+                let ok =
+                    base_ok && (!check_clearance || clear_slice[idx as usize] >= clearance_tier);
+                scratch[idx as usize] = u8::from(ok);
+                px += 1;
+            }
+            py += 1;
+        }
+
+        let mut cy = cy0;
+        while cy <= cy1 {
+            let row_base = (cy as u32) * w_u32;
+            let has_south = cy + 1 < height;
+            let mut cx = cx0;
+            while cx <= cx1 {
+                let c_idx = row_base + (cx as u32);
+                if (scratch[c_idx as usize] & PASS_BIT) != 0 {
+                    let ta = tiles[c_idx as usize];
+                    let ta_simple = !ta.has_bridge() && ta.slope_kind() == TileSlopeKind::Flat;
+                    let mut cbits: u8 = PASS_BIT;
+
+                    if cx + 1 < width && (scratch[(c_idx + 1) as usize] & PASS_BIT) != 0 {
+                        let tb = tiles[(c_idx + 1) as usize];
+                        let east_ok = match domain {
+                            NavDomain::Air => true,
+                            NavDomain::Ground
+                                if ta_simple
+                                    && !tb.has_bridge()
+                                    && tb.slope_kind() == TileSlopeKind::Flat =>
+                            {
+                                ta.base_elevation() == tb.base_elevation()
+                            }
+                            _ => self.can_cardinal_base_step_assuming_passable(
+                                cx,
+                                cy,
+                                cx + 1,
+                                cy,
+                                domain,
+                            ),
+                        };
+                        if east_ok {
+                            cbits |= EAST_BIT;
+                        }
+                    }
+
+                    if has_south && (scratch[(c_idx + w_u32) as usize] & PASS_BIT) != 0 {
+                        let tb = tiles[(c_idx + w_u32) as usize];
+                        let south_ok = match domain {
+                            NavDomain::Air => true,
+                            NavDomain::Ground
+                                if ta_simple
+                                    && !tb.has_bridge()
+                                    && tb.slope_kind() == TileSlopeKind::Flat =>
+                            {
+                                ta.base_elevation() == tb.base_elevation()
+                            }
+                            _ => self.can_cardinal_base_step_assuming_passable(
+                                cx,
+                                cy,
+                                cx,
+                                cy + 1,
+                                domain,
+                            ),
+                        };
+                        if south_ok {
+                            cbits |= SOUTH_BIT;
+                        }
+                    }
+                    scratch[c_idx as usize] = cbits;
+                }
+                cx += 1;
+            }
+            cy += 1;
+        }
+
+        let mut ay = ry0;
+        while ay <= ry1 {
+            let row_base = (ay as u32) * w_u32;
+            let mut ax = rx0;
+            while ax <= rx1 {
+                let a_idx = row_base + (ax as u32);
+                let here = scratch[a_idx as usize];
+                if (here & PASS_BIT) == 0 {
+                    adj_mask[a_idx as usize] = 0;
+                } else {
+                    let e_ok = (here & EAST_BIT) != 0;
+                    let s_ok = (here & SOUTH_BIT) != 0;
+                    let w_ok = ax > 0 && (scratch[(a_idx - 1) as usize] & EAST_BIT) != 0;
+                    let n_ok = ay > 0 && (scratch[(a_idx - w_u32) as usize] & SOUTH_BIT) != 0;
+
+                    let mut m: u8 = 0;
+                    if e_ok {
+                        m |= 1 << 0;
+                    }
+                    if e_ok
+                        && s_ok
+                        && (scratch[(a_idx + 1) as usize] & SOUTH_BIT) != 0
+                        && (scratch[(a_idx + w_u32) as usize] & EAST_BIT) != 0
+                    {
+                        m |= 1 << 1;
+                    }
+                    if s_ok {
+                        m |= 1 << 2;
+                    }
+                    if w_ok
+                        && s_ok
+                        && (scratch[(a_idx - 1) as usize] & SOUTH_BIT) != 0
+                        && (scratch[(a_idx + w_u32 - 1) as usize] & EAST_BIT) != 0
+                    {
+                        m |= 1 << 3;
+                    }
+                    if w_ok {
+                        m |= 1 << 4;
+                    }
+                    if w_ok
+                        && n_ok
+                        && (scratch[(a_idx - w_u32 - 1) as usize] & SOUTH_BIT) != 0
+                        && (scratch[(a_idx - w_u32 - 1) as usize] & EAST_BIT) != 0
+                    {
+                        m |= 1 << 5;
+                    }
+                    if n_ok {
+                        m |= 1 << 6;
+                    }
+                    if e_ok
+                        && n_ok
+                        && (scratch[(a_idx - w_u32 + 1) as usize] & SOUTH_BIT) != 0
+                        && (scratch[(a_idx - w_u32) as usize] & EAST_BIT) != 0
+                    {
+                        m |= 1 << 7;
+                    }
+                    adj_mask[a_idx as usize] = m;
+                }
+                ax += 1;
+            }
+            ay += 1;
+        }
     }
 }

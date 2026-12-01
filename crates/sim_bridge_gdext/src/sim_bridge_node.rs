@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use core_sim::{
-    AltitudeBand, BalanceMatrix, CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch,
-    FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain, ProductionCategory,
+    AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers, AltitudeBand, BalanceMatrix,
+    CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch, FactionRegistry,
+    INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapData, ProductionCategory,
     RenderEntityPacked, RenderFrameArena, SimWorld, SimulationWorld, SocketTables, SplitSubHashes,
-    TilePacked4B, prototype_hash_id_from_str,
+    TILE_SIZE_CM, TilePacked4B, apply_official_map_to_world, prototype_hash_id_from_str,
 };
-use godot::classes::{INode, Node, Node3D};
+use godot::classes::{INode, Node, Node3D, ProjectSettings};
 use godot::prelude::*;
 
 use crate::asset_manifest_loader::AssetManifest;
@@ -83,7 +85,7 @@ pub fn format_split_sub_hashes_hex_map(hashes: &SplitSubHashes) -> BTreeMap<&'st
 #[class(base = Node)]
 pub struct IronHorizonSimBridge {
     base: Base<Node>,
-    pub(crate) sim_world: Option<SimWorld>,
+    pub(crate) sim_world: Option<Box<SimWorld>>,
     pub(crate) faction_registry: FactionRegistry,
     pub(crate) transport: LocalLoopbackTransport,
     pub(crate) prev_frame: RenderFrameArena,
@@ -110,6 +112,12 @@ pub struct IronHorizonSimBridge {
     pub(crate) tick_accum_sec: f64,
     pub(crate) render_interp_alpha: f32,
     pub(crate) minimap_terrain_rgba: Vec<u8>,
+    pub(crate) loaded_map_id: String,
+    pub(crate) loaded_map_hash_sha256: String,
+    pub(crate) loaded_preset_id: String,
+    pub(crate) loaded_player_count: u8,
+    pub(crate) loaded_has_navigable_water: bool,
+    pub(crate) loaded_first_spawn_cm: (i32, i32),
 }
 
 #[godot_api]
@@ -144,6 +152,12 @@ impl INode for IronHorizonSimBridge {
             tick_accum_sec: 0.0,
             render_interp_alpha: 1.0,
             minimap_terrain_rgba: Vec::new(),
+            loaded_map_id: String::new(),
+            loaded_map_hash_sha256: String::new(),
+            loaded_preset_id: String::new(),
+            loaded_player_count: 2,
+            loaded_has_navigable_water: false,
+            loaded_first_spawn_cm: (4_200, 4_800),
         }
     }
 
@@ -193,7 +207,14 @@ impl IronHorizonSimBridge {
             return false;
         }
 
-        let mut world = SimWorld::new(width, height, seed as u64, true, balance, sockets);
+        let mut world = Box::new(SimWorld::new(
+            width,
+            height,
+            seed as u64,
+            true,
+            balance,
+            sockets,
+        ));
         if world.register_faction_registry(&registry).is_err() {
             return false;
         }
@@ -230,60 +251,250 @@ impl IronHorizonSimBridge {
         Self::populate_vertical_slice_forces(&mut world, width, height);
         world.refresh_sensors_now();
 
-        self.build_archetype_visual_catalog(&registry, &manifest);
-        self.asset_manifest = Some(manifest);
-        self.faction_registry = registry;
-        self.transport = LocalLoopbackTransport::new(2, 0);
-        self.prev_frame = RenderFrameArena::new(width, height);
-        self.curr_frame = RenderFrameArena::new(width, height);
-        self.tick_accum_sec = 0.0;
-        self.render_interp_alpha = 1.0;
+        self.loaded_first_spawn_cm = (4_200, 4_800);
+        self.finalize_world_boot(
+            world,
+            registry,
+            manifest,
+            2,
+            false,
+            String::from("vertical_slice"),
+            String::new(),
+            String::from("1v1"),
+        );
+        true
+    }
 
-        // Initial render-state extraction into both prev_frame & curr_frame (0 mid-match heap allocs).
+    /// Boots one of the 4 official maps (`data/maps/*.json` or `res://...` or map slug) with
+    /// deterministic `seed`, `preset_name` (`"1v1"`, `"2v2"`, `"4v4"`), and optional Adaptive AI opponents.
+    #[func]
+    pub fn boot_official_map(
+        &mut self,
+        map_json_path: GString,
+        preset_name: GString,
+        seed: i64,
+        ai_enabled: bool,
+    ) -> bool {
+        let raw_path = map_json_path.to_string();
+        let Some(resolved) = Self::resolve_map_json_path(&raw_path) else {
+            return false;
+        };
+        let Ok(json_text) = std::fs::read_to_string(&resolved) else {
+            return false;
+        };
+        let Ok(map) = OfficialMapData::from_json_str(&json_text) else {
+            return false;
+        };
+        self.boot_official_map_data(map, &preset_name.to_string(), seed as u64, ai_enabled)
+    }
+
+    /// Loads an official map directly from raw pure-integer JSON text.
+    #[func]
+    pub fn load_official_map_from_json(
+        &mut self,
+        json_text: GString,
+        preset_name: GString,
+        seed: i64,
+        ai_enabled: bool,
+    ) -> bool {
+        let Ok(map) = OfficialMapData::from_json_str(&json_text.to_string()) else {
+            return false;
+        };
+        self.boot_official_map_data(map, &preset_name.to_string(), seed as u64, ai_enabled)
+    }
+
+    /// Enables/configures the faction-agnostic `4`-Layer Adaptive AI on `player_slot` (`0..7`).
+    #[func]
+    pub fn configure_ai_player(
+        &mut self,
+        player_slot: i32,
+        difficulty: i32,
+        personality: i32,
+    ) -> bool {
+        if !(0..8).contains(&player_slot) {
+            return false;
+        }
+        let Some(world) = self.sim_world.as_mut() else {
+            return false;
+        };
+        let cfg = Self::ai_config_from_ints(difficulty, personality);
+        world.configure_ai_player_from_registry(
+            player_slot as u8,
+            &self.faction_registry,
+            None,
+            cfg,
+        )
+    }
+
+    #[func]
+    pub fn map_width(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| w.map_width() as i32)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn map_height(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| w.map_height() as i32)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn bridge_span_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| {
+                w.bridge_spans()
+                    .iter()
+                    .filter(|b| b.is_configured())
+                    .count() as i32
+            })
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn configured_dam_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| {
+                w.dam_breach_states()
+                    .iter()
+                    .filter(|d| d.dam_entity_id != 0)
+                    .count() as i32
+            })
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn dam_breach_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| {
+                w.dam_breach_states()
+                    .iter()
+                    .filter(|d| d.is_breached != 0)
+                    .count() as i32
+            })
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn has_navigable_water(&self) -> bool {
+        self.loaded_has_navigable_water
+            || self
+                .sim_world
+                .as_ref()
+                .is_some_and(|w| w.terrain_tiles().iter().any(|t| t.is_deep_naval_only()))
+    }
+
+    #[func]
+    pub fn flood_basin_tile_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| {
+                w.terrain_tiles()
+                    .iter()
+                    .filter(|t| t.is_flood_basin())
+                    .count() as i32
+            })
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn flooded_tile_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| w.terrain_tiles().iter().filter(|t| t.is_flooded()).count() as i32)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn breach_hydro_dam(&mut self, dam_id: i32) -> bool {
+        if !(0..4).contains(&dam_id) {
+            return false;
+        }
+        let Some(world) = self.sim_world.as_mut() else {
+            return false;
+        };
+        let cur_tick = world.current_tick();
+        if !world.terrain.breach_hydro_dam(dam_id as u8, cur_tick) {
+            return false;
+        }
         let viewer = self.local_viewer_slot;
         let inspected = self.inspected_entity_id;
         self.curr_frame.with_buffer(|buf| {
             world.extract_render_state(viewer, buf, inspected);
         });
-        self.rebuild_prev_lookup_indices_from_curr();
-        self.prev_frame.with_buffer(|buf| {
-            world.extract_render_state(viewer, buf, inspected);
-        });
-
-        let has_naval = world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
-        let plan =
-            MatchAtlasLoadPlan::new(&[FactionVisualSlot::Atc, FactionVisualSlot::Vid], has_naval);
-
-        // Create/reset scene visual root under this bridge node.
-        if let Some(mut old_root) = self.world_visual_root.take() {
-            old_root.queue_free();
+        if self.terrain_chunks.sync_dirty_chunks(&**world) > 0 {
+            self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(world);
         }
-        let mut visual_root = Node3D::new_alloc();
-        visual_root.set_name("WorldVisualRoot");
-        self.base_mut().add_child(&visual_root);
-
-        let mut pools = MultiMeshPoolManager::allocate_for_match(plan.clone(), visual_root.clone());
-        let fow_total = (width as usize) * (height as usize);
-        if let Some(mf) = self.asset_manifest.as_ref() {
-            self.material_binder.initialize_for_match(
-                (width, height),
-                &self.curr_frame.fow_r8_grid[..fow_total],
-                &plan,
-                mf,
-                &mut self.terrain_chunks,
-                &mut pools,
-            );
-        }
-        self.terrain_chunks
-            .initialize_all_chunks(&world, visual_root.clone());
-
-        self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(&world);
-        self.multimesh_pools = Some(pools);
-        self.world_visual_root = Some(visual_root);
-        self.sim_world = Some(world);
-
         self.sync_visual_frame(1.0);
         true
+    }
+
+    #[func]
+    pub fn fow_texture_dimensions(&self) -> Vector2i {
+        let (w, h) = self.material_binder.fow_texture_dimensions();
+        Vector2i::new(w as i32, h as i32)
+    }
+
+    #[func]
+    pub fn terrain_chunk_counts(&self) -> VarDictionary {
+        let (cx, cy, total, water_with_mesh, vis_t, vis_w) = self.terrain_chunks.chunk_summary();
+        let (bridge_tiles, elevated_tiles) = self
+            .sim_world
+            .as_ref()
+            .map(|w| {
+                let mut b_cnt: i32 = 0;
+                let mut e_cnt: i32 = 0;
+                for t in w.terrain_tiles() {
+                    if t.has_bridge() {
+                        b_cnt += 1;
+                    }
+                    if t.base_elevation() > 0 {
+                        e_cnt += 1;
+                    }
+                }
+                (b_cnt, e_cnt)
+            })
+            .unwrap_or((0, 0));
+
+        let mut d = VarDictionary::new();
+        d.set("chunks_x", cx as i32);
+        d.set("chunks_y", cy as i32);
+        d.set("total_chunks", total as i32);
+        d.set("water_chunks_with_mesh", water_with_mesh as i32);
+        d.set("visible_terrain_chunks", vis_t as i32);
+        d.set("visible_water_chunks", vis_w as i32);
+        d.set("bridge_tile_count", bridge_tiles);
+        d.set("elevated_tile_count", elevated_tiles);
+        d
+    }
+
+    #[func]
+    pub fn get_official_map_metadata(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let map_id_gs = GString::from(self.loaded_map_id.as_str());
+        let hash_gs = GString::from(self.loaded_map_hash_sha256.as_str());
+        let preset_gs = GString::from(self.loaded_preset_id.as_str());
+        d.set("map_id", &map_id_gs);
+        d.set("canonical_hash_sha256", &hash_gs);
+        d.set("preset_id", &preset_gs);
+        d.set("player_count", self.loaded_player_count as i32);
+        d.set("map_width", self.map_width());
+        d.set("map_height", self.map_height());
+        d.set("has_navigable_water", self.has_navigable_water());
+        d.set("bridge_span_count", self.bridge_span_count());
+        d.set("configured_dam_count", self.configured_dam_count());
+        d.set("dam_breach_count", self.dam_breach_count());
+        d.set("flood_basin_tile_count", self.flood_basin_tile_count());
+        d.set("flooded_tile_count", self.flooded_tile_count());
+        d.set("first_spawn_x_cm", self.loaded_first_spawn_cm.0);
+        d.set("first_spawn_y_cm", self.loaded_first_spawn_cm.1);
+        d
     }
 
     #[func]
@@ -294,7 +505,7 @@ impl IronHorizonSimBridge {
     #[func]
     pub fn current_tick(&self) -> u32 {
         self.sim_world
-            .as_ref()
+            .as_deref()
             .map(SimulationWorld::current_tick)
             .unwrap_or(0)
     }
@@ -305,7 +516,7 @@ impl IronHorizonSimBridge {
         let mut dict = VarDictionary::new();
         let hashes = self
             .sim_world
-            .as_ref()
+            .as_deref()
             .map(SimulationWorld::compute_hashes)
             .unwrap_or_default();
         for (k, v) in format_split_sub_hashes_hex_map(&hashes) {
@@ -1400,7 +1611,7 @@ impl IronHorizonSimBridge {
     }
 
     fn advance_single_sim_tick(&mut self) {
-        let Some(turn_id) = self.sim_world.as_ref().map(SimulationWorld::current_tick) else {
+        let Some(turn_id) = self.sim_world.as_deref().map(SimulationWorld::current_tick) else {
             return;
         };
         let Some(player_count) = self
@@ -1432,7 +1643,7 @@ impl IronHorizonSimBridge {
         self.curr_frame.with_buffer(|buf| {
             world.extract_render_state(viewer, buf, inspected);
         });
-        if self.terrain_chunks.sync_dirty_chunks(world) > 0 {
+        if self.terrain_chunks.sync_dirty_chunks(&**world) > 0 {
             self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(world);
         }
 
@@ -1508,7 +1719,7 @@ impl IronHorizonSimBridge {
 
     ///Interpolated `384` Projectiles (`map_neutral_props_atlas` frames `2..18`) + Formation Markers + `dev_inspector` accessors.
     pub fn sim_world_ref(&self) -> Option<&SimWorld> {
-        self.sim_world.as_ref()
+        self.sim_world.as_deref()
     }
 
     pub fn curr_frame_ref(&self) -> &RenderFrameArena {
@@ -1919,6 +2130,288 @@ impl IronHorizonSimBridge {
         }
         rgba
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_world_boot(
+        &mut self,
+        world: Box<SimWorld>,
+        registry: FactionRegistry,
+        manifest: AssetManifest,
+        player_count: u8,
+        has_navigable_water: bool,
+        map_id: String,
+        map_hash_sha256: String,
+        preset_id: String,
+    ) {
+        let width = world.map_width();
+        let height = world.map_height();
+
+        self.build_archetype_visual_catalog(&registry, &manifest);
+        self.asset_manifest = Some(manifest);
+        self.faction_registry = registry;
+        self.local_viewer_slot = 0;
+        self.inspected_entity_id = INVALID_ENTITY_ID;
+        self.selected_unit_ids.clear();
+        self.confirmation_lines.clear();
+        self.formation_preview_slots_cm.clear();
+        self.transport = LocalLoopbackTransport::new(player_count.clamp(1, 8), 0);
+        self.prev_frame = RenderFrameArena::new(width, height);
+        self.curr_frame = RenderFrameArena::new(width, height);
+        self.tick_accum_sec = 0.0;
+        self.render_interp_alpha = 1.0;
+        self.loaded_map_id = map_id;
+        self.loaded_map_hash_sha256 = map_hash_sha256;
+        self.loaded_preset_id = preset_id;
+        self.loaded_player_count = player_count.clamp(1, 8);
+        self.loaded_has_navigable_water = has_navigable_water;
+
+        // Initial render-state extraction into both prev_frame & curr_frame (0 mid-match heap allocs).
+        let viewer = self.local_viewer_slot;
+        let inspected = self.inspected_entity_id;
+        self.curr_frame.with_buffer(|buf| {
+            world.extract_render_state(viewer, buf, inspected);
+        });
+        self.rebuild_prev_lookup_indices_from_curr();
+        self.prev_frame.with_buffer(|buf| {
+            world.extract_render_state(viewer, buf, inspected);
+        });
+
+        let has_naval =
+            has_navigable_water || world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
+        self.loaded_has_navigable_water = has_naval;
+        let plan =
+            MatchAtlasLoadPlan::new(&[FactionVisualSlot::Atc, FactionVisualSlot::Vid], has_naval);
+
+        self.terrain_chunks.teardown();
+        if let Some(mut old_pools) = self.multimesh_pools.take() {
+            old_pools.teardown();
+        }
+        if let Some(mut old_root) = self.world_visual_root.take() {
+            old_root.queue_free();
+        }
+        let mut visual_root = Node3D::new_alloc();
+        visual_root.set_name("WorldVisualRoot");
+        self.base_mut().add_child(&visual_root);
+
+        let mut pools = MultiMeshPoolManager::allocate_for_match(plan.clone(), visual_root.clone());
+        let fow_total = (width as usize) * (height as usize);
+        if let Some(mf) = self.asset_manifest.as_ref() {
+            self.material_binder.initialize_for_match(
+                (width, height),
+                &self.curr_frame.fow_r8_grid[..fow_total],
+                &plan,
+                mf,
+                &mut self.terrain_chunks,
+                &mut pools,
+            );
+        }
+        self.terrain_chunks
+            .initialize_all_chunks(&*world, visual_root.clone());
+
+        let cx_m = (self.loaded_first_spawn_cm.0 as f32) * 0.01;
+        let cz_m = (self.loaded_first_spawn_cm.1 as f32) * 0.01;
+        self.terrain_chunks.apply_chunk_frustum_culling(
+            cx_m - 160.0,
+            cz_m - 160.0,
+            cx_m + 160.0,
+            cz_m + 160.0,
+        );
+
+        self.minimap_terrain_rgba = Self::bake_terrain_minimap_rgba(&world);
+        self.multimesh_pools = Some(pools);
+        self.world_visual_root = Some(visual_root);
+        self.sim_world = Some(world);
+
+        self.sync_visual_frame(1.0);
+    }
+
+    fn boot_official_map_data(
+        &mut self,
+        map: OfficialMapData,
+        preset_name: &str,
+        seed: u64,
+        ai_enabled: bool,
+    ) -> bool {
+        let Ok(built) =
+            Self::build_official_map_world_and_meta(&map, preset_name, seed, ai_enabled)
+        else {
+            return false;
+        };
+        self.loaded_first_spawn_cm = built.first_spawn_cm;
+        self.finalize_world_boot(
+            built.world,
+            built.registry,
+            built.manifest,
+            built.player_count,
+            built.has_navigable_water,
+            built.map_id,
+            built.map_hash_sha256,
+            built.preset_id,
+        );
+        true
+    }
+
+    fn build_official_map_world_and_meta(
+        map: &OfficialMapData,
+        preset_name: &str,
+        seed: u64,
+        ai_enabled: bool,
+    ) -> Result<BuiltOfficialMapState, &'static str> {
+        let balance = BalanceMatrix::from_json_str(BALANCE_JSON).map_err(|_| "bad_balance")?;
+        let sockets = SocketTables::from_json_str(SOCKETS_JSON).map_err(|_| "bad_sockets")?;
+        let mut registry = FactionRegistry::new();
+        registry
+            .load_json_str(MINI_FACTIONS_JSON, true)
+            .map_err(|_| "bad_factions")?;
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).map_err(|_| "bad_mf")?;
+
+        let requested = preset_name.trim();
+        let resolved_preset = if !requested.is_empty() && map.find_preset(requested).is_some() {
+            requested
+        } else {
+            map.spawn_presets
+                .first()
+                .map(|p| p.preset_id.as_str())
+                .ok_or("no_presets")?
+        };
+        let preset = map.find_preset(resolved_preset).ok_or("missing_preset")?;
+        let player_count = preset.spawns.len().clamp(2, 8);
+        let mut faction_ids: Vec<&'static str> = Vec::with_capacity(player_count);
+        for idx in 0..player_count {
+            faction_ids.push(if idx % 2 == 0 { "atc" } else { "vid" });
+        }
+
+        let mut world = Box::new(SimWorld::new(
+            map.width, map.height, seed, true, balance, sockets,
+        ));
+        world
+            .register_faction_registry(&registry)
+            .map_err(|_| "build_world_failed")?;
+        apply_official_map_to_world(map, &mut world, resolved_preset, &registry, &faction_ids)
+            .map_err(|_| "build_world_failed")?;
+
+        if ai_enabled {
+            let personalities = [
+                AiPersonality::Balanced,
+                AiPersonality::ArmorSpearhead,
+                AiPersonality::AirDrone,
+                AiPersonality::SiegeTurtle,
+                AiPersonality::AmbushSwarm,
+            ];
+            for (idx, spawn) in preset.spawns.iter().enumerate() {
+                if spawn.slot_index == 0 {
+                    continue;
+                }
+                let cfg = AiPlayerConfig {
+                    difficulty: AiDifficulty::Standard,
+                    personality: personalities[idx % personalities.len()],
+                    weather: AiWeatherModifiers::default(),
+                    sub_commander_hash: 0,
+                };
+                let _ = world.configure_ai_player_from_registry(
+                    spawn.slot_index,
+                    &registry,
+                    Some(faction_ids[idx % faction_ids.len()]),
+                    cfg,
+                );
+            }
+        }
+        world.refresh_sensors_now();
+
+        let first_spawn_cm = preset
+            .spawns
+            .first()
+            .map(|s| {
+                (
+                    (s.hq_tile_x as i32) * TILE_SIZE_CM + TILE_SIZE_CM * 2,
+                    (s.hq_tile_y as i32) * TILE_SIZE_CM + TILE_SIZE_CM * 2,
+                )
+            })
+            .unwrap_or((4_200, 4_800));
+
+        Ok(BuiltOfficialMapState {
+            world,
+            registry,
+            manifest,
+            player_count: player_count as u8,
+            has_navigable_water: map.has_navigable_water,
+            map_id: map.map_id.clone(),
+            map_hash_sha256: map.canonical_hash_sha256.clone(),
+            preset_id: String::from(resolved_preset),
+            first_spawn_cm,
+        })
+    }
+
+    fn resolve_map_json_path(raw: &str) -> Option<PathBuf> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with("res://") || trimmed.starts_with("user://") {
+            let globalized = ProjectSettings::singleton()
+                .globalize_path(trimmed)
+                .to_string();
+            let candidate = PathBuf::from(&globalized);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let direct = PathBuf::from(trimmed);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        let slug = trimmed.trim_end_matches(".json");
+        let file_name = if trimmed.ends_with(".json") {
+            Path::new(trimmed)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{slug}.json"))
+        } else {
+            format!("{slug}.json")
+        };
+        let candidates = [
+            PathBuf::from(trimmed),
+            PathBuf::from("data/maps").join(&file_name),
+            PathBuf::from("../data/maps").join(&file_name),
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/maps")).join(&file_name),
+        ];
+        candidates.into_iter().find(|p| p.is_file())
+    }
+
+    fn ai_config_from_ints(difficulty: i32, personality: i32) -> AiPlayerConfig {
+        let diff = match difficulty {
+            0 => AiDifficulty::Recruit,
+            1 => AiDifficulty::Standard,
+            2 => AiDifficulty::Veteran,
+            3 => AiDifficulty::Brutal,
+            _ => AiDifficulty::Adaptive,
+        };
+        let pers = match personality {
+            1 => AiPersonality::ArmorSpearhead,
+            2 => AiPersonality::AirDrone,
+            3 => AiPersonality::SiegeTurtle,
+            4 => AiPersonality::AmbushSwarm,
+            _ => AiPersonality::Balanced,
+        };
+        AiPlayerConfig {
+            difficulty: diff,
+            personality: pers,
+            weather: AiWeatherModifiers::default(),
+            sub_commander_hash: 0,
+        }
+    }
+}
+
+struct BuiltOfficialMapState {
+    world: Box<SimWorld>,
+    registry: FactionRegistry,
+    manifest: AssetManifest,
+    player_count: u8,
+    has_navigable_water: bool,
+    map_id: String,
+    map_hash_sha256: String,
+    preset_id: String,
+    first_spawn_cm: (i32, i32),
 }
 
 #[cfg(test)]
@@ -1946,6 +2439,106 @@ mod tests {
         for val in hex_map.values() {
             assert_eq!(val.len(), 18, "expected 0x + 16 hex chars, got {val}");
             assert!(val.starts_with("0x"));
+        }
+    }
+
+    #[test]
+    fn official_maps_load_via_bridge_helper_with_expected_geometry_and_dams() {
+        let cases = [
+            (
+                "official_metro_crossing",
+                "2v2",
+                192_u16,
+                192_u16,
+                4_u8,
+                true,
+                true,
+                0_usize,
+            ),
+            (
+                "official_scorched_wadi",
+                "1v1",
+                128,
+                128,
+                2,
+                false,
+                false,
+                0,
+            ),
+            (
+                "official_highland_hydro_dam",
+                "2v2",
+                192,
+                192,
+                4,
+                true,
+                false,
+                2,
+            ),
+            (
+                "official_archipelago_strait",
+                "4v4",
+                256,
+                256,
+                8,
+                true,
+                true,
+                0,
+            ),
+        ];
+        for (slug, preset, exp_w, exp_h, exp_players, exp_bridges, exp_water, exp_dams) in cases {
+            let resolved = IronHorizonSimBridge::resolve_map_json_path(slug)
+                .expect("resolve official map slug");
+            let json_text = std::fs::read_to_string(&resolved).expect("read official map json");
+            let map = OfficialMapData::from_json_str(&json_text).expect("parse official map json");
+            let mut built =
+                IronHorizonSimBridge::build_official_map_world_and_meta(&map, preset, 9001, true)
+                    .expect("build official map world");
+            assert_eq!(built.world.map_width(), exp_w);
+            assert_eq!(built.world.map_height(), exp_h);
+            assert_eq!(built.player_count, exp_players);
+            assert_eq!(built.has_navigable_water, exp_water);
+            let bridges = built
+                .world
+                .bridge_spans()
+                .iter()
+                .filter(|b| b.is_configured())
+                .count();
+            assert_eq!(bridges > 0, exp_bridges, "bridges mismatch on {slug}");
+            let dams = built
+                .world
+                .dam_breach_states()
+                .iter()
+                .filter(|d| d.dam_entity_id != 0)
+                .count();
+            assert_eq!(dams, exp_dams, "dams mismatch on {slug}");
+            if exp_dams > 0 {
+                let basin_count = built
+                    .world
+                    .terrain_tiles()
+                    .iter()
+                    .filter(|t| t.is_flood_basin())
+                    .count();
+                assert!(basin_count > 100, "expected flood basin on {slug}");
+                assert!(built.world.terrain.breach_hydro_dam(0, 1));
+                for _ in 0..40 {
+                    built.world.step_tick(&[]);
+                }
+                let flooded_count = built
+                    .world
+                    .terrain_tiles()
+                    .iter()
+                    .filter(|t| t.is_flooded())
+                    .count();
+                assert!(
+                    flooded_count > 0,
+                    "expected flood propagation after breach on {slug}"
+                );
+            } else {
+                for _ in 0..10 {
+                    built.world.step_tick(&[]);
+                }
+            }
         }
     }
 }

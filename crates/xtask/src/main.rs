@@ -3,6 +3,7 @@
 mod check_architecture;
 mod check_determinism;
 mod check_zero_fp_obj;
+mod gen_official_maps;
 mod validate_ruleset;
 
 use std::env;
@@ -43,7 +44,8 @@ fn print_usage() {
            check-architecture [--self-test]\n  \
            check-determinism  [--self-test]\n  \
            check-zero-fp-obj  [--self-test]\n  \
-           validate-ruleset   [--self-test] [data_dir]"
+           validate-ruleset   [--self-test] [data_dir]\n  \
+           gen-official-maps  [--self-test]"
     );
 }
 
@@ -85,6 +87,7 @@ fn main() -> ExitCode {
         "check-determinism" => check_determinism::run(&root, self_test),
         "check-zero-fp-obj" => check_zero_fp_obj::run(&root, self_test),
         "validate-ruleset" => validate_ruleset::run(&root, self_test, target_dir_arg.as_deref()),
+        "gen-official-maps" => gen_official_maps::run(&root, self_test),
         _ => {
             eprintln!("[xtask] unknown subcommand: '{subcmd}'");
             print_usage();

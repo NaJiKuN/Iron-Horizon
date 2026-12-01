@@ -424,6 +424,8 @@ pub struct EconomyProductionSystem {
     pub next_entity_id: u32,
     pub hfs_subterranean_doctrine_id: u32,
     pub vid_grid_overclock_doctrine_id: u32,
+    hq_harvester_pairs: [(u32, u32); 16],
+    hq_harvester_pair_count: u32,
     consumer_scratch: [DrainConsumerRef; 40],
 }
 
@@ -449,8 +451,40 @@ impl EconomyProductionSystem {
             next_entity_id: 1,
             hfs_subterranean_doctrine_id: prototype_hash_id_from_str("Subterranean_Logistics"),
             vid_grid_overclock_doctrine_id: prototype_hash_id_from_str("Grid_Overclock"),
+            hq_harvester_pairs: [(0, 0); 16],
+            hq_harvester_pair_count: 0,
             consumer_scratch: [DrainConsumerRef::default(); 40],
         }
+    }
+
+    pub fn register_hq_harvester_pair(&mut self, hq_proto_hash: u32, harvester_proto_hash: u32) {
+        if hq_proto_hash == 0 || harvester_proto_hash == 0 {
+            return;
+        }
+        let mut i: u32 = 0;
+        while i < self.hq_harvester_pair_count {
+            if self.hq_harvester_pairs[i as usize].0 == hq_proto_hash {
+                self.hq_harvester_pairs[i as usize].1 = harvester_proto_hash;
+                return;
+            }
+            i += 1;
+        }
+        if self.hq_harvester_pair_count < 16 {
+            self.hq_harvester_pairs[self.hq_harvester_pair_count as usize] =
+                (hq_proto_hash, harvester_proto_hash);
+            self.hq_harvester_pair_count += 1;
+        }
+    }
+
+    pub fn find_harvester_for_hq(&self, hq_proto_hash: u32) -> Option<u32> {
+        let mut i: u32 = 0;
+        while i < self.hq_harvester_pair_count {
+            if self.hq_harvester_pairs[i as usize].0 == hq_proto_hash {
+                return Some(self.hq_harvester_pairs[i as usize].1);
+            }
+            i += 1;
+        }
+        None
     }
 
     pub fn allocate_entity_id(&mut self) -> u32 {
@@ -2088,6 +2122,25 @@ impl EconomyProductionSystem {
                             ScaffoldSlot::default();
                         if let Some(spec) = self.find_structure_spec(proto_hash) {
                             self.on_structure_completed(eid, slot, &spec, cx, cy);
+                            if spec.is_refinery
+                                && let Some(harv_hash) = self.find_harvester_for_hq(
+                                    self.players[slot as usize].hq_proto_hash,
+                                )
+                            {
+                                let yaw = entities
+                                    .get(eid)
+                                    .map_or(CANONICAL_SOUTH_FACING_CDEG, |e| e.hull_yaw_cdeg);
+                                let exit_w =
+                                    sockets.refinery.bays[0].exit_cm.to_world_cm(cx, cy, 0, yaw);
+                                let _ = self.spawn_unit_direct(
+                                    slot,
+                                    harv_hash,
+                                    exit_w.x_cm,
+                                    exit_w.y_cm,
+                                    eid,
+                                    entities,
+                                );
+                            }
                         }
                         self.stalemate.reset_on_qualifying_activity();
                     }

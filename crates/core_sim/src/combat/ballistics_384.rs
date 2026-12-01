@@ -530,6 +530,18 @@ impl BallisticsArena384 {
         }
         let atk_tile = terrain.world_cm_to_clamped_tile(attacker.pos_x_cm, attacker.pos_y_cm);
         let atk_elev = terrain.tile_at(atk_tile.x, atk_tile.y).base_elevation();
+        let base_range_sq = (weapon.range_cm as i64) * (weapon.range_cm as i64);
+        let max_possible_range_cm = if !matches!(attacker.domain, NavDomain::Air) && atk_elev > 0 {
+            SensorGrid4Hz::apply_high_ground_weapon_range_cm(
+                weapon.range_cm,
+                atk_elev,
+                0,
+                attacker.domain,
+            ) as i64
+        } else {
+            weapon.range_cm as i64
+        };
+        let max_range_sq = max_possible_range_cm * max_possible_range_cm;
 
         let mut best_non_doomed: Option<(i32, i64, u32)> = None; // (eff_bps DESC, dist_sq ASC, eid ASC)
         let mut best_doomed: Option<(i32, i64, u32)> = None;
@@ -540,21 +552,23 @@ impl BallisticsArena384 {
         while i < count {
             let cand = &dense[i as usize];
             if cand.hp_current <= 0
+                || cand.owner_slot == NEUTRAL_OWNER_SLOT
+                || cand.team_id == attacker.team_id
+                || cand.owner_slot == attacker.owner_slot
                 || cand.entity_id == attacker.entity_id
                 || (cand.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) != 0
             {
                 i += 1;
                 continue;
             }
-            // Only engage opposing-team active combat entities during autonomous fire (not own/allied/neutral ore).
-            if cand.owner_slot == NEUTRAL_OWNER_SLOT
-                || cand.owner_slot == attacker.owner_slot
-                || cand.team_id == attacker.team_id
-            {
+            let dx = (cand.pos_x_cm - attacker.pos_x_cm) as i64;
+            let dy = (cand.pos_y_cm - attacker.pos_y_cm) as i64;
+            if dx.abs() > max_possible_range_cm || dy.abs() > max_possible_range_cm {
                 i += 1;
                 continue;
             }
-            if !sensors.is_entity_visible_visual_or_radar(attacker.owner_slot, cand.entity_id) {
+            let dist_sq = dx * dx + dy * dy;
+            if dist_sq > max_range_sq {
                 i += 1;
                 continue;
             }
@@ -562,21 +576,23 @@ impl BallisticsArena384 {
                 i += 1;
                 continue;
             }
-
-            let cand_tile = terrain.world_cm_to_clamped_tile(cand.pos_x_cm, cand.pos_y_cm);
-            let cand_elev = terrain.tile_at(cand_tile.x, cand_tile.y).base_elevation();
-            let eff_range_cm = SensorGrid4Hz::apply_high_ground_weapon_range_cm(
-                weapon.range_cm,
-                atk_elev,
-                cand_elev,
-                attacker.domain,
-            );
-            let dx = (cand.pos_x_cm - attacker.pos_x_cm) as i64;
-            let dy = (cand.pos_y_cm - attacker.pos_y_cm) as i64;
-            let dist_sq = dx * dx + dy * dy;
-            if dist_sq > (eff_range_cm as i64) * (eff_range_cm as i64) {
+            if !sensors.is_entity_visible_visual_or_radar(attacker.owner_slot, cand.entity_id) {
                 i += 1;
                 continue;
+            }
+            if dist_sq > base_range_sq {
+                let cand_tile = terrain.world_cm_to_clamped_tile(cand.pos_x_cm, cand.pos_y_cm);
+                let cand_elev = terrain.tile_at(cand_tile.x, cand_tile.y).base_elevation();
+                let eff_range_cm = SensorGrid4Hz::apply_high_ground_weapon_range_cm(
+                    weapon.range_cm,
+                    atk_elev,
+                    cand_elev,
+                    attacker.domain,
+                );
+                if dist_sq > (eff_range_cm as i64) * (eff_range_cm as i64) {
+                    i += 1;
+                    continue;
+                }
             }
 
             let eff_bps = balance.base_multiplier_bps(weapon.damage_type, cand.armor_class);

@@ -624,6 +624,32 @@ impl TerrainChunkManager {
         }
     }
 
+    pub fn chunk_summary(&self) -> (u16, u16, u32, u32, u32, u32) {
+        let total = self.chunks.len() as u32;
+        let mut water_with_mesh: u32 = 0;
+        let mut visible_terrain: u32 = 0;
+        let mut visible_water: u32 = 0;
+        for c in &self.chunks {
+            if c.terrain_node.is_visible() {
+                visible_terrain += 1;
+            }
+            if c.water_node.get_mesh().is_some() {
+                water_with_mesh += 1;
+                if c.water_node.is_visible() {
+                    visible_water += 1;
+                }
+            }
+        }
+        (
+            self.chunks_x,
+            self.chunks_y,
+            total,
+            water_with_mesh,
+            visible_terrain,
+            visible_water,
+        )
+    }
+
     pub fn teardown(&mut self) {
         for mut c in self.chunks.drain(..) {
             c.terrain_node.queue_free();

@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use wire_protocol::{CommandHeader, CommandOpcode, LockstepCommandView};
 
+use crate::ai::{AiArena, AiCatalog, AiCommander4Layer, AiPlayerConfig, FixedAiCommandBuffer};
 use crate::combat::airfield_fsm::{AircraftFlightState, AirfieldFsmArena, DEFAULT_STRIKE_JET_AMMO};
 use crate::combat::ballistics_384::{
     BallisticsArena384, BallisticsTickReport, FireWeaponParams, MAX_ACTIVE_PROJECTILES,
@@ -51,7 +52,8 @@ use crate::traits::trait_registry::{
     apply_production_veterancy_boost_if_active,
 };
 use crate::world::economy_production::{
-    EconomyProductionSystem, MAX_PLAYERS, PowerGridTier, StructureRuntimeSpec, UnitRuntimeSpec,
+    EconomyProductionSystem, MAX_PLAYERS, MatchEndReason, PowerGridTier, StructureRuntimeSpec,
+    UnitRuntimeSpec,
 };
 use crate::world::entity::{
     CloakMode, EntityKind, EntityState, EntityStatusFlags, NEUTRAL_OWNER_SLOT, NativeWeaponSlot,
@@ -110,6 +112,8 @@ pub struct SimWorld {
     pub audio_count_this_tick: u32,
     pub power_cooldown_ticks: [[u16; 6]; 8],
     pub scenario_hud: ScenarioHudState,
+    pub ai: AiArena,
+    ai_cmd_scratch: FixedAiCommandBuffer,
     airfield_proto_hashes: [u32; 8],
     airfield_proto_count: u32,
     default_airdrop_infantry_proto_by_slot: [u32; 8],
@@ -127,13 +131,13 @@ impl SimWorld {
     ) -> Self {
         let terrain = TerrainGrid::new_flat_dry(map_width, map_height, 0, 0);
         let hpa = ChunkedHpaStar::new(map_width, map_height);
-        let flow_cache = LazyFlowFieldCache::new(map_width, map_height, 64);
+        let flow_cache = LazyFlowFieldCache::new(map_width, map_height, 96);
         let rvo = RvoLocomotionArena::new(map_width, map_height);
         let entities = SparseSet::new(MAX_WORLD_ENTITY_CAPACITY, MAX_WORLD_ENTITY_CAPACITY + 2);
         let sensors = SensorGrid4Hz::new(map_width, map_height, MAX_WORLD_ENTITY_CAPACITY + 1);
         let ghost_map = PerPlayerGhostMap::new();
         let tile_count = (map_width as u32) * (map_height as u32);
-        let scratch_len = 1_048_576_u32.saturating_add(tile_count.saturating_mul(16));
+        let scratch_len = 2_097_152_u32.saturating_add(tile_count.saturating_mul(16));
 
         Self {
             tick: 0,
@@ -158,10 +162,78 @@ impl SimWorld {
             audio_count_this_tick: 0,
             power_cooldown_ticks: [[0_u16; 6]; 8],
             scenario_hud: ScenarioHudState::default(),
+            ai: AiArena::new(),
+            ai_cmd_scratch: FixedAiCommandBuffer::new(),
             airfield_proto_hashes: [0_u32; 8],
             airfield_proto_count: 0,
             default_airdrop_infantry_proto_by_slot: [0_u32; 8],
             snapshot_raw_scratch: vec![0_u8; scratch_len as usize],
+        }
+    }
+
+    /// Configures `slot` as a faction-agnostic `4`-Layer Adaptive AI player (`0` hardcoded faction IDs).
+    /// Discovers all structures, units, weapons, traits, doctrines, and powers from `FactionRegistry`.
+    pub fn configure_ai_player_from_registry(
+        &mut self,
+        slot: u8,
+        registry: &FactionRegistry,
+        faction_id_opt: Option<&str>,
+        config: AiPlayerConfig,
+    ) -> bool {
+        if (slot as u32) >= MAX_PLAYERS {
+            return false;
+        }
+        let resolved_fid = if let Some(fid) = faction_id_opt {
+            fid
+        } else {
+            let hq_hash = self.economy.players[slot as usize].hq_proto_hash;
+            let Some((fid, _)) = registry.structures_by_hash.get(&hq_hash) else {
+                return false;
+            };
+            fid.as_str()
+        };
+        let Some(fb) = registry.factions.get(resolved_fid) else {
+            return false;
+        };
+        let catalog = AiCatalog::from_faction_blueprint(
+            fb,
+            &self.traits,
+            &self.balance,
+            config.sub_commander_hash,
+        );
+        if self.default_airdrop_infantry_proto_by_slot[slot as usize] == 0
+            && catalog.default_airdrop_infantry_proto != 0
+        {
+            self.default_airdrop_infantry_proto_by_slot[slot as usize] =
+                catalog.default_airdrop_infantry_proto;
+        }
+        self.ai.slots[slot as usize].configure(slot, config, catalog, &self.terrain);
+        true
+    }
+
+    pub fn disable_ai_player(&mut self, slot: u8) {
+        if (slot as u32) < MAX_PLAYERS {
+            self.ai.slots[slot as usize].enabled = false;
+        }
+    }
+
+    pub fn is_ai_player(&self, slot: u8) -> bool {
+        (slot as u32) < MAX_PLAYERS && self.ai.slots[slot as usize].enabled
+    }
+
+    pub fn ai_slot(&self, slot: u8) -> Option<&AiCommander4Layer> {
+        if (slot as u32) < MAX_PLAYERS {
+            Some(&self.ai.slots[slot as usize])
+        } else {
+            None
+        }
+    }
+
+    pub fn ai_slot_mut(&mut self, slot: u8) -> Option<&mut AiCommander4Layer> {
+        if (slot as u32) < MAX_PLAYERS {
+            Some(&mut self.ai.slots[slot as usize])
+        } else {
+            None
         }
     }
 
@@ -176,7 +248,12 @@ impl SimWorld {
 
         let mut next_archetype: u16 = 1;
         for fb in registry.factions.values() {
+            let mut faction_hq_hash: u32 = 0;
+            let mut faction_harv_hash: u32 = 0;
             for s in fb.structures.values() {
+                if s.is_hq {
+                    faction_hq_hash = s.prototype_hash_id;
+                }
                 let arch = next_archetype;
                 next_archetype = next_archetype.saturating_add(1);
                 let trait_spec = self
@@ -249,6 +326,9 @@ impl SimWorld {
             }
 
             for u in fb.units.values() {
+                if u.is_harvester && faction_harv_hash == 0 {
+                    faction_harv_hash = u.prototype_hash_id;
+                }
                 let arch = next_archetype;
                 next_archetype = next_archetype.saturating_add(1);
                 let trait_spec = self
@@ -296,6 +376,10 @@ impl SimWorld {
                     native_weapon_count: w_count,
                     native_weapons,
                 });
+            }
+            if faction_hq_hash != 0 && faction_harv_hash != 0 {
+                self.economy
+                    .register_hq_harvester_pair(faction_hq_hash, faction_harv_hash);
             }
         }
         Ok(())
@@ -1802,7 +1886,58 @@ impl SimWorld {
             }
             pl += 1;
         }
+        self.ai.write_to_snapshot(&mut w)?;
         Ok(w.position())
+    }
+
+    fn step_ai_players_for_tick(&mut self) {
+        if !self.ai.has_any_enabled() || self.economy.match_end_reason != MatchEndReason::None {
+            return;
+        }
+        let mut slot: u32 = 0;
+        while slot < MAX_PLAYERS {
+            let active_ai = self.ai.slots[slot as usize].enabled
+                && self.economy.players[slot as usize].active
+                && !self.economy.players[slot as usize].eliminated;
+            if active_ai {
+                self.ai.slots[slot as usize].evaluate_tick(
+                    self.tick,
+                    &self.terrain,
+                    &self.sensors,
+                    &self.ghost_map,
+                    &self.economy,
+                    &self.entities,
+                    &self.ballistics,
+                    &self.airfields,
+                    &self.balance,
+                    &self.sockets,
+                    &self.power_cooldown_ticks[slot as usize],
+                    &mut self.ai_cmd_scratch,
+                );
+                let cmd_cnt = self.ai_cmd_scratch.cmd_count;
+                let mut ci: u8 = 0;
+                while ci < cmd_cnt {
+                    let hdr = self.ai_cmd_scratch.headers[ci as usize];
+                    let desc = self.ai_cmd_scratch.slices[ci as usize];
+                    let start = desc.offset as u32;
+                    let len = (desc.len as u32).min(200);
+                    let mut uid_copy = [0_u32; 200];
+                    if len > 0 {
+                        let end = start + len;
+                        uid_copy[0..len as usize].copy_from_slice(
+                            &self.ai_cmd_scratch.unit_ids_arena[start as usize..end as usize],
+                        );
+                    }
+                    let view = LockstepCommandView {
+                        hdr,
+                        unit_ids: &uid_copy[0..len as usize],
+                    };
+                    self.process_player_command(&view);
+                    ci += 1;
+                }
+            }
+            slot += 1;
+        }
     }
 }
 
@@ -1873,13 +2008,14 @@ impl SimulationWorld for SimWorld {
             pl += 1;
         }
 
-        // 1. Execute Lockstep commands in canonical turn order.
+        // 1. Execute Lockstep commands in canonical turn order, then slot-staggered AI commands (`VisibilityCommandGate` enforced!).
         let cmd_len = turn_cmds.len() as u32;
         let mut c_i: u32 = 0;
         while c_i < cmd_len {
             self.process_player_command(&turn_cmds[c_i as usize]);
             c_i += 1;
         }
+        self.step_ai_players_for_tick();
 
         // 2. Step Economy, 2-Tier Power, Harvesters, Tunnel Throttles, Production & Stalemate Detector.
         let prev_next_id = self.economy.next_entity_id;
@@ -2597,6 +2733,7 @@ impl SimulationWorld for SimWorld {
             }
             pl += 1;
         }
+        self.ai.hash_into(&mut h.economy);
 
         self.ballistics.hash_into(&mut h.projectiles);
         self.airfields.hash_into(&mut h.projectiles);
@@ -2718,6 +2855,9 @@ impl SimulationWorld for SimWorld {
                 pw += 1;
             }
             pl += 1;
+        }
+        if self.ai.read_from_snapshot(&mut r).is_err() {
+            return false;
         }
         let Ok(expected_world_hash) = r.read_u64_le() else {
             return false;

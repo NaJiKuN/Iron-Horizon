@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use crate::data::balance_matrix::BPS_SCALE;
 use crate::data::faction_registry::AltitudeBand;
 use crate::pathfinding::terrain_grid::{TILE_SIZE_CM, TerrainGrid};
-use crate::pathfinding::tile_packed::{NavDomain, TileCoord, TileSlopeKind};
+use crate::pathfinding::tile_packed::{NavDomain, TileCoord, TilePacked4B, TileSlopeKind};
 use crate::serialization::codec::DeterministicXxh64;
 use crate::serialization::lz4_snapshot::{SnapshotError, SnapshotReader, SnapshotWriter};
 use crate::world::economy_production::{MAX_PLAYERS, PowerGridTier};
@@ -340,14 +340,15 @@ impl SensorGrid4Hz {
             ei += 1;
         }
 
-        // 2. Clear transient bits per player while preserving `EXPLORED`, then stamp smoke clouds.
+        // 2. Clear transient bits per active player while preserving `EXPLORED`, then stamp smoke clouds.
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
-            let mask_buf = &mut self.player_tile_masks[p as usize];
-            let mut t: u32 = 0;
-            while t < tile_count {
-                mask_buf[t as usize] &= SensorMask::EXPLORED;
-                t += 1;
+            if !player_contexts[p as usize].active {
+                p += 1;
+                continue;
+            }
+            for cell in self.player_tile_masks[p as usize][..tile_count as usize].iter_mut() {
+                *cell &= SensorMask::EXPLORED;
             }
             self.player_entity_vis[p as usize].fill(ENTITY_VIS_NONE);
             p += 1;
@@ -537,6 +538,17 @@ impl SensorGrid4Hz {
                 false
             };
 
+            let revealed_teams_mask = if target_is_stealthed && !target_global_revealed {
+                self.stealthed_target_revealed_teams_mask(
+                    player_contexts,
+                    entities,
+                    target.pos_x_cm,
+                    target.pos_y_cm,
+                )
+            } else {
+                0
+            };
+
             let mut viewer: u32 = 0;
             while viewer < MAX_PLAYERS {
                 let v_ctx = player_contexts[viewer as usize];
@@ -603,13 +615,7 @@ impl SensorGrid4Hz {
 
                 let mut vis_bits: u8 = ENTITY_VIS_NONE;
                 if target_is_stealthed {
-                    let revealed = self.is_stealthed_target_revealed_to_team(
-                        v_ctx.team_id,
-                        player_contexts,
-                        entities,
-                        target.pos_x_cm,
-                        target.pos_y_cm,
-                    );
+                    let revealed = (revealed_teams_mask & (1_u8 << (v_ctx.team_id & 7))) != 0;
                     if revealed && (has_visual || has_thermal || has_radar) {
                         vis_bits |= ENTITY_VIS_VISUAL | ENTITY_VIS_STEALTH_REVEALED;
                         if has_radar {
@@ -638,16 +644,16 @@ impl SensorGrid4Hz {
         }
     }
 
-    fn is_stealthed_target_revealed_to_team(
+    fn stealthed_target_revealed_teams_mask(
         &self,
-        viewer_team: u8,
         player_contexts: &[PlayerSensorContext; 8],
         entities: &[EntityState],
         target_x_cm: i32,
         target_y_cm: i32,
-    ) -> bool {
+    ) -> u8 {
         let prox_sq =
             (STEALTH_PROXIMITY_AUTO_REVEAL_CM as i64) * (STEALTH_PROXIMITY_AUTO_REVEAL_CM as i64);
+        let mut team_mask: u8 = 0;
         let count = entities.len() as u32;
         let mut i: u32 = 0;
         while i < count {
@@ -662,7 +668,8 @@ impl SensorGrid4Hz {
                 continue;
             }
             let det_ctx = player_contexts[det.owner_slot as usize];
-            if !det_ctx.active || det_ctx.team_id != viewer_team {
+            let tbit = 1_u8 << (det_ctx.team_id & 7);
+            if !det_ctx.active || (team_mask & tbit) != 0 {
                 i += 1;
                 continue;
             }
@@ -672,7 +679,9 @@ impl SensorGrid4Hz {
 
             // `SPEC.md` §4.2: Any enemy unit within `<= 2.5` tiles (`750 cm`) auto-reveals cloaked units!
             if det.kind == EntityKind::Unit && dist_sq <= prox_sq {
-                return true;
+                team_mask |= tbit;
+                i += 1;
+                continue;
             }
 
             // Dedicated detectors (`Recon/EW`, `UAV`, `Infiltrator`, `Point-Defense` turret, `Sensor_Mast_Extension`)
@@ -684,13 +693,13 @@ impl SensorGrid4Hz {
                 if det_r > 0 {
                     let det_sq = (det_r as i64) * (det_r as i64);
                     if dist_sq <= det_sq {
-                        return true;
+                        team_mask |= tbit;
                     }
                 }
             }
             i += 1;
         }
-        false
+        team_mask
     }
 
     fn stamp_circle_for_opponents(
@@ -762,49 +771,132 @@ impl SensorGrid4Hz {
         let max_ty = ((cy_cm + max_possible_cm).div_euclid(TILE_SIZE_CM))
             .clamp(0, (self.height as i32) - 1) as u16;
 
+        let mut team_slots = [0_u8; 8];
+        let mut team_slot_count: u32 = 0;
+        let mut pl: u32 = 0;
+        while pl < MAX_PLAYERS {
+            if player_contexts[pl as usize].active
+                && player_contexts[pl as usize].team_id == team_id
+            {
+                team_slots[team_slot_count as usize] = pl as u8;
+                team_slot_count += 1;
+            }
+            pl += 1;
+        }
+        if team_slot_count == 0 {
+            return;
+        }
+        let lead_slot = team_slots[0];
+        let mut has_any_smoke = false;
+        let mut sm_i: u32 = 0;
+        while sm_i < MAX_SMOKE_CLOUDS {
+            if self.smoke_clouds[sm_i as usize].active
+                && self.smoke_clouds[sm_i as usize].radius_cm > 0
+            {
+                has_any_smoke = true;
+                break;
+            }
+            sm_i += 1;
+        }
+
+        let tiles = terrain.tiles();
+        let max_obs_sight_cm = if is_air_observer {
+            base_sight_cm
+        } else {
+            Self::apply_high_ground_sight_bonus_cm(base_sight_cm, obs_elev, 0).max(base_sight_cm)
+        };
+        let max_obs_r_sq = (max_obs_sight_cm as i64) * (max_obs_sight_cm as i64);
+        let max_w_idx = self.width - 1;
+
+        let mut bbox_unobstructed = !has_any_smoke;
+        if bbox_unobstructed && !is_air_observer {
+            let w_u32 = self.width as u32;
+            let mut bty = min_ty;
+            'bbox_scan: while bty <= max_ty {
+                let row_b = (bty as u32) * w_u32;
+                let mut btx = min_tx;
+                while btx <= max_tx {
+                    let tidx = row_b + (btx as u32);
+                    let t = tiles[tidx as usize];
+                    let inside_own_fp =
+                        btx >= obs_fp.0 && btx < obs_fp.2 && bty >= obs_fp.1 && bty < obs_fp.3;
+                    if t.base_elevation() > obs_elev
+                        || (t.slope_kind() == TileSlopeKind::Cliff
+                            && t.base_elevation() >= obs_elev)
+                        || (!inside_own_fp && self.structure_blocker_grid[tidx as usize] > obs_elev)
+                    {
+                        bbox_unobstructed = false;
+                        break 'bbox_scan;
+                    }
+                    btx += 1;
+                }
+                bty += 1;
+            }
+        }
+
         let mut ty = min_ty;
         while ty <= max_ty {
             let py = (ty as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
             let dy = (py - cy_cm) as i64;
-            let mut tx = min_tx;
-            while tx <= max_tx {
-                let sample_tile = terrain.tile_at(tx, ty);
-                let sample_elev = sample_tile.base_elevation();
-                let eff_sight_cm = if is_air_observer {
+            let dy_sq = dy * dy;
+            if dy_sq > max_obs_r_sq {
+                ty += 1;
+                continue;
+            }
+            let dx_max = ((max_obs_r_sq - dy_sq) as u64).isqrt() as i32;
+            let row_min_tx = ((((cx_cm - dx_max).div_euclid(TILE_SIZE_CM)) - 1)
+                .clamp(min_tx as i32, max_w_idx as i32)) as u16;
+            let row_max_tx = ((((cx_cm + dx_max).div_euclid(TILE_SIZE_CM)) + 1)
+                .clamp(min_tx as i32, max_tx as i32)) as u16;
+            let row_base = (ty as u32) * (self.width as u32);
+            let mut tx = row_min_tx;
+            while tx <= row_max_tx {
+                let px = (tx as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
+                let dx = (px - cx_cm) as i64;
+                let dist_sq = dx * dx + dy_sq;
+                if dist_sq > max_obs_r_sq {
+                    tx += 1;
+                    continue;
+                }
+                let tidx = row_base + (tx as u32);
+                let lead_cell = self.player_tile_masks[lead_slot as usize][tidx as usize];
+                if (lead_cell & SensorMask::VISUAL) != 0
+                    && (lead_cell & SensorMask::SHROUD_DOME) == 0
+                {
+                    tx += 1;
+                    continue;
+                }
+                let sample_elev = tiles[tidx as usize].base_elevation();
+                let eff_sight_cm = if is_air_observer || sample_elev == obs_elev {
                     base_sight_cm
                 } else {
                     Self::apply_high_ground_sight_bonus_cm(base_sight_cm, obs_elev, sample_elev)
                 };
                 let r_sq = (eff_sight_cm as i64) * (eff_sight_cm as i64);
-                let px = (tx as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
-                let dx = (px - cx_cm) as i64;
-                if dx * dx + dy * dy <= r_sq
-                    && self.has_visual_los_tile(
-                        terrain,
-                        obs_tile,
-                        obs_fp,
-                        obs_elev,
-                        is_air_observer,
-                        TileCoord::new(tx, ty),
-                    )
+                if dist_sq <= r_sq
+                    && (bbox_unobstructed
+                        || self.has_visual_los_tile(
+                            tiles,
+                            obs_tile,
+                            obs_fp,
+                            obs_elev,
+                            is_air_observer,
+                            has_any_smoke,
+                            TileCoord::new(tx, ty),
+                        ))
                 {
-                    let tidx = self.tile_index(tx, ty);
-                    let mut p: u32 = 0;
-                    while p < MAX_PLAYERS {
-                        if player_contexts[p as usize].active
-                            && player_contexts[p as usize].team_id == team_id
-                        {
-                            let cell = &mut self.player_tile_masks[p as usize][tidx as usize];
-                            // Shroud Dome conceals tiles unless observer itself is within `<= 3` tiles (`900 cm`).
-                            if (*cell & SensorMask::SHROUD_DOME) == 0
-                                || dx * dx + dy * dy <= 810_000
-                            {
-                                *cell |= SensorMask::VISUAL | SensorMask::EXPLORED;
-                            } else {
-                                *cell |= SensorMask::EXPLORED;
-                            }
-                        }
-                        p += 1;
+                    let shroud_clear =
+                        (lead_cell & SensorMask::SHROUD_DOME) == 0 || dist_sq <= 810_000;
+                    let add_bits = if shroud_clear {
+                        SensorMask::VISUAL | SensorMask::EXPLORED
+                    } else {
+                        SensorMask::EXPLORED
+                    };
+                    let mut ti: u32 = 0;
+                    while ti < team_slot_count {
+                        let p_idx = team_slots[ti as usize];
+                        self.player_tile_masks[p_idx as usize][tidx as usize] |= add_bits;
+                        ti += 1;
                     }
                 }
                 tx += 1;
@@ -813,13 +905,15 @@ impl SensorGrid4Hz {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn has_visual_los_tile(
         &self,
-        terrain: &TerrainGrid,
+        tiles: &[TilePacked4B],
         src: TileCoord,
         obs_fp: (u16, u16, u16, u16),
         src_elev: u8,
         is_air_observer: bool,
+        has_any_smoke: bool,
         dst: TileCoord,
     ) -> bool {
         if src == dst {
@@ -839,21 +933,24 @@ impl SensorGrid4Hz {
         let dy = -(y1 - y0).abs();
         let sy = if y0 < y1 { 1 } else { -1 };
         let mut err = dx + dy;
+        let w_u32 = self.width as u32;
 
         loop {
             if !(x0 == (src.x as i32) && y0 == (src.y as i32)) {
                 let tx = x0 as u16;
                 let ty = y0 as u16;
-                let tidx = self.tile_index(tx, ty);
+                let tidx = (ty as u32) * w_u32 + (tx as u32);
                 let is_endpoint = x0 == x1 && y0 == y1;
 
                 // Smoke blocks visual LoS (both into and through the cloud unless standing right on `src`).
-                if (self.player_tile_masks[0][tidx as usize] & SensorMask::SMOKE_OCCLUDED) != 0 {
+                if has_any_smoke
+                    && (self.player_tile_masks[0][tidx as usize] & SensorMask::SMOKE_OCCLUDED) != 0
+                {
                     return false;
                 }
 
                 if !is_air_observer && !is_endpoint {
-                    let t = terrain.tile_at(tx, ty);
+                    let t = tiles[tidx as usize];
                     if t.base_elevation() > src_elev
                         || (t.slope_kind() == TileSlopeKind::Cliff
                             && t.base_elevation() >= src_elev)
@@ -868,7 +965,7 @@ impl SensorGrid4Hz {
                 } else if !is_air_observer && is_endpoint {
                     // Looking up onto a higher cliff plateau from below without an intermediate ramp:
                     // cliff edge tile itself is visible if adjacent (`<= 1` tile), otherwise plateau interior is occluded!
-                    let t = terrain.tile_at(tx, ty);
+                    let t = tiles[tidx as usize];
                     let chebyshev = (x1 - (src.x as i32)).abs().max((y1 - (src.y as i32)).abs());
                     if t.base_elevation() > src_elev && chebyshev > 1 {
                         return false;
@@ -909,29 +1006,58 @@ impl SensorGrid4Hz {
         let max_ty =
             ((cy_cm + radar_cm).div_euclid(TILE_SIZE_CM)).clamp(0, (self.height as i32) - 1) as u16;
         let r_sq = (radar_cm as i64) * (radar_cm as i64);
+        let mut team_slots = [0_u8; 8];
+        let mut team_slot_count: u32 = 0;
+        let mut pl: u32 = 0;
+        while pl < MAX_PLAYERS {
+            if player_contexts[pl as usize].active
+                && player_contexts[pl as usize].team_id == team_id
+            {
+                team_slots[team_slot_count as usize] = pl as u8;
+                team_slot_count += 1;
+            }
+            pl += 1;
+        }
+        if team_slot_count == 0 {
+            return;
+        }
+        let lead_slot = team_slots[0];
+        let w_u32 = self.width as u32;
 
         let mut ty = min_ty;
         while ty <= max_ty {
             let py = (ty as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
             let dy = (py - cy_cm) as i64;
-            let mut tx = min_tx;
-            while tx <= max_tx {
+            let dy_sq = dy * dy;
+            if dy_sq > r_sq {
+                ty += 1;
+                continue;
+            }
+            let dx_max = ((r_sq - dy_sq) as u64).isqrt() as i32;
+            let row_min_tx = ((((cx_cm - dx_max).div_euclid(TILE_SIZE_CM)) - 1)
+                .clamp(min_tx as i32, max_tx as i32)) as u16;
+            let row_max_tx = ((((cx_cm + dx_max).div_euclid(TILE_SIZE_CM)) + 1)
+                .clamp(min_tx as i32, max_tx as i32)) as u16;
+            let row_base = (ty as u32) * w_u32;
+            let mut tx = row_min_tx;
+            while tx <= row_max_tx {
                 let px = (tx as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
                 let dx = (px - cx_cm) as i64;
-                if dx * dx + dy * dy <= r_sq {
-                    let tidx = self.tile_index(tx, ty);
-                    let mut p: u32 = 0;
-                    while p < MAX_PLAYERS {
-                        if player_contexts[p as usize].active
-                            && player_contexts[p as usize].team_id == team_id
-                        {
-                            let cell = &mut self.player_tile_masks[p as usize][tidx as usize];
-                            // Hostile EW_Jam and Shroud Dome suppress Radar sweeps!
-                            if (*cell & (SensorMask::EW_JAM | SensorMask::SHROUD_DOME)) == 0 {
-                                *cell |= SensorMask::RADAR;
-                            }
+                if dx * dx + dy_sq <= r_sq {
+                    let tidx = row_base + (tx as u32);
+                    let lead_cell = self.player_tile_masks[lead_slot as usize][tidx as usize];
+                    // Hostile EW_Jam and Shroud Dome suppress Radar sweeps!
+                    if (lead_cell
+                        & (SensorMask::RADAR | SensorMask::EW_JAM | SensorMask::SHROUD_DOME))
+                        == 0
+                    {
+                        let mut ti: u32 = 0;
+                        while ti < team_slot_count {
+                            let p_idx = team_slots[ti as usize];
+                            self.player_tile_masks[p_idx as usize][tidx as usize] |=
+                                SensorMask::RADAR;
+                            ti += 1;
                         }
-                        p += 1;
                     }
                 }
                 tx += 1;
@@ -957,27 +1083,48 @@ impl SensorGrid4Hz {
         let max_ty = ((cy_cm + thermal_cm).div_euclid(TILE_SIZE_CM))
             .clamp(0, (self.height as i32) - 1) as u16;
         let r_sq = (thermal_cm as i64) * (thermal_cm as i64);
+        let mut team_slots = [0_u8; 8];
+        let mut team_slot_count: u32 = 0;
+        let mut pl: u32 = 0;
+        while pl < MAX_PLAYERS {
+            if player_contexts[pl as usize].active
+                && player_contexts[pl as usize].team_id == team_id
+            {
+                team_slots[team_slot_count as usize] = pl as u8;
+                team_slot_count += 1;
+            }
+            pl += 1;
+        }
+        if team_slot_count == 0 {
+            return;
+        }
+        let lead_slot = team_slots[0];
+        let w_u32 = self.width as u32;
 
         let mut ty = min_ty;
         while ty <= max_ty {
             let py = (ty as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
             let dy = (py - cy_cm) as i64;
+            let dy_sq = dy * dy;
+            let row_base = (ty as u32) * w_u32;
             let mut tx = min_tx;
             while tx <= max_tx {
                 let px = (tx as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2);
                 let dx = (px - cx_cm) as i64;
-                if dx * dx + dy * dy <= r_sq {
-                    let tidx = self.tile_index(tx, ty);
-                    let mut p: u32 = 0;
-                    while p < MAX_PLAYERS {
-                        if player_contexts[p as usize].active
-                            && player_contexts[p as usize].team_id == team_id
-                        {
+                if dx * dx + dy_sq <= r_sq {
+                    let tidx = row_base + (tx as u32);
+                    if (self.player_tile_masks[lead_slot as usize][tidx as usize]
+                        & SensorMask::THERMAL)
+                        == 0
+                    {
+                        let mut ti: u32 = 0;
+                        while ti < team_slot_count {
+                            let p_idx = team_slots[ti as usize];
                             // Thermal pierces Smoke!
-                            self.player_tile_masks[p as usize][tidx as usize] |=
+                            self.player_tile_masks[p_idx as usize][tidx as usize] |=
                                 SensorMask::THERMAL | SensorMask::EXPLORED;
+                            ti += 1;
                         }
-                        p += 1;
                     }
                 }
                 tx += 1;

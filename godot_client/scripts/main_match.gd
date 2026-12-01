@@ -26,10 +26,35 @@ func boot_match(map_w: int, map_h: int, seed_val: int) -> bool:
 	var ok: bool = bool(sim_bridge.call("boot_vertical_slice", map_w, map_h, seed_val))
 	if not ok:
 		return false
+	return _bind_post_boot(map_w, map_h, Vector2i(4200, 4800))
+
+func boot_official_map(
+	map_json_path: String,
+	preset_name: String,
+	seed_val: int,
+	ai_enabled: bool = true
+) -> bool:
+	if sim_bridge == null:
+		return false
+	var ok: bool = bool(
+		sim_bridge.call("boot_official_map", map_json_path, preset_name, seed_val, ai_enabled)
+	)
+	if not ok:
+		return false
+	var w: int = int(sim_bridge.call("map_width"))
+	var h: int = int(sim_bridge.call("map_height"))
+	var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+	var spawn_cm := Vector2i(
+		int(meta.get("first_spawn_x_cm", 4200)),
+		int(meta.get("first_spawn_y_cm", 4800))
+	)
+	return _bind_post_boot(w, h, spawn_cm)
+
+func _bind_post_boot(map_w: int, map_h: int, focus_cm: Vector2i) -> bool:
 	is_booted = true
 
 	if camera_rig != null:
-		camera_rig.configure_map_bounds(map_w, map_h, Vector2i(4200, 4800))
+		camera_rig.configure_map_bounds(map_w, map_h, focus_cm)
 		camera_rig.set_quantized_zoom_preset(1, true)
 		if not camera_rig.snap_quarter_turn_changed.is_connected(_on_camera_snap_changed):
 			camera_rig.snap_quarter_turn_changed.connect(_on_camera_snap_changed)

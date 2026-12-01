@@ -325,15 +325,7 @@ impl RvoLocomotionArena {
 
         let use_direct = ag.domain == NavDomain::Air
             || cur_tile == ag.goal_tile
-            || (dist_sq <= (420 * 420)
-                && grid.can_step_domain(
-                    cur_tile.x,
-                    cur_tile.y,
-                    ag.goal_tile.x,
-                    ag.goal_tile.y,
-                    ag.domain,
-                    ag.clearance_tier,
-                ));
+            || grid.has_unobstructed_line(cur_tile, ag.goal_tile, ag.domain, ag.clearance_tier, 48);
 
         if use_direct {
             let dist = (dist_sq as u64).isqrt() as i64;

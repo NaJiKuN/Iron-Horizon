@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "map_id": "official_archipelago_strait",
+  "display_name": "Coastal Strait",
+  "width": 256,
+  "height": 256,
+  "biome_id": 0,
+  "has_navigable_water": true,
+  "canonical_map_hash_sha256": "63dc27b22590f23f6c906e9ed442c939be3fcfd442c2f3412405156fef8be091",
+  "tile_count": 65536,
+  "tiles_uncompressed_bytes": 262144,
+  "tiles_lz4_bytes": 1979,
+  "tiles_lz4_b64": "AAAEAE81AAAABAD///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////+kHwFMbP8hDzQB6Q/8AOkPeG8lDzQB/yIPbAElDzgA////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////Hy8CEAQAAy8VSAQAGw9IAAUP4IX/IQ9Egv//XG8CEAAANgAEAEMPAAT//zIPvIjdD/AAXg8ABMAPRAFeD+QIbA/wAN0PIAn/Ow8ABMAPIAL/Ow/cBGwPzAH/Tw8ABP///////////////////////////////////////////////xUPvDMFDxgAMQ9AJv/OD+AB///////////////////////////////////////////////////////////////////////////4EwMEAA98YP9PDzw6vA84Av+2D8gB/7YPwAVdDzgC//8nD6gCXQ9wAP///////////////////////////////////////////////////////7wvFAwEACsPXDK8D7QrVg94Af//by80BAQAOw8IBP8WD3gB//93LxAEBAA7DwAE/xYPeAH//xcvGAQEAMtIXFwADAQAD/AAzQ/gAP8uSFxcACwEAA9QAf8uD0ABbQj8Aw8ABP/////////////////////////////////////////////////////////UD9AyJQwALA9IACUPyCxtD4AA/x4P6AElCPwvT1xcACxIACUPsAH/Hg8wAQ0EiAEP2DodDAAED0AAHQR4AA+gAA0PIAD/fgS4AQ/wAR0MAAQPQAAdBHgADxAC/z4EWAEPkAEdDwAE////zA8MQEUIZAQEeAQP0AX/Pg9QAU0EuAEIzAEPMAL/qg/QAf++DwAE//////////////////87LxQs0BFHJhRsOBIEeBAPsA5ND2AA/z4EuAEEABQPMAL/rg/QAf++D/AETQ8wAv++D9ABExMCBAAPHAgrDwAI//8JD2ACAw8wAv9SDwAELB8CFAQZD9AB/1IPAAiMDzACBA8ABP+OD/gHCg/UAQQONAAPAAT/8Q8wAv9/DwAIEw7MAw8UACEPAAT/9Q+kcRYPMAL/Ug8ABP//////////BS80BNwLIw8QDBEENB4XNLx0D7ASTQ9gAP8+DDAKDzAC/64P0AH/vg/wBE0PMAL/vg/QAf++DwAE/////////////zsIqBMPDAAFSFxcABwEAA8oAAUPGAAFBHgMD7AKTQ9gAP8+BLgBD9gBBQ8YAAVIXFwAPAQADygABQ8YAAUEeAAP0AH/eQ8ABP///70EYAUPCAAVCPwHT1xcABw4ABUMKAAP0AX/Pg9QAU0MwAEPEAAVCPwHT1xcADw4ABUMKAAP4ABND2AA/xYMAAQPOAH/Fg8oAeUMAAQPCAHlD/gAtQ8ABP////////////////////////////////////////////////////////84DxBPEQ8kACkMGDEPEAAtD4wAKQ88ANkPaAEtDEAADzwB2Q/sACkMOAEPEAAtD4wAKQ88AHEPKD0FDxgAJQ/UAHEPhACRD2ABJQ84AAUP9ACRD6QAcQ9AAQUPGAAlD9QAcQ+EADEvFEwEACsPhAAxD0QA4Q94Af//3w/kA+EP9AD/////////////////////////////////////////////////////////NxMDBAAP0JEWD1Ar//UPOAL/tg/IAf+2D8AFXQ84Av//Jw+oAl0PcAD//////////////////////////////////////////////////////////////////////////zIvAhAEAEsPHEH/9Q90Ov+HbwIQAAA2AAQAQw8ABP//////////////////////////////////////////////////Vh8BQCrcD/AAXg8AKMAPRAFeD6QCbA/wAN0PTCz/Ow8ABMAPIAL/Ow/cBGwPzAH/Tw8ANAUvFQgEABsPSAAFD0AC/84P4AH//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////6wPvIj/Ig80AekP/ADpDwyHJQ80Af8iD2wBJQ84AP//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////M2AAADUAAAA=",
+  "bridges": [
+    {"bridge_id": 0, "x0": 56, "y0": 104, "w": 4, "h": 15, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9300},
+    {"bridge_id": 1, "x0": 56, "y0": 137, "w": 4, "h": 15, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9301},
+    {"bridge_id": 2, "x0": 196, "y0": 104, "w": 4, "h": 15, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9302},
+    {"bridge_id": 3, "x0": 196, "y0": 137, "w": 4, "h": 15, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9303}
+  ],
+  "dams": [],
+  "flood_basin_rects": [],
+  "resource_nodes": [
+    {"kind": "HomeSupply", "tile_x": 19, "tile_y": 27, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 96, "tile_y": 27, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 159, "tile_y": 27, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 236, "tile_y": 27, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 19, "tile_y": 228, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 96, "tile_y": 228, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 159, "tile_y": 228, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 236, "tile_y": 228, "credits_pool": 36000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 27, "tile_y": 62, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 87, "tile_y": 62, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 168, "tile_y": 62, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 228, "tile_y": 62, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 27, "tile_y": 193, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 87, "tile_y": 193, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 168, "tile_y": 193, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 228, "tile_y": 193, "credits_pool": 30000, "is_rich": false},
+    {"kind": "ContestedRichSupply", "tile_x": 57, "tile_y": 127, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 58, "tile_y": 128, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 197, "tile_y": 127, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 198, "tile_y": 128, "credits_pool": 45000, "is_rich": true},
+    {"kind": "TechOilDerrick", "tile_x": 56, "tile_y": 88, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 198, "tile_y": 88, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 56, "tile_y": 166, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 198, "tile_y": 166, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 51, "tile_y": 126, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 203, "tile_y": 126, "credits_pool": 0, "is_rich": false}
+  ],
+  "spawn_presets": [
+    {
+      "preset_id": "2v2",
+      "team_count": 2,
+      "players_per_team": 2,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 26, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 0, "hq_tile_x": 226, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 2, "team_id": 1, "hq_tile_x": 26, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 3, "team_id": 1, "hq_tile_x": 226, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    },
+    {
+      "preset_id": "4v4",
+      "team_count": 2,
+      "players_per_team": 4,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 26, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 0, "hq_tile_x": 86, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 2, "team_id": 0, "hq_tile_x": 166, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 3, "team_id": 0, "hq_tile_x": 226, "hq_tile_y": 26, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 4, "team_id": 1, "hq_tile_x": 26, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 5, "team_id": 1, "hq_tile_x": 86, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 6, "team_id": 1, "hq_tile_x": 166, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 7, "team_id": 1, "hq_tile_x": 226, "hq_tile_y": 226, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    }
+  ]
+}

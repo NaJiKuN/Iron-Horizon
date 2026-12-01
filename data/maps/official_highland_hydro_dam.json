@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "map_id": "official_highland_hydro_dam",
+  "display_name": "Alpine Dam",
+  "width": 192,
+  "height": 192,
+  "biome_id": 3,
+  "has_navigable_water": false,
+  "canonical_map_hash_sha256": "79fd9926d0d73419c6f78e2b9b61d4a50c852ba6eb2a0c13eb4dd4d8d7327038",
+  "tile_count": 36864,
+  "tiles_uncompressed_bytes": 147456,
+  "tiles_lz4_bytes": 1209,
+  "tiles_lz4_b64": "AEACAE81AwAABAD///////////////////////////////////////////////////////////////////////////////////////////9tHwE8Rf//cg+EAv//cw9ESv///////////////////////////////////////////////////////////////////////////////////////////24PPEX/////////////////Ag/IVP/aD+wB/9oP4BD//////////7ImAhMEAC8VSwQAAwgkAA8QZE0IbAAPkABxD/AATQ9gAP9ubwITAAA2AwQAEy8CE7ABTw+QAH0PoAL/bg+AAU0PcAJ9D5AAfQ+AAU0PYAD/bg9wAn0PkAB9D6AC/24PgAFND3ACfQ+QAH0PgAFND2AA/24PcAJ9D5AAfQ+gAv9uD4ABTQ9wAn0PkAB9D4ABTQ9gAP9uD3ACfQ+QAH0PoAL/bg+AAU0PcAJ9D5AAfQ+AAU0PYAD/bg9wAn0PkAB9D6AC/24PgAFND3ACfQ+QAH0PgAFND2AA/24IcCAPDAARD7ABTQ+EABEIJAAPkABND2AA/////////////////////////////////////////////9ETAgQAD8wi3Q/4AOUP6AEeEwMEAA/IT8QPCALlD/gAzg+4AjUPSAA1D0ADxA9QBB4PCAH/Vg+4Av//pw8gBP9WD2gB//////87LwETBAAHLxQNBAALDzwACQ8cADkMqAsPXAA5D0wAsQ8gAWUPIAIpDLQADxAAZX8BEwAANAUEBACKSFRdBAwEAA+wAI0PoABdSFRdBBwEAA+AAF0PcAAdHwFsWFAPUAMVDwAD////////////ZR8CLAodA+AKDwAM/1IPnAEiD9ABIQ8ADP////////////EPaBgiCPwXDwAY//////////////+3DwAM///////////1D2QfIg8AFf9VD5wBIg8AIf///////////////70PBD4FLxRNBAALDzgABQ8YAD0MzDkPYAA9D1AArQ8gAWUPIAIpDLQADxAA////////////TQ9IVP//pw+4AjUPSAA1D3BThA8IXM4PeAEED/gAzg+4AswP8A81DwgCzg8AA+UP+AAEDzgCNQ9IAP////////////////////////////////////////////QITKoPDAARDxgiTQ+EABEIJAAPkABND2AA/84PcLB9D5AAfQ8AA//////////////////////////////////////tBFAgLxULBAADBCAADwDqVQRwAA+QAHEPAB7/zg/gAf//////////YB8BbAj/2Q/sAf/aD4hS/////////////////////////////////////////////1QPHCb/2Q8wJP/////////////////////////////////////////////////////////////HD8hU//9zD4QC//9zD7Qz/////////////////////////////////////////////////////////////8cPrC7//////////////////////////whgAAA1AwAA",
+  "bridges": [
+    {"bridge_id": 0, "x0": 58, "y0": 86, "w": 4, "h": 20, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": false, "span_entity_id": 9100},
+    {"bridge_id": 1, "x0": 130, "y0": 86, "w": 4, "h": 20, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": false, "span_entity_id": 9101}
+  ],
+  "dams": [
+    {"dam_id": 0, "seed_x": 18, "seed_y": 95, "is_breached": 0, "max_wave_step": 0, "breached_tick": 0, "dam_entity_id": 9200},
+    {"dam_id": 1, "seed_x": 173, "seed_y": 96, "is_breached": 0, "max_wave_step": 0, "breached_tick": 0, "dam_entity_id": 9201}
+  ],
+  "flood_basin_rects": [
+    {"x0": 18, "y0": 86, "w": 156, "h": 20}
+  ],
+  "resource_nodes": [
+    {"kind": "HomeSupply", "tile_x": 15, "tile_y": 23, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 176, "tile_y": 23, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 15, "tile_y": 168, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 176, "tile_y": 168, "credits_pool": 36000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 34, "tile_y": 52, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 157, "tile_y": 52, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 34, "tile_y": 139, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 157, "tile_y": 139, "credits_pool": 30000, "is_rich": false},
+    {"kind": "ContestedRichSupply", "tile_x": 44, "tile_y": 90, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 147, "tile_y": 90, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 44, "tile_y": 101, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 147, "tile_y": 101, "credits_pool": 45000, "is_rich": true},
+    {"kind": "TechOilDerrick", "tile_x": 8, "tile_y": 80, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 182, "tile_y": 80, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 8, "tile_y": 110, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 182, "tile_y": 110, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 64, "tile_y": 79, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 126, "tile_y": 79, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 64, "tile_y": 111, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 126, "tile_y": 111, "credits_pool": 0, "is_rich": false}
+  ],
+  "spawn_presets": [
+    {
+      "preset_id": "1v1",
+      "team_count": 2,
+      "players_per_team": 1,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 22, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 1, "hq_tile_x": 166, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    },
+    {
+      "preset_id": "2v2",
+      "team_count": 2,
+      "players_per_team": 2,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 22, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 0, "hq_tile_x": 166, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 2, "team_id": 1, "hq_tile_x": 22, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 3, "team_id": 1, "hq_tile_x": 166, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    }
+  ]
+}

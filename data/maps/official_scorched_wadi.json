@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "map_id": "official_scorched_wadi",
+  "display_name": "Arid Canyon",
+  "width": 128,
+  "height": 128,
+  "biome_id": 1,
+  "has_navigable_water": false,
+  "canonical_map_hash_sha256": "2632d014c5c849d169682edb36b86d76d5785572412a3a6e5cbf9052be86bdef",
+  "tile_count": 16384,
+  "tiles_uncompressed_bytes": 65536,
+  "tiles_lz4_bytes": 773,
+  "tiles_lz4_b64": "AAABAE81AQAABAB9bwEVAAA0AQQA/1QP/AF9AJACDwAC////////////////////////////////////////Cy8Uafwf/1QfNPwhgACQIg8AAv///////////40fASwqVQ8AChwfASws/yoP1AFVD2gAGQ8AAhwPLC7/Kw+YARkPLABVDwAu//////////////8DHwLcDk0P1AtVD2gAGQ8ADP//////////////Aw/cGE4PmAsZDywAVQ8ADP9aLwEVBAArLxQJBAALD2AAJQ/4Dk0PYAD///////////+2LwIVBAALD+AJhQ8QCyUEOAAP2ACFD5gAXQ8AAqkPSA8lDxgP+Q8AAv//////////HxMCBAAPpApfD3QAAQ8ACv9gDwAC/+4PiAMDDxgAZQ8ABP9gD+wBZw98AAEPAAL////0BMwVLwEVPCELIhQJJAAIMAAPVAQBDxQA4Q8AFKUPrAHhD/QAQQ8AAv/uD1QCQQ9UAP///70iBQEEAA9ELVAPOAT/gw8AAv9YEwMEAA9sA//mDwAC/+4P+AP/5g/4AakPWENODxQK/4MPtAILDxQC//8DDzQCDQ8gAP//aw94C//uDwAC/1QPSBL/WA9MB4MPAAL/7g+YAoUPmAD///9fD3Ai/+4PAAL/FgisKAHgKB9JBAALDDAADzgVhQ8AAv8aD+A+wQ8AAv//////5Ao4Og8ABv/gDwAC/+4KjAwPAAT/4A8AAv////////8uDNQVDxAAGQx4Bw8QAHUPAAr/Fg+wAXUPiAD//////////4UPBAsZCCwAD0AhHQg8AA8MABEPKAn/Vg/4TykPUCElDzgAEQ8AAv///////////////1wPWEPyDwAO///////////////4LxQpkBkTD7QZEQ8kADkPABr/LQ98phYPAAJcD6ynFg8AAv8tD4hHFg8AAlwP1NUWDwAC//////////////9gDwAc///////////////4DwAM////////////////////////kWAAADUBAAA=",
+  "bridges": [],
+  "dams": [],
+  "flood_basin_rects": [],
+  "resource_nodes": [
+    {"kind": "HomeSupply", "tile_x": 10, "tile_y": 22, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 117, "tile_y": 105, "credits_pool": 36000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 48, "tile_y": 22, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 79, "tile_y": 105, "credits_pool": 30000, "is_rich": false},
+    {"kind": "ContestedRichSupply", "tile_x": 24, "tile_y": 98, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 103, "tile_y": 29, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 61, "tile_y": 63, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 66, "tile_y": 64, "credits_pool": 45000, "is_rich": true},
+    {"kind": "TechOilDerrick", "tile_x": 16, "tile_y": 60, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 110, "tile_y": 66, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 56, "tile_y": 48, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 70, "tile_y": 78, "credits_pool": 0, "is_rich": false}
+  ],
+  "spawn_presets": [
+    {
+      "preset_id": "1v1",
+      "team_count": 2,
+      "players_per_team": 1,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 14, "hq_tile_y": 14, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 1, "hq_tile_x": 110, "hq_tile_y": 110, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "map_id": "official_metro_crossing",
+  "display_name": "River Metropolis",
+  "width": 192,
+  "height": 192,
+  "biome_id": 0,
+  "has_navigable_water": true,
+  "canonical_map_hash_sha256": "628262df761472c7e261a7c76ed0854f63e20dfedce9e570f077766e67dfd4c3",
+  "tile_count": 36864,
+  "tiles_uncompressed_bytes": 147456,
+  "tiles_lz4_bytes": 2625,
+  "tiles_lz4_b64": "AEACAE81AAAABAD////////////////////////////////////////////////////////////////////////////////GHwIEAP+tD2A+/y4PAAP//////5AfATxFTg8ABv//EQ+EAk8PxAlpDwADPQ/MAGkPfACRD3AB/14PFAIND5AB/14PcAH/Xg8AA////////////////////////////////////////////////////////////////////////////////////////////////////////0UPyFQDD5BPPQ9QAP9eD+BPAw/sAQMPLAADDxgA6w+wAv9eD3ABPQ/AAu0PAAEtD5ABPQ9QACwmAhIEAC8VSgQAAwgkAA9wAJ0PsAAtDUAADwACLQ9AAO0PQAIsDZABD1AALG8CEgAANgIEABMvAhKAAC8PcABdDzABPQ8gYk4PIAPND7ACLA/QAT0PkAJdD3AAXQ8wAT0PAAP/////////////////////////////////2gjgIA8MAA0PUBotD2AADQwgAA9wAC0PQAA+D6AdzQ/gAE0PAB58DyACPg/gAM0PIAJND2AAzQ8gAs0P4ADND6ACzQ/gAE0PIALND+AAzQ8gAk0PYADNDyACzQ/gAM0PoALND+AATQ8gAs0P4ADNDyACTQ9gAM0PIALND+AAzQ+gAs0P4ABNDyACzQ/gAM0PIAJND2AAzQ8gAs0P4ADND6ACzQ/gAE0PIALND+AAzQ8gAk0PYADNDyACzQ/gAM0PoALND+AATQ8gAs0P4ADNDyACTQ9gAM0PIALND+AAzQ+gAs0P4ABNDyACzQ/gAM0PIAJND2AAzQ8gAs0P4ADND6ACzQ/gAE0PIAJvHwL0KagPvABvDyACTQ9gAI8TAwQAD6wAIw8AA28PhAD/LA/4ASUCNAIfA0BLsA8AA///7w8EBCkPfAX/LA+8BnEPAAItD0AA7QXEARMBBAAPhDUNEwIEAA8oAA0PIAD/Hg9YARULqAEPwALtDwABLQ8AA///+A+wBf8eDzABdA8ABS0PQADtBQAGD9ABdA+QAP8eD8AC7Q8AAS0PcAL/Hg8wAX0PAAItD0AA7Q/QAX0PkAAsLxQKBAALD+gGvg/AAu0PAAEtD3ACLA9QAnUfNAQAHA+4AHUPiAAuDwACLQ9AAEwvGAIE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",
+  "bridges": [
+    {"bridge_id": 0, "x0": 46, "y0": 91, "w": 4, "h": 10, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9000},
+    {"bridge_id": 1, "x0": 142, "y0": 91, "w": 4, "h": 10, "deck_elevation": 1, "water_elevation": 0, "axis": "NorthSouth", "intact": true, "water_navigable_under": true, "span_entity_id": 9001}
+  ],
+  "dams": [],
+  "flood_basin_rects": [],
+  "resource_nodes": [
+    {"kind": "HomeSupply", "tile_x": 15, "tile_y": 23, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 176, "tile_y": 23, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 15, "tile_y": 168, "credits_pool": 36000, "is_rich": false},
+    {"kind": "HomeSupply", "tile_x": 176, "tile_y": 168, "credits_pool": 36000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 34, "tile_y": 52, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 157, "tile_y": 52, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 34, "tile_y": 139, "credits_pool": 30000, "is_rich": false},
+    {"kind": "NaturalSupply", "tile_x": 157, "tile_y": 139, "credits_pool": 30000, "is_rich": false},
+    {"kind": "ContestedRichSupply", "tile_x": 72, "tile_y": 80, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 119, "tile_y": 80, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 72, "tile_y": 111, "credits_pool": 45000, "is_rich": true},
+    {"kind": "ContestedRichSupply", "tile_x": 119, "tile_y": 111, "credits_pool": 45000, "is_rich": true},
+    {"kind": "TechOilDerrick", "tile_x": 24, "tile_y": 81, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 166, "tile_y": 81, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 24, "tile_y": 109, "credits_pool": 0, "is_rich": false},
+    {"kind": "TechOilDerrick", "tile_x": 166, "tile_y": 109, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 52, "tile_y": 84, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 138, "tile_y": 84, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 52, "tile_y": 106, "credits_pool": 0, "is_rich": false},
+    {"kind": "NeutralGarrison", "tile_x": 138, "tile_y": 106, "credits_pool": 0, "is_rich": false}
+  ],
+  "spawn_presets": [
+    {
+      "preset_id": "1v1",
+      "team_count": 2,
+      "players_per_team": 1,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 22, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 1, "hq_tile_x": 166, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    },
+    {
+      "preset_id": "2v2",
+      "team_count": 2,
+      "players_per_team": 2,
+      "spawns": [
+        {"slot_index": 0, "team_id": 0, "hq_tile_x": 22, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 1, "team_id": 0, "hq_tile_x": 166, "hq_tile_y": 22, "starting_credits": 5000, "facing_cdeg": 9000},
+        {"slot_index": 2, "team_id": 1, "hq_tile_x": 22, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000},
+        {"slot_index": 3, "team_id": 1, "hq_tile_x": 166, "hq_tile_y": 166, "starting_credits": 5000, "facing_cdeg": -9000}
+      ]
+    }
+  ]
+}

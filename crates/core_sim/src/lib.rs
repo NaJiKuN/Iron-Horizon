@@ -9,13 +9,26 @@
 
 extern crate alloc;
 
+pub mod ai;
 pub mod combat;
 pub mod data;
+pub mod maps;
 pub mod math;
 pub mod pathfinding;
 pub mod serialization;
 pub mod traits;
 pub mod world;
+
+pub use ai::{
+    AI_CHUNK_SIDE_TILES, AI_MAX_CATALOG_DOCTRINES, AI_MAX_CATALOG_POWERS,
+    AI_MAX_CATALOG_STRUCTURES, AI_MAX_CATALOG_UNITS, AI_MAX_COMMANDS_PER_TURN,
+    AI_MAX_UNIT_IDS_ARENA, AI_MIN_CADENCE_TICKS, AiArena, AiCatalog, AiCommandSliceDesc,
+    AiCommander4Layer, AiDifficulty, AiDoctrineEntry, AiInfluenceMap, AiPersonality,
+    AiPlayerConfig, AiPowerEntry, AiStructureEntry, AiUnitEntry, AiWeatherModifiers,
+    COUNTER_BUCKET_COUNT, COUNTER_BUCKET_TICKS, COUNTER_WINDOW_TICKS, CounterTelemetry30s,
+    FixedAiCommandBuffer, MAX_AI_CHUNKS, MAX_AI_CHUNKS_X, MAX_AI_CHUNKS_Y, TelemetryBucket,
+    TelemetrySummary,
+};
 
 pub use combat::airfield_fsm::{
     AIRFIELD_PAD_COUNT, AircraftFlightState, AircraftFsmRecord, AirfieldFsmArena,
@@ -41,6 +54,10 @@ pub use combat::sensor_grid_4hz::{
 pub use data::balance_matrix::{
     ArmorClass, BalanceMatrix, BalanceMatrixError, CoverState, ImpactArc, WeaponDamageType,
 };
+pub use data::canonical_map_hasher::{
+    Base64DecodeError, CanonicalMapHasher, Sha256, base64_decode, base64_encode, sha256_bytes,
+    sha256_hex_lowercase,
+};
 pub use data::faction_registry::{
     AltitudeBand, BuildLineKind, CounterPillar, FactionBlueprint, FactionRegistry,
     FactionRegistryError, ProductionCategory, StructureBlueprint, SubCommanderBlueprint,
@@ -48,6 +65,14 @@ pub use data::faction_registry::{
 };
 pub use data::socket_tables::{
     CANONICAL_SOUTH_FACING_CDEG, OffsetCm3, SocketProfileKind, SocketTables, SocketTablesError,
+};
+pub use maps::{
+    BfsMapFairnessValidator, MAX_ALLOWED_PATH_DELTA_TILES, MAX_ALLOWED_RESOURCE_DELTA_BPS,
+    MapBridgeSpec, MapDamSpec, MapFairnessReport, MapFloodBasinRect, MapResourceNode,
+    MapResourceNodeKind, MapSpawnPreset, MapSpawnSlot, OFFICIAL_MAP_SCHEMA_VERSION,
+    OfficialMapBuilder, OfficialMapData, OfficialMapError, OfficialMapId, PresetFairnessReport,
+    SpawnFairnessMetrics, apply_official_map_to_terrain, apply_official_map_to_world,
+    build_terrain_grid_for_official_map, build_world_for_official_map,
 };
 pub use math::fixed64::Fixed64;
 pub use math::lut_trig::{
