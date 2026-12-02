@@ -104,9 +104,12 @@ func set_quantized_zoom_preset(preset_index: int, immediate: bool = false) -> vo
 	var idx := clampi(preset_index, 0, ZOOM_SPAN_PRESETS.size() - 1)
 	target_span_multiplier = ZOOM_SPAN_PRESETS[idx]
 	if immediate:
+		var prev_strategic := is_strategic_zoom
 		current_span_multiplier = target_span_multiplier
 		is_strategic_zoom = current_span_multiplier >= STRATEGIC_TRANSITION_SPAN_MULT
 		_apply_camera_transform(true)
+		if is_strategic_zoom != prev_strategic:
+			zoom_tier_changed.emit(current_span_multiplier, is_strategic_zoom)
 
 func step_zoom(direction: int) -> void:
 	var best_idx := 1

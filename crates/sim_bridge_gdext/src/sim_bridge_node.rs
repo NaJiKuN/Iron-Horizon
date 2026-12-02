@@ -5,11 +5,11 @@ use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::{
     ALLOWED_HUD_CONTROL_IDS, AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers,
     AltitudeBand, BalanceMatrix, CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch,
-    FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapBuilder,
-    OfficialMapData, OfficialMapId, ProductionCategory, RenderEntityPacked, RenderFrameArena,
-    ScenarioActionKind, ScenarioDefinition, SimWorld, SimulationWorld, SocketTables,
-    SplitSubHashes, TILE_SIZE_CM, TilePacked4B, apply_official_map_to_world,
-    hud_control_hash_from_str, prototype_hash_id_from_str,
+    FOW_R8_VISIBLE, FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain,
+    OfficialMapBuilder, OfficialMapData, OfficialMapId, ProductionCategory, RenderEntityPacked,
+    RenderFrameArena, ScenarioActionKind, ScenarioDefinition, SimAudioEvent, SimWorld,
+    SimulationWorld, SocketTables, SplitSubHashes, TILE_SIZE_CM, TilePacked4B,
+    apply_official_map_to_world, hud_control_hash_from_str, prototype_hash_id_from_str,
 };
 #[cfg(not(test))]
 use godot::classes::file_access::ModeFlags;
@@ -28,10 +28,14 @@ use crate::coords_and_picking::{
     selection_ring_transform, sim_cm_to_godot_yup, squad_member_local_offset_m,
 };
 use crate::multimesh_pools::{
-    FactionVisualSlot, MatchAtlasLoadPlan, MultiMeshBucketKey, MultiMeshPoolManager,
+    CAP_VFX_ADDITIVE, CAP_VFX_ALPHA_COSMETIC, CAP_VFX_NIGHT_HEADLIGHTS, CAP_VFX_PERSISTENT_ZONES,
+    CAP_VFX_RIBBONS, CAP_VFX_SCORCH_DECALS, CAP_VFX_TANK_TREADS, CAP_VFX_TURRET_POPOFF,
+    CAP_VFX_WATER_WAKES, FactionVisualSlot, MatchAtlasLoadPlan, MultiMeshBucketKey,
+    MultiMeshPoolManager, vfx_flipbook_vram_bytes,
 };
 use crate::net::{LocalLoopbackTransport, MatchTransport};
 use crate::terrain_chunk_builder::{ELEVATION_TIER_GODOT_Y_M, TerrainChunkManager};
+use crate::vfx_renderer::{POOL_OMNI_LIGHTS, VfxEngine};
 use crate::visual_material_binder::DynamicFowMaterialBinder;
 
 const BALANCE_JSON: &str = include_str!("../../../data/balance_matrix.json");
@@ -155,6 +159,7 @@ pub struct ArchetypeVisualEntry {
     pub is_infantry_or_hero: bool,
     pub is_aircraft: bool,
     pub is_strike_jet: bool,
+    pub is_optical_stealth: bool,
     pub has_turret: bool,
     pub hull_directions: u8,
     pub turret_directions: u8,
@@ -207,6 +212,8 @@ pub struct IronHorizonSimBridge {
     pub(crate) terrain_chunks: TerrainChunkManager,
     pub(crate) multimesh_pools: Option<MultiMeshPoolManager>,
     pub(crate) material_binder: DynamicFowMaterialBinder,
+    pub(crate) vfx_engine: VfxEngine,
+    pub(crate) recent_audio_events: Vec<SimAudioEvent>,
     pub(crate) world_visual_root: Option<Gd<Node3D>>,
     pub(crate) turn_batches_scratch: [DecodedPlayerTurnBatch; 8],
     pub(crate) local_viewer_slot: u8,
@@ -248,6 +255,8 @@ impl INode for IronHorizonSimBridge {
             terrain_chunks: TerrainChunkManager::new(),
             multimesh_pools: None,
             material_binder: DynamicFowMaterialBinder::new(),
+            vfx_engine: VfxEngine::new(),
+            recent_audio_events: Vec::with_capacity(128),
             world_visual_root: None,
             turn_batches_scratch: std::array::from_fn(|_| DecodedPlayerTurnBatch::new()),
             local_viewer_slot: 0,
@@ -282,6 +291,9 @@ impl INode for IronHorizonSimBridge {
             self.tick_accum_sec += delta.clamp(0.0, 0.25);
             let mut stepped: u32 = 0;
             while self.tick_accum_sec >= SIM_TICK_DT_SEC && stepped < MAX_CATCH_UP_TICKS_PER_FRAME {
+                if stepped == 0 {
+                    self.recent_audio_events.clear();
+                }
                 self.tick_accum_sec -= SIM_TICK_DT_SEC;
                 self.advance_single_sim_tick();
                 stepped += 1;
@@ -295,7 +307,7 @@ impl INode for IronHorizonSimBridge {
             self.render_interp_alpha = 1.0;
         }
         self.material_binder.update_frame_uniforms(dt_f32);
-        self.sync_visual_frame(self.render_interp_alpha);
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, dt_f32);
     }
 }
 
@@ -1107,11 +1119,15 @@ impl IronHorizonSimBridge {
     #[func]
     pub fn step_simulation_ticks(&mut self, ticks: i32) -> u32 {
         let count = ticks.max(0) as u32;
+        if count > 0 {
+            self.recent_audio_events.clear();
+        }
         for _ in 0..count {
             self.advance_single_sim_tick();
         }
         self.render_interp_alpha = 1.0;
-        self.sync_visual_frame(1.0);
+        let step_dt = ((count as f32) * 0.05).min(0.20);
+        self.sync_visual_frame_with_dt(1.0, step_dt);
         self.current_tick()
     }
 
@@ -1654,6 +1670,192 @@ impl IronHorizonSimBridge {
     }
 
     #[func]
+    pub fn get_vfx_atlas_vram_bytes(&self) -> i64 {
+        let (w, h) = self.material_binder.vfx_atlas_size_px;
+        if w == 0 || h == 0 {
+            0
+        } else {
+            vfx_flipbook_vram_bytes(w as u32, h as u32) as i64
+        }
+    }
+
+    #[func]
+    pub fn set_thermal_governor_tier(&mut self, tier: i32) {
+        self.vfx_engine.thermal_governor_tier = tier.clamp(0, 3);
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.0);
+    }
+
+    #[func]
+    pub fn get_thermal_governor_tier(&self) -> i32 {
+        self.vfx_engine.thermal_governor_tier
+    }
+
+    #[func]
+    pub fn set_strategic_zoom_mode(&mut self, enabled: bool) {
+        self.vfx_engine.strategic_zoom = enabled;
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.0);
+    }
+
+    #[func]
+    pub fn is_strategic_zoom_mode(&self) -> bool {
+        self.vfx_engine.strategic_zoom
+    }
+
+    #[func]
+    pub fn set_competitive_clarity_mode(&mut self, enabled: bool) {
+        self.vfx_engine.competitive_clarity_mode = enabled;
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.0);
+    }
+
+    #[func]
+    pub fn is_competitive_clarity_mode(&self) -> bool {
+        self.vfx_engine.competitive_clarity_mode
+    }
+
+    #[func]
+    pub fn set_night_combat_mode(&mut self, enabled: bool) {
+        self.vfx_engine.night_combat_mode = enabled;
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.0);
+    }
+
+    #[func]
+    pub fn is_night_combat_mode(&self) -> bool {
+        self.vfx_engine.night_combat_mode
+    }
+
+    #[func]
+    pub fn emit_test_vfx_showcase(
+        &mut self,
+        center_x_cm: i32,
+        center_y_cm: i32,
+        spectacle_kind: i32,
+    ) {
+        let z_cm = self
+            .sim_world
+            .as_deref()
+            .map(|w| {
+                w.terrain
+                    .sample_surface_z_cm(center_x_cm, center_y_cm, NavDomain::Ground)
+            })
+            .unwrap_or(0);
+        self.vfx_engine
+            .emit_test_vfx_showcase(center_x_cm, center_y_cm, z_cm, spectacle_kind);
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.05);
+    }
+
+    #[func]
+    pub fn spawn_test_hazmat_zone(
+        &mut self,
+        x_cm: i32,
+        y_cm: i32,
+        is_hazmat: bool,
+        duration_sec: f32,
+    ) {
+        let z_cm = self
+            .sim_world
+            .as_deref()
+            .map(|w| w.terrain.sample_surface_z_cm(x_cm, y_cm, NavDomain::Ground))
+            .unwrap_or(0);
+        self.vfx_engine
+            .spawn_persistent_tactical_zone(x_cm, y_cm, z_cm, is_hazmat, duration_sec);
+        self.sync_visual_frame_with_dt(self.render_interp_alpha, 0.0);
+    }
+
+    #[func]
+    pub fn get_vfx_telemetry_dictionary(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let t = &self.vfx_engine.telemetry;
+        d.set("vfx_atlas_loaded", self.material_binder.vfx_atlas_loaded);
+        d.set(
+            "vfx_atlas_from_external",
+            self.material_binder.vfx_atlas_from_external,
+        );
+        d.set(
+            "vfx_atlas_width",
+            self.material_binder.vfx_atlas_size_px.0 as i32,
+        );
+        d.set(
+            "vfx_atlas_height",
+            self.material_binder.vfx_atlas_size_px.1 as i32,
+        );
+        d.set("vfx_atlas_vram_bytes", self.get_vfx_atlas_vram_bytes());
+        d.set("vfx_clips_count", t.vfx_clips_count as i32);
+        d.set("thermal_governor_tier", t.thermal_governor_tier);
+        d.set("strategic_zoom", t.strategic_zoom);
+        d.set("competitive_clarity_mode", t.competitive_clarity_mode);
+        d.set("night_combat_mode", t.night_combat_mode);
+        d.set("active_additive_count", t.active_additive_count);
+        d.set("cap_additive", CAP_VFX_ADDITIVE);
+        d.set("active_alpha_cosmetic_count", t.active_alpha_cosmetic_count);
+        d.set("cap_alpha_cosmetic", CAP_VFX_ALPHA_COSMETIC);
+        d.set(
+            "active_persistent_zones_count",
+            t.active_persistent_zones_count,
+        );
+        d.set("cap_persistent_zones", CAP_VFX_PERSISTENT_ZONES);
+        d.set("active_ribbons_count", t.active_ribbons_count);
+        d.set("cap_ribbons", CAP_VFX_RIBBONS);
+        d.set("active_scorch_decals_count", t.active_scorch_decals_count);
+        d.set("cap_scorch_decals", CAP_VFX_SCORCH_DECALS);
+        d.set("active_tank_treads_count", t.active_tank_treads_count);
+        d.set("cap_tank_treads", CAP_VFX_TANK_TREADS);
+        d.set("active_water_wakes_count", t.active_water_wakes_count);
+        d.set("cap_water_wakes", CAP_VFX_WATER_WAKES);
+        d.set("active_turret_popoff_count", t.active_turret_popoff_count);
+        d.set("cap_turret_popoff", CAP_VFX_TURRET_POPOFF);
+        d.set(
+            "active_night_headlights_count",
+            t.active_night_headlights_count,
+        );
+        d.set("cap_night_headlights", CAP_VFX_NIGHT_HEADLIGHTS);
+        d.set("active_omni_lights_count", t.active_omni_lights_count);
+        d.set("pool_omni_lights", POOL_OMNI_LIGHTS as i32);
+        d.set("active_rubble_count", t.active_rubble_count);
+        d.set("total_vfx_events_routed", t.total_vfx_events_routed as i64);
+        d.set(
+            "superweapon_spectacles_triggered",
+            t.superweapon_spectacles_triggered as i64,
+        );
+        d
+    }
+
+    #[func]
+    pub fn get_recent_audio_events_array(&self) -> VarArray {
+        let mut arr = VarArray::new();
+        let events: &[SimAudioEvent] = if !self.recent_audio_events.is_empty() {
+            &self.recent_audio_events
+        } else {
+            let count = (self.curr_frame.audio_event_count as usize)
+                .min(self.curr_frame.audio_events.len());
+            &self.curr_frame.audio_events[..count]
+        };
+        for ev in events {
+            let mut d = VarDictionary::new();
+            d.set("cue_id", ev.cue_id as i32);
+            d.set("bus_id", ev.bus_id as i32);
+            d.set("priority", ev.priority as i32);
+            d.set("x_cm", ev.x_cm);
+            d.set("y_cm", ev.y_cm);
+            d.set("source_entity_id", ev.source_entity_id as i64);
+            arr.push(&d.to_variant());
+        }
+        arr
+    }
+
+    #[func]
+    pub fn is_world_cm_visible_to_viewer(&self, x_cm: i32, y_cm: i32) -> bool {
+        let w = self.curr_frame.fow_width as i32;
+        let h = self.curr_frame.fow_height as i32;
+        if w <= 0 || h <= 0 {
+            return false;
+        }
+        let tx = x_cm.div_euclid(TILE_SIZE_CM).clamp(0, w - 1) as usize;
+        let ty = y_cm.div_euclid(TILE_SIZE_CM).clamp(0, h - 1) as usize;
+        let idx = ty * (w as usize) + tx;
+        self.curr_frame.fow_r8_grid.get(idx).copied().unwrap_or(0) == FOW_R8_VISIBLE
+    }
+
+    #[func]
     pub fn set_formation_preview_slots(&mut self, packed_xy_cm: PackedInt32Array) {
         self.formation_preview_slots_cm.clear();
         let slice = packed_xy_cm.as_slice();
@@ -2099,6 +2301,7 @@ impl IronHorizonSimBridge {
                         is_infantry_or_hero: false,
                         is_aircraft: false,
                         is_strike_jet: false,
+                        is_optical_stealth: false,
                         has_turret,
                         hull_directions: 1,
                         turret_directions: if has_turret { 16 } else { 0 },
@@ -2128,6 +2331,9 @@ impl IronHorizonSimBridge {
                     || u.is_engineer;
                 let is_aircraft = matches!(u.domain, NavDomain::Air);
                 let is_strike_jet = is_aircraft && matches!(u.altitude_band, AltitudeBand::HighAlt);
+                let is_optical_stealth = u.traits.iter().any(|t| {
+                    t.starts_with("CloakRule") || t.contains("Cloak") || t == "optical_stealth"
+                });
                 let is_naval_only = matches!(u.domain, NavDomain::Naval);
                 let has_turret = !is_infantry && !is_strike_jet && !u.weapons.is_empty();
 
@@ -2206,6 +2412,7 @@ impl IronHorizonSimBridge {
                         is_infantry_or_hero: is_infantry,
                         is_aircraft,
                         is_strike_jet,
+                        is_optical_stealth,
                         has_turret: actual_has_turret,
                         hull_directions: hull_dirs,
                         turret_directions: turret_dirs,
@@ -2271,6 +2478,7 @@ impl IronHorizonSimBridge {
                                 is_infantry_or_hero: false,
                                 is_aircraft,
                                 is_strike_jet: false,
+                                is_optical_stealth: false,
                                 has_turret: false,
                                 hull_directions: hull_dirs,
                                 turret_directions: 0,
@@ -2334,6 +2542,20 @@ impl IronHorizonSimBridge {
         self.material_binder.on_sim_tick_advanced(
             self.curr_frame.tick,
             &self.curr_frame.fow_r8_grid[..fow_len],
+        );
+
+        let aud_len =
+            (self.curr_frame.audio_event_count as usize).min(self.curr_frame.audio_events.len());
+        for ev in &self.curr_frame.audio_events[..aud_len] {
+            if self.recent_audio_events.len() < 128 {
+                self.recent_audio_events.push(*ev);
+            }
+        }
+        self.vfx_engine.on_sim_tick(
+            &self.curr_frame,
+            Some(&**world),
+            &self.archetypes,
+            self.local_viewer_slot,
         );
     }
 
@@ -2418,6 +2640,10 @@ impl IronHorizonSimBridge {
     }
 
     fn sync_visual_frame(&mut self, alpha: f32) {
+        self.sync_visual_frame_with_dt(alpha, 0.0);
+    }
+
+    fn sync_visual_frame_with_dt(&mut self, alpha: f32, dt_sec: f32) {
         if self.multimesh_pools.is_none() {
             return;
         }
@@ -2766,6 +2992,19 @@ impl IronHorizonSimBridge {
         }
 
         if let Some(pools) = self.multimesh_pools.as_mut() {
+            self.vfx_engine.update_and_emit(
+                dt_sec,
+                alpha,
+                &self.curr_frame,
+                &self.prev_frame,
+                &self.prev_entity_index_by_id,
+                self.sim_world.as_deref(),
+                &self.archetypes,
+                pools,
+                viewer,
+                self.cam_azimuth_cdeg,
+                snap,
+            );
             pools.finalize_all_frames();
         }
     }
@@ -2922,6 +3161,8 @@ impl IronHorizonSimBridge {
 
         self.terrain_chunks.teardown();
         self.material_binder.teardown();
+        self.vfx_engine.teardown();
+        self.recent_audio_events.clear();
         if let Some(mut old_pools) = self.multimesh_pools.take() {
             old_pools.teardown();
         }
@@ -2948,6 +3189,8 @@ impl IronHorizonSimBridge {
                 &mut self.terrain_chunks,
                 &mut pools,
             );
+            self.vfx_engine
+                .initialize_for_match(&mf.vfx_clips, Some(visual_root.clone()));
         }
         self.terrain_chunks
             .initialize_all_chunks(&*world, visual_root.clone());

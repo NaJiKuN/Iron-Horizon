@@ -10,6 +10,10 @@ run/main_scene="res://scenes/main_match.tscn"
 config/features=PackedStringArray("4.4", "Mobile")
 config/icon="res://icon.png"
 
+[audio]
+
+buses/default_bus_layout="res://audio/default_bus_layout.tres"
+
 [display]
 
 window/size/viewport_width=1920

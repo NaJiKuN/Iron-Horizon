@@ -132,23 +132,27 @@ pub fn pack_all_pad_archives(workspace_root: &Path) -> Result<PadBudgetReport, P
     fs::write(&pixel_out, &pixel_pck_bytes)
         .map_err(|e| PackPadError::IoError(format!("write {}: {e}", pixel_out.display())))?;
 
-    let mut audio_pack_bytes: u64 = 0;
     let audio_dir = godot_dir.join("assets_baked/audio_packs");
+    crate::audio_bake::ensure_audio_packs_baked(workspace_root)
+        .map_err(PackPadError::MissingSourceAssets)?;
     let audio_entries = collect_pack_directory_entries(&godot_dir, &audio_dir)?;
-    if !audio_entries.is_empty() {
-        let audio_pck_bytes = build_pck_v2(&audio_entries)?;
-        let _ = parse_and_verify_pck_v2(&audio_pck_bytes)?;
-        let audio_out =
-            godot_dir.join("android/build/pad_audio_pack/src/main/assets/audio_pack.pck");
-        if let Some(parent) = audio_out.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                PackPadError::IoError(format!("create_dir_all {}: {e}", parent.display()))
-            })?;
-        }
-        fs::write(&audio_out, &audio_pck_bytes)
-            .map_err(|e| PackPadError::IoError(format!("write {}: {e}", audio_out.display())))?;
-        audio_pack_bytes = audio_pck_bytes.len() as u64;
+    if audio_entries.is_empty() {
+        return Err(PackPadError::MissingSourceAssets(format!(
+            "{} contains 0 packable audio files",
+            audio_dir.display()
+        )));
     }
+    let audio_pck_bytes = build_pck_v2(&audio_entries)?;
+    let _ = parse_and_verify_pck_v2(&audio_pck_bytes)?;
+    let audio_out = godot_dir.join("android/build/pad_audio_pack/src/main/assets/audio_pack.pck");
+    if let Some(parent) = audio_out.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            PackPadError::IoError(format!("create_dir_all {}: {e}", parent.display()))
+        })?;
+    }
+    fs::write(&audio_out, &audio_pck_bytes)
+        .map_err(|e| PackPadError::IoError(format!("write {}: {e}", audio_out.display())))?;
+    let audio_pack_bytes = audio_pck_bytes.len() as u64;
 
     let excluded_imported: BTreeSet<String> = pixel_entries
         .keys()
@@ -770,6 +774,46 @@ mod tests {
         let pck = build_pck_v2(&entries).expect("build pck");
         let parsed = parse_and_verify_pck_v2(&pck).expect("verify pck");
         assert_eq!(parsed.entries.len(), 4);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn collect_audio_pack_entries_and_pck_v2_round_trip() {
+        let tmp = std::env::temp_dir().join("ih_pack_pad_audio_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let au_dir = tmp.join("assets_baked/audio_packs");
+        let imp_dir = tmp.join(".godot/imported");
+        fs::create_dir_all(&au_dir).expect("mkdir au_dir");
+        fs::create_dir_all(&imp_dir).expect("mkdir imp_dir");
+
+        let spec = &crate::audio_bake::CANONICAL_AUDIO_CUES[0];
+        let wav = crate::audio_bake::encode_pcm16_wav_mono(
+            crate::audio_bake::AUDIO_SAMPLE_RATE_HZ,
+            &crate::audio_bake::synthesize_cue_samples(spec),
+        );
+        fs::write(au_dir.join("autocannon_burst.wav"), &wav).expect("write wav");
+        fs::write(
+            au_dir.join("autocannon_burst.wav.import"),
+            "[remap]\npath=\"res://.godot/imported/autocannon_burst.wav-abc.sample\"\n[deps]\ndest_files=[\"res://.godot/imported/autocannon_burst.wav-abc.sample\"]\n",
+        )
+        .expect("write import");
+        fs::write(
+            imp_dir.join("autocannon_burst.wav-abc.sample"),
+            b"SAMPLE_DATA",
+        )
+        .expect("write sample");
+
+        let entries = collect_pack_directory_entries(&tmp, &au_dir).expect("collect audio");
+        assert!(entries.contains_key("assets_baked/audio_packs/autocannon_burst.wav"));
+        assert!(entries.contains_key("assets_baked/audio_packs/autocannon_burst.wav.import"));
+        assert!(entries.contains_key(".godot/imported/autocannon_burst.wav-abc.sample"));
+
+        let pck = build_pck_v2(&entries).expect("build audio pck");
+        assert_eq!(&pck[0..4], b"GDPC");
+        let parsed = parse_and_verify_pck_v2(&pck).expect("parse audio pck");
+        assert_eq!(parsed.format_version, 2);
+        assert_eq!(parsed.entries.len(), 3);
 
         let _ = fs::remove_dir_all(&tmp);
     }

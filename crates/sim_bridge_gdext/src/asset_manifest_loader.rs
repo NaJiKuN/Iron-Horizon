@@ -44,6 +44,38 @@ pub struct EntityVisualManifestRecord {
     pub infantry_paper_doll: bool,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum VfxBufferKind {
+    Color,
+    Light,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VfxFlipbookAtlasRecord {
+    pub atlas_id: String,
+    pub logical_size_px: (u16, u16),
+    pub mipmaps: bool,
+    pub shelf_padding_px: u16,
+    pub lut_dimensions_px: (u16, u16),
+    pub total_frames: u16,
+    pub superweapon_192_frames: u16,
+    pub atlas_path: String,
+    pub frame_rect_lut_path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VfxClipManifestRecord {
+    pub clip_id: String,
+    pub category: String,
+    pub buffer_kind: VfxBufferKind,
+    pub faction_palette: String,
+    pub base_frame_idx: u16,
+    pub frame_count: u16,
+    pub frame_size_px: (u16, u16),
+    pub ticks_per_frame: u16,
+    pub total_duration_ticks: u16,
+}
+
 #[derive(Clone, Debug)]
 pub struct AssetManifest {
     pub schema_version: u32,
@@ -53,6 +85,8 @@ pub struct AssetManifest {
     pub camera_azimuth_cdeg: i32,
     pub barrel_droop_pitch_cdeg: i32,
     pub atlases: BTreeMap<String, AtlasManifestRecord>,
+    pub vfx_flipbook_atlas: Option<VfxFlipbookAtlasRecord>,
+    pub vfx_clips: BTreeMap<String, VfxClipManifestRecord>,
     pub entities: BTreeMap<String, EntityVisualManifestRecord>,
 }
 
@@ -74,6 +108,14 @@ pub struct LoadedGodotAtlasTextures {
     pub normal_tex: Gd<Texture2D>,
     pub mask_tex: Gd<Texture2D>,
     pub frame_rect_lut_tex: Gd<Texture2D>,
+    pub loaded_from_external_bundle: bool,
+}
+
+pub struct LoadedVfxAtlasTextures {
+    pub atlas_tex: Gd<Texture2D>,
+    pub frame_rect_lut_tex: Gd<Texture2D>,
+    pub atlas_width: u16,
+    pub atlas_height: u16,
     pub loaded_from_external_bundle: bool,
 }
 
@@ -252,6 +294,115 @@ impl AssetManifest {
             }
         }
 
+        let vfx_flipbook_atlas = if let Some(vfx_obj) = doc.get_field("vfx_flipbook_atlas") {
+            let mipmaps = vfx_obj
+                .get_field("mipmaps")
+                .and_then(PureIntJsonValue::as_bool)
+                .unwrap_or(false);
+            if mipmaps {
+                return Err(ManifestError::MipmapsForbidden(String::from(
+                    "vfx_flipbook_atlas",
+                )));
+            }
+            let logical_size_px =
+                parse_pair_u16(vfx_obj.get_field("logical_size_px")).unwrap_or((2048, 2048));
+            let lut_dimensions_px =
+                parse_pair_u16(vfx_obj.get_field("lut_dimensions_px")).unwrap_or((2048, 2));
+            let shelf_padding_px = vfx_obj
+                .get_field("shelf_padding_px")
+                .and_then(PureIntJsonValue::as_i64)
+                .unwrap_or(2) as u16;
+            let total_frames = vfx_obj
+                .get_field("total_frames")
+                .and_then(PureIntJsonValue::as_i64)
+                .unwrap_or(0)
+                .clamp(0, 2_048) as u16;
+            let superweapon_192_frames = vfx_obj
+                .get_field("superweapon_192_frames")
+                .and_then(PureIntJsonValue::as_i64)
+                .unwrap_or(0)
+                .clamp(0, 2_048) as u16;
+            let atlas_id = get_str_or_empty(vfx_obj, "atlas_id");
+            let atlas_path = get_str_or_empty(vfx_obj, "atlas_path");
+            let frame_rect_lut_path = get_str_or_empty(vfx_obj, "frame_rect_lut_path");
+            Some(VfxFlipbookAtlasRecord {
+                atlas_id: if atlas_id.is_empty() {
+                    String::from("vfx_flipbook_atlas")
+                } else {
+                    atlas_id
+                },
+                logical_size_px,
+                mipmaps: false,
+                shelf_padding_px,
+                lut_dimensions_px,
+                total_frames,
+                superweapon_192_frames,
+                atlas_path: if atlas_path.is_empty() {
+                    String::from("res://assets_baked/pixel_packs/vfx_flipbook_atlas.png")
+                } else {
+                    atlas_path
+                },
+                frame_rect_lut_path: if frame_rect_lut_path.is_empty() {
+                    String::from("res://assets_baked/pixel_packs/vfx_flipbook_lut.png")
+                } else {
+                    frame_rect_lut_path
+                },
+            })
+        } else {
+            None
+        };
+
+        let mut vfx_clips = BTreeMap::new();
+        if let Some(clips_obj) = doc
+            .get_field("vfx_clips")
+            .and_then(PureIntJsonValue::as_object)
+        {
+            for (cid, cval) in clips_obj {
+                let kind_str = get_str_or_empty(cval, "buffer_kind");
+                let buffer_kind = if kind_str.eq_ignore_ascii_case("light") {
+                    VfxBufferKind::Light
+                } else {
+                    VfxBufferKind::Color
+                };
+                let base_frame_idx = cval
+                    .get_field("base_frame_idx")
+                    .and_then(PureIntJsonValue::as_i64)
+                    .unwrap_or(0)
+                    .clamp(0, 2_047) as u16;
+                let frame_count = cval
+                    .get_field("frame_count")
+                    .and_then(PureIntJsonValue::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 2_048) as u16;
+                let frame_size_px =
+                    parse_pair_u16(cval.get_field("frame_size_px")).unwrap_or((32, 32));
+                let ticks_per_frame = cval
+                    .get_field("ticks_per_frame")
+                    .and_then(PureIntJsonValue::as_i64)
+                    .unwrap_or(2)
+                    .clamp(1, 100) as u16;
+                let total_duration_ticks = cval
+                    .get_field("total_duration_ticks")
+                    .and_then(PureIntJsonValue::as_i64)
+                    .unwrap_or((frame_count as i64) * (ticks_per_frame as i64))
+                    .clamp(1, 60_000) as u16;
+                vfx_clips.insert(
+                    cid.clone(),
+                    VfxClipManifestRecord {
+                        clip_id: cid.clone(),
+                        category: get_str_or_empty(cval, "category"),
+                        buffer_kind,
+                        faction_palette: get_str_or_empty(cval, "faction_palette"),
+                        base_frame_idx,
+                        frame_count,
+                        frame_size_px,
+                        ticks_per_frame,
+                        total_duration_ticks,
+                    },
+                );
+            }
+        }
+
         Ok(Self {
             schema_version: schema_version as u32,
             tile_diamond_px: tile_px,
@@ -260,6 +411,8 @@ impl AssetManifest {
             camera_azimuth_cdeg: azimuth,
             barrel_droop_pitch_cdeg: droop,
             atlases,
+            vfx_flipbook_atlas,
+            vfx_clips,
             entities,
         })
     }
@@ -312,6 +465,125 @@ pub fn load_or_upload_godot_atlas_textures(
     }
 
     upload_baked_bundle_to_godot(fallback_bundle, false)
+}
+
+/// Loads `vfx_flipbook_atlas.png` (or `vfx_flipbook_diffuse.png`) + `vfx_flipbook_lut.png` (`2048x2 FORMAT_RGBA8`)
+/// via `ResourceLoader` (`pixel_pack.pck`) or raw PNG on disk (`mipmaps = false`), with a minimal procedural fallback.
+pub fn load_or_upload_vfx_flipbook_textures(
+    record: Option<&VfxFlipbookAtlasRecord>,
+    godot_client_root_hint: Option<&Path>,
+) -> LoadedVfxAtlasTextures {
+    let default_atlas = "res://assets_baked/pixel_packs/vfx_flipbook_atlas.png";
+    let alt_atlas = "res://assets_baked/pixel_packs/vfx_flipbook_diffuse.png";
+    let default_lut = "res://assets_baked/pixel_packs/vfx_flipbook_lut.png";
+
+    let atlas_candidates: [&str; 2] = match record {
+        Some(r) if !r.atlas_path.is_empty() => [r.atlas_path.as_str(), alt_atlas],
+        _ => [default_atlas, alt_atlas],
+    };
+    let lut_path = record
+        .map(|r| r.frame_rect_lut_path.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_lut);
+
+    // 1. Try Godot `ResourceLoader` (`res://` imported `.ctex` / mounted `pixel_pack.pck`)
+    let mut loader = ResourceLoader::singleton();
+    if loader.exists(lut_path)
+        && let Some(lut_tex) = loader
+            .load(lut_path)
+            .and_then(|r| r.try_cast::<Texture2D>().ok())
+    {
+        for cand in atlas_candidates {
+            if loader.exists(cand)
+                && let Some(atlas_tex) = loader
+                    .load(cand)
+                    .and_then(|r| r.try_cast::<Texture2D>().ok())
+            {
+                let aw = atlas_tex.get_width().max(1) as u16;
+                let ah = atlas_tex.get_height().max(1) as u16;
+                return LoadedVfxAtlasTextures {
+                    atlas_tex,
+                    frame_rect_lut_tex: lut_tex,
+                    atlas_width: aw,
+                    atlas_height: ah,
+                    loaded_from_external_bundle: true,
+                };
+            }
+        }
+    }
+
+    // 2. Try raw PNG on disk (`Image::load_from_file` handles compressed PNGs cleanly with `mipmaps = false`)
+    if let Some(root) = godot_client_root_hint {
+        let lut_fs = root.join(lut_path.strip_prefix("res://").unwrap_or(lut_path));
+        if lut_fs.is_file()
+            && let Some(mut lut_img) = Image::load_from_file(&lut_fs.to_string_lossy().to_string())
+        {
+            if lut_img.has_mipmaps() {
+                lut_img.clear_mipmaps();
+            }
+            for cand in atlas_candidates {
+                let atlas_fs = root.join(cand.strip_prefix("res://").unwrap_or(cand));
+                if atlas_fs.is_file()
+                    && let Some(mut atlas_img) =
+                        Image::load_from_file(&atlas_fs.to_string_lossy().to_string())
+                {
+                    if atlas_img.has_mipmaps() {
+                        atlas_img.clear_mipmaps();
+                    }
+                    let aw = atlas_img.get_width().max(1) as u16;
+                    let ah = atlas_img.get_height().max(1) as u16;
+                    if let (Some(atex), Some(ltex)) = (
+                        ImageTexture::create_from_image(&atlas_img),
+                        ImageTexture::create_from_image(&lut_img),
+                    ) {
+                        return LoadedVfxAtlasTextures {
+                            atlas_tex: atex.upcast::<Texture2D>(),
+                            frame_rect_lut_tex: ltex.upcast::<Texture2D>(),
+                            atlas_width: aw,
+                            atlas_height: ah,
+                            loaded_from_external_bundle: true,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Deterministic fallback procedural 64x64 RGBA8 spark/puff + 2048x2 FORMAT_RGBA8 LUT (`mipmaps = false`)
+    let mut fallback_rgba = vec![0_u8; 64 * 64 * 4];
+    for y in 0..64_u32 {
+        for x in 0..64_u32 {
+            let dx = (x as i32) - 32;
+            let dy = (y as i32) - 32;
+            let r2 = dx * dx + dy * dy;
+            if r2 <= 24 * 24 {
+                let p = ((y * 64 + x) * 4) as usize;
+                let core = r2 <= 10 * 10;
+                fallback_rgba[p] = 255;
+                fallback_rgba[p + 1] = if core { 240 } else { 148 };
+                fallback_rgba[p + 2] = if core { 180 } else { 42 };
+                fallback_rgba[p + 3] = if r2 <= 18 * 18 { 255 } else { 140 };
+            }
+        }
+    }
+    let mut lut_rgba = vec![0_u8; (LUT_WIDTH * LUT_HEIGHT * 4) as usize];
+    for idx in 0..(LUT_WIDTH as usize) {
+        let r1 = ((LUT_WIDTH as usize) + idx) * 4;
+        lut_rgba[r1] = 64;
+        lut_rgba[r1 + 1] = 64;
+        lut_rgba[r1 + 2] = 128;
+        lut_rgba[r1 + 3] = 128;
+    }
+    let atlas_tex = create_rgba8_texture_no_mipmaps(64, 64, &fallback_rgba);
+    let frame_rect_lut_tex =
+        create_rgba8_texture_no_mipmaps(LUT_WIDTH as i32, LUT_HEIGHT as i32, &lut_rgba);
+    LoadedVfxAtlasTextures {
+        atlas_tex,
+        frame_rect_lut_tex,
+        atlas_width: 64,
+        atlas_height: 64,
+        loaded_from_external_bundle: false,
+    }
 }
 
 pub fn upload_baked_bundle_to_godot(
@@ -760,6 +1032,58 @@ mod tests {
         assert_eq!(
             syn_manifest.entities["atc_vanguard_prism_mbt"].resolved_base_frame_idx,
             497
+        );
+        assert!(syn_manifest.vfx_flipbook_atlas.is_none());
+    }
+
+    #[test]
+    fn asset_manifest_parses_vfx_flipbook_atlas_and_21_pure_int_clips() {
+        let raw = include_str!("../../../data/asset_manifest.json");
+        let manifest = AssetManifest::from_json_str(raw).expect("valid asset_manifest.json");
+        let vfx_atlas = manifest
+            .vfx_flipbook_atlas
+            .as_ref()
+            .expect("vfx_flipbook_atlas present");
+        assert_eq!(vfx_atlas.atlas_id, "vfx_flipbook_atlas");
+        assert!(!vfx_atlas.mipmaps);
+        assert_eq!(vfx_atlas.lut_dimensions_px, (2_048, 2));
+        assert!(vfx_atlas.logical_size_px.0 <= 2_048 && vfx_atlas.logical_size_px.1 <= 2_048);
+        assert!(vfx_atlas.total_frames > 0 && vfx_atlas.total_frames <= 2_048);
+        assert!(vfx_atlas.superweapon_192_frames <= 30);
+
+        assert_eq!(manifest.vfx_clips.len(), 21);
+        for clip in manifest.vfx_clips.values() {
+            assert!(
+                (clip.base_frame_idx as u32) + (clip.frame_count as u32) <= 2_048,
+                "clip '{}' exceeds 11-bit FP16 frame cap",
+                clip.clip_id
+            );
+            assert!(clip.frame_size_px.0 <= 192 && clip.frame_size_px.1 <= 192);
+            assert!(clip.ticks_per_frame > 0);
+        }
+        assert_eq!(
+            manifest.vfx_clips["solaris_orbital_lance"].buffer_kind,
+            VfxBufferKind::Light
+        );
+        assert_eq!(
+            manifest.vfx_clips["hazmat_zone_cloud"].buffer_kind,
+            VfxBufferKind::Color
+        );
+
+        let bad_mipmap_json = r#"{
+            "schema_version": 4,
+            "tile_diamond_px": [48, 24],
+            "elevation_step_px": 24,
+            "camera_pitch_cdeg": 3000,
+            "camera_azimuth_cdeg": 4500,
+            "barrel_droop_pitch_cdeg": -1500,
+            "atlases": {},
+            "vfx_flipbook_atlas": { "mipmaps": true },
+            "entities": {}
+        }"#;
+        assert_eq!(
+            AssetManifest::from_json_str(bad_mipmap_json).unwrap_err(),
+            ManifestError::MipmapsForbidden(String::from("vfx_flipbook_atlas"))
         );
     }
 

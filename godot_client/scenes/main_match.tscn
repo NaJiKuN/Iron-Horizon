@@ -1,10 +1,11 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/main_match.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/camera_controller.gd" id="2_cam"]
 [ext_resource type="Script" path="res://scripts/touch_input_fsm.gd" id="3_fsm"]
 [ext_resource type="Script" path="res://scripts/hud_controller.gd" id="4_hud"]
 [ext_resource type="Script" path="res://scripts/platform_services.gd" id="5_plat"]
+[ext_resource type="Script" path="res://scripts/protected_audio_mixer.gd" id="6_audio"]
 
 [sub_resource type="Environment" id="Environment_ih_25d"]
 background_mode = 1
@@ -30,6 +31,9 @@ shadow_enabled = false
 script = ExtResource("5_plat")
 
 [node name="SimBridge" type="IronHorizonSimBridge" parent="."]
+
+[node name="ProtectedAudioMixer" type="Node" parent="."]
+script = ExtResource("6_audio")
 
 [node name="CameraRig" type="Node3D" parent="."]
 script = ExtResource("2_cam")

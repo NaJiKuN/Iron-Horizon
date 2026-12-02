@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod audio_bake;
 mod check_architecture;
 mod check_determinism;
 mod check_zero_fp_obj;
@@ -53,6 +54,7 @@ fn print_usage() {
            validate-ruleset   [--self-test] [data_dir]\n  \
            gen-official-maps  [--self-test]\n  \
            pixel-bake         [--self-test]\n  \
+           audio-bake         [--self-test]\n  \
            pack-pad           [--self-test]"
     );
 }
@@ -97,6 +99,7 @@ fn main() -> ExitCode {
         "validate-ruleset" => validate_ruleset::run(&root, self_test, target_dir_arg.as_deref()),
         "gen-official-maps" => gen_official_maps::run(&root, self_test),
         "pixel-bake" => pixel_bake::run(&root, self_test),
+        "audio-bake" => audio_bake::run(&root, self_test),
         "pack-pad" => pack_pad::run(&root, self_test),
         _ => {
             eprintln!("[xtask] unknown subcommand: '{subcmd}'");

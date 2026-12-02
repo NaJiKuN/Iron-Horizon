@@ -1,0 +1,99 @@
+[gd_resource type="AudioBusLayout" load_steps=7 format=3]
+
+[sub_resource type="AudioEffectHighPassFilter" id="AudioEffectHighPassFilter_master_hpf"]
+resource_name = "MasterHPF80Hz"
+cutoff_hz = 80.0
+resonance = 0.7
+
+[sub_resource type="AudioEffectLimiter" id="AudioEffectLimiter_master_lim"]
+resource_name = "MasterLimiter"
+ceiling_db = -0.3
+threshold_db = -1.0
+soft_clip_db = 2.0
+
+[sub_resource type="AudioEffectBandPassFilter" id="AudioEffectBandPassFilter_radio_bpf"]
+resource_name = "RadioSquelchBPF"
+cutoff_hz = 1400.0
+resonance = 0.75
+
+[sub_resource type="AudioEffectDistortion" id="AudioEffectDistortion_radio_od"]
+resource_name = "RadioSquelchOverdrive"
+mode = 3
+pre_gain = 1.5
+drive = 0.22
+post_gain = -1.5
+
+[sub_resource type="AudioEffectCompressor" id="AudioEffectCompressor_combat_sfx"]
+resource_name = "CombatSFXFastCompressor"
+threshold = -12.0
+ratio = 6.0
+gain = 0.0
+attack_us = 350.0
+release_ms = 120.0
+mix = 1.0
+
+[sub_resource type="AudioEffectLowPassFilter" id="AudioEffectLowPassFilter_combat_far"]
+resource_name = "CombatFarLPF2200Hz"
+cutoff_hz = 2200.0
+resonance = 0.5
+
+[resource]
+bus/0/name = &"Master"
+bus/0/solo = false
+bus/0/mute = false
+bus/0/bypass_fx = false
+bus/0/volume_db = 0.0
+bus/0/effect/0/effect = SubResource("AudioEffectHighPassFilter_master_hpf")
+bus/0/effect/0/enabled = true
+bus/0/effect/1/effect = SubResource("AudioEffectLimiter_master_lim")
+bus/0/effect/1/enabled = true
+bus/1/name = &"TAC_COM"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/2/name = &"Radio_Squelch"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"TAC_COM"
+bus/2/effect/0/effect = SubResource("AudioEffectBandPassFilter_radio_bpf")
+bus/2/effect/0/enabled = true
+bus/2/effect/1/effect = SubResource("AudioEffectDistortion_radio_od")
+bus/2/effect/1/enabled = true
+bus/3/name = &"Unit_Barks"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Master"
+bus/4/name = &"Combat_SFX"
+bus/4/solo = false
+bus/4/mute = false
+bus/4/bypass_fx = false
+bus/4/volume_db = 0.0
+bus/4/send = &"Master"
+bus/4/effect/0/effect = SubResource("AudioEffectCompressor_combat_sfx")
+bus/4/effect/0/enabled = true
+bus/5/name = &"Combat_Near"
+bus/5/solo = false
+bus/5/mute = false
+bus/5/bypass_fx = false
+bus/5/volume_db = 0.0
+bus/5/send = &"Combat_SFX"
+bus/6/name = &"Combat_Far"
+bus/6/solo = false
+bus/6/mute = false
+bus/6/bypass_fx = false
+bus/6/volume_db = 0.0
+bus/6/send = &"Combat_SFX"
+bus/6/effect/0/effect = SubResource("AudioEffectLowPassFilter_combat_far")
+bus/6/effect/0/enabled = true
+bus/7/name = &"Music"
+bus/7/solo = false
+bus/7/mute = false
+bus/7/bypass_fx = false
+bus/7/volume_db = -4.0
+bus/7/send = &"Master"

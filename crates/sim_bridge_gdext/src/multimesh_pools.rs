@@ -20,8 +20,24 @@ pub const CAP_RALLY_SEGMENTS: i32 = 32;
 pub const CAP_CONFIRMATION_LINES: i32 = 64;
 pub const CAP_FORMATION_MARKERS: i32 = 64;
 
+/// 3-Bucket VFX Flipbook, Instanced Ribbons, Battlefield Scars, Turret Pop-Off & Night Headlights (`M09b`).
+pub const CAP_VFX_ADDITIVE: i32 = 512;
+pub const CAP_VFX_ALPHA_COSMETIC: i32 = 512;
+pub const CAP_VFX_PERSISTENT_ZONES: i32 = 128;
+pub const CAP_VFX_RIBBONS: i32 = 512;
+pub const CAP_VFX_SCORCH_DECALS: i32 = 128;
+pub const CAP_VFX_TANK_TREADS: i32 = 256;
+pub const CAP_VFX_WATER_WAKES: i32 = 128;
+pub const CAP_VFX_TURRET_POPOFF: i32 = 128;
+pub const CAP_VFX_NIGHT_HEADLIGHTS: i32 = 256;
+
 /// `2048x2` lossless `FORMAT_RGBA8` `FrameRect LUT` byte size (`2048 * 2 * 4 = 16,384 B = 16 KiB`).
 pub const FRAME_RECT_LUT_BYTES: u64 = 16_384;
+
+/// Exact compressed `vfx_flipbook_atlas` (`1 B/px` `ASTC 4x4 + ETC2` / `S3TC/BPTC`) + `16 KiB` LUT VRAM bytes.
+pub const fn vfx_flipbook_vram_bytes(logical_w: u32, logical_h: u32) -> u64 {
+    (logical_w as u64) * (logical_h as u64) + FRAME_RECT_LUT_BYTES
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
@@ -174,6 +190,15 @@ pub enum MultiMeshBucketKey {
     OverlayRallySegments,
     OverlayConfirmationLines,
     OverlayFormationMarkers,
+    VfxAdditive,
+    VfxAlphaCosmetic,
+    VfxPersistentZones,
+    VfxRibbons,
+    VfxScorchDecals,
+    VfxTankTreads,
+    VfxWaterWakes,
+    VfxTurretPopOff,
+    VfxNightHeadlights,
 }
 
 impl MultiMeshBucketKey {
@@ -192,6 +217,15 @@ impl MultiMeshBucketKey {
             Self::OverlayRallySegments => "overlay_rally_segments".to_string(),
             Self::OverlayConfirmationLines => "overlay_confirmation_lines".to_string(),
             Self::OverlayFormationMarkers => "overlay_formation_markers".to_string(),
+            Self::VfxAdditive => "vfx_additive_512".to_string(),
+            Self::VfxAlphaCosmetic => "vfx_alpha_cosmetic_512".to_string(),
+            Self::VfxPersistentZones => "vfx_persistent_zones_128".to_string(),
+            Self::VfxRibbons => "vfx_ribbons_512".to_string(),
+            Self::VfxScorchDecals => "vfx_scorch_decals_128".to_string(),
+            Self::VfxTankTreads => "vfx_tank_treads_256".to_string(),
+            Self::VfxWaterWakes => "vfx_water_wakes_128".to_string(),
+            Self::VfxTurretPopOff => "vfx_turret_popoff_128".to_string(),
+            Self::VfxNightHeadlights => "vfx_night_headlights_256".to_string(),
         }
     }
 
@@ -210,6 +244,15 @@ impl MultiMeshBucketKey {
             Self::OverlayRallySegments => CAP_RALLY_SEGMENTS,
             Self::OverlayConfirmationLines => CAP_CONFIRMATION_LINES,
             Self::OverlayFormationMarkers => CAP_FORMATION_MARKERS,
+            Self::VfxAdditive => CAP_VFX_ADDITIVE,
+            Self::VfxAlphaCosmetic => CAP_VFX_ALPHA_COSMETIC,
+            Self::VfxPersistentZones => CAP_VFX_PERSISTENT_ZONES,
+            Self::VfxRibbons => CAP_VFX_RIBBONS,
+            Self::VfxScorchDecals => CAP_VFX_SCORCH_DECALS,
+            Self::VfxTankTreads => CAP_VFX_TANK_TREADS,
+            Self::VfxWaterWakes => CAP_VFX_WATER_WAKES,
+            Self::VfxTurretPopOff => CAP_VFX_TURRET_POPOFF,
+            Self::VfxNightHeadlights => CAP_VFX_NIGHT_HEADLIGHTS,
         }
     }
 
@@ -220,12 +263,20 @@ impl MultiMeshBucketKey {
             | Self::NavalHull(_)
             | Self::NeutralProps => 0.0,
             Self::UnitsTurret(_) | Self::BuildingsTurret(_) | Self::NavalTurret(_) => 0.04,
-            Self::Projectiles => 0.06,
+            Self::VfxPersistentZones => 0.05,
+            Self::Projectiles | Self::VfxAlphaCosmetic => 0.06,
+            Self::VfxTurretPopOff => 0.07,
             Self::OverlaySelectionRings
             | Self::OverlayWaypointSegments
             | Self::OverlayRallySegments
             | Self::OverlayConfirmationLines
-            | Self::OverlayFormationMarkers => 0.08,
+            | Self::OverlayFormationMarkers
+            | Self::VfxAdditive => 0.08,
+            Self::VfxRibbons
+            | Self::VfxScorchDecals
+            | Self::VfxTankTreads
+            | Self::VfxWaterWakes
+            | Self::VfxNightHeadlights => 0.0,
         }
     }
 }
@@ -312,7 +363,16 @@ impl MatchAtlasLoadPlan {
             | MultiMeshBucketKey::OverlayWaypointSegments
             | MultiMeshBucketKey::OverlayRallySegments
             | MultiMeshBucketKey::OverlayConfirmationLines
-            | MultiMeshBucketKey::OverlayFormationMarkers => true,
+            | MultiMeshBucketKey::OverlayFormationMarkers
+            | MultiMeshBucketKey::VfxAdditive
+            | MultiMeshBucketKey::VfxAlphaCosmetic
+            | MultiMeshBucketKey::VfxPersistentZones
+            | MultiMeshBucketKey::VfxRibbons
+            | MultiMeshBucketKey::VfxScorchDecals
+            | MultiMeshBucketKey::VfxTankTreads
+            | MultiMeshBucketKey::VfxWaterWakes
+            | MultiMeshBucketKey::VfxTurretPopOff
+            | MultiMeshBucketKey::VfxNightHeadlights => true,
         }
     }
 }
@@ -367,6 +427,39 @@ pub fn build_ground_overlay_quad_mesh() -> Gd<ArrayMesh> {
         Vector3::new(0.5, 0.03, -0.5),
         Vector3::new(-0.5, 0.03, 0.5),
         Vector3::new(0.5, 0.03, 0.5),
+    ]);
+    let normals = PackedVector3Array::from(&[Vector3::new(0.0, 1.0, 0.0); 4]);
+    let uvs = PackedVector2Array::from(&[
+        Vector2::new(0.0, 0.0),
+        Vector2::new(1.0, 0.0),
+        Vector2::new(0.0, 1.0),
+        Vector2::new(1.0, 1.0),
+    ]);
+    let indices = PackedInt32Array::from(&[0, 2, 1, 1, 2, 3]);
+
+    let mut arrays = VarArray::new();
+    arrays.resize(
+        ArrayType::MAX.ord() as usize,
+        &godot::builtin::Variant::nil(),
+    );
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh
+}
+
+/// Builds a unit `XZ` quad centered at `[0, 0, 0]` (`[-0.5..+0.5]` in `X` and `Z`, `Y = 0`)
+/// for instanced pixel ribbons, scorch/crater decals, tank treads, water wakes, and night headlight cones.
+pub fn build_unit_quad_xz_mesh() -> Gd<ArrayMesh> {
+    let mut mesh = ArrayMesh::new_gd();
+    let positions = PackedVector3Array::from(&[
+        Vector3::new(-0.5, 0.0, -0.5),
+        Vector3::new(0.5, 0.0, -0.5),
+        Vector3::new(-0.5, 0.0, 0.5),
+        Vector3::new(0.5, 0.0, 0.5),
     ]);
     let normals = PackedVector3Array::from(&[Vector3::new(0.0, 1.0, 0.0); 4]);
     let uvs = PackedVector2Array::from(&[
@@ -451,7 +544,7 @@ pub struct MultiMeshPoolManager {
 
 impl MultiMeshPoolManager {
     pub fn all_canonical_keys() -> Vec<MultiMeshBucketKey> {
-        let mut keys = Vec::with_capacity(24);
+        let mut keys = Vec::with_capacity(32);
         for f in FactionVisualSlot::ALL {
             keys.push(MultiMeshBucketKey::UnitsHull(f));
             keys.push(MultiMeshBucketKey::UnitsTurret(f));
@@ -467,6 +560,15 @@ impl MultiMeshPoolManager {
         keys.push(MultiMeshBucketKey::OverlayRallySegments);
         keys.push(MultiMeshBucketKey::OverlayConfirmationLines);
         keys.push(MultiMeshBucketKey::OverlayFormationMarkers);
+        keys.push(MultiMeshBucketKey::VfxAdditive);
+        keys.push(MultiMeshBucketKey::VfxAlphaCosmetic);
+        keys.push(MultiMeshBucketKey::VfxPersistentZones);
+        keys.push(MultiMeshBucketKey::VfxRibbons);
+        keys.push(MultiMeshBucketKey::VfxScorchDecals);
+        keys.push(MultiMeshBucketKey::VfxTankTreads);
+        keys.push(MultiMeshBucketKey::VfxWaterWakes);
+        keys.push(MultiMeshBucketKey::VfxTurretPopOff);
+        keys.push(MultiMeshBucketKey::VfxNightHeadlights);
         keys
     }
 
@@ -475,6 +577,7 @@ impl MultiMeshPoolManager {
     pub fn allocate_for_match(plan: MatchAtlasLoadPlan, mut parent_3d: Gd<Node3D>) -> Self {
         let sprite_mesh = build_bent_2row_sprite_mesh();
         let overlay_mesh = build_ground_overlay_quad_mesh();
+        let unit_quad_xz_mesh = build_unit_quad_xz_mesh();
 
         let keys = Self::all_canonical_keys();
         let mut buckets = Vec::with_capacity(keys.len());
@@ -507,8 +610,18 @@ impl MultiMeshPoolManager {
                     | MultiMeshBucketKey::OverlayConfirmationLines
                     | MultiMeshBucketKey::OverlayFormationMarkers
             );
+            let is_vfx_quad = matches!(
+                key,
+                MultiMeshBucketKey::VfxRibbons
+                    | MultiMeshBucketKey::VfxScorchDecals
+                    | MultiMeshBucketKey::VfxTankTreads
+                    | MultiMeshBucketKey::VfxWaterWakes
+                    | MultiMeshBucketKey::VfxNightHeadlights
+            );
             if is_overlay {
                 mm.set_mesh(&overlay_mesh);
+            } else if is_vfx_quad {
+                mm.set_mesh(&unit_quad_xz_mesh);
             } else {
                 mm.set_mesh(&sprite_mesh);
             }
@@ -636,6 +749,14 @@ mod tests {
         assert!(
             (mib_all - 156.156_25).abs() < 1e-6,
             "expected 156.16 MiB, got {mib_all}"
+        );
+
+        let vfx_bytes = vfx_flipbook_vram_bytes(2_048, 2_048);
+        let combined_mib =
+            ((plan_all_10.total_entity_atlas_vram_bytes() + vfx_bytes) as f64) / (1_048_576.0_f64);
+        assert!(
+            combined_mib <= 160.20,
+            "expected combined entity + vfx <= 160.2 MiB, got {combined_mib}"
         );
     }
 }

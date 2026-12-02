@@ -9,7 +9,8 @@ use godot::classes::{
 use godot::prelude::*;
 
 use crate::asset_manifest_loader::{
-    AssetManifest, LoadedGodotAtlasTextures, load_or_upload_godot_atlas_textures,
+    AssetManifest, LoadedGodotAtlasTextures, LoadedVfxAtlasTextures,
+    load_or_upload_godot_atlas_textures, load_or_upload_vfx_flipbook_textures,
 };
 use crate::greybox_pixel_atlas_factory::{
     BakedFrameSprite, BakedPixelAtlasBundle, ProceduralVehicleOrStructureSpec,
@@ -35,7 +36,11 @@ pub struct DynamicFowMaterialBinder {
     pub fow_lerp: f32,
     pub wave_time_sec: f32,
     pub external_hot_swap_count: u32,
+    pub vfx_atlas_loaded: bool,
+    pub vfx_atlas_from_external: bool,
+    pub vfx_atlas_size_px: (u16, u16),
     pub sprite_materials: Vec<Gd<ShaderMaterial>>,
+    pub vfx_materials: Vec<Gd<ShaderMaterial>>,
     pub terrain_material: Option<Gd<ShaderMaterial>>,
     pub water_material: Option<Gd<ShaderMaterial>>,
     pub overlay_material: Option<Gd<ShaderMaterial>>,
@@ -60,7 +65,11 @@ impl DynamicFowMaterialBinder {
             fow_lerp: 1.0,
             wave_time_sec: 0.0,
             external_hot_swap_count: 0,
+            vfx_atlas_loaded: false,
+            vfx_atlas_from_external: false,
+            vfx_atlas_size_px: (0, 0),
             sprite_materials: Vec::new(),
+            vfx_materials: Vec::new(),
             terrain_material: None,
             water_material: None,
             overlay_material: None,
@@ -69,6 +78,10 @@ impl DynamicFowMaterialBinder {
 
     pub fn teardown(&mut self) {
         self.sprite_materials.clear();
+        self.vfx_materials.clear();
+        self.vfx_atlas_loaded = false;
+        self.vfx_atlas_from_external = false;
+        self.vfx_atlas_size_px = (0, 0);
         self.terrain_material = None;
         self.water_material = None;
         self.overlay_material = None;
@@ -91,7 +104,11 @@ impl DynamicFowMaterialBinder {
     ) {
         let (map_w, map_h) = map_dims;
         self.sprite_materials.clear();
+        self.vfx_materials.clear();
         self.external_hot_swap_count = 0;
+        self.vfx_atlas_loaded = false;
+        self.vfx_atlas_from_external = false;
+        self.vfx_atlas_size_px = (0, 0);
         self.fow_width = map_w;
         self.fow_height = map_h;
         self.last_upload_tick = 0;
@@ -124,6 +141,18 @@ impl DynamicFowMaterialBinder {
             .and_then(|r| r.try_cast::<Shader>().ok());
         let overlay_shader = loader
             .load("res://shaders/tactical_ground_overlay.gdshader")
+            .and_then(|r| r.try_cast::<Shader>().ok());
+        let vfx_color_shader = loader
+            .load("res://shaders/vfx_flipbook_25d.gdshader")
+            .and_then(|r| r.try_cast::<Shader>().ok());
+        let vfx_additive_shader = loader
+            .load("res://shaders/vfx_flipbook_25d_additive.gdshader")
+            .and_then(|r| r.try_cast::<Shader>().ok());
+        let vfx_ribbon_shader = loader
+            .load("res://shaders/vfx_pixel_ribbon_25d.gdshader")
+            .and_then(|r| r.try_cast::<Shader>().ok());
+        let vfx_decal_shader = loader
+            .load("res://shaders/vfx_battlefield_decal_25d.gdshader")
             .and_then(|r| r.try_cast::<Shader>().ok());
 
         // 1. Terrain & Flood Water ShaderMaterials
@@ -331,6 +360,70 @@ impl DynamicFowMaterialBinder {
             }
         }
 
+        // 4. Shared `vfx_flipbook_atlas` (`<= 2048x2048` + `2048x2 FORMAT_RGBA8` LUT) & Companion VFX Shaders (`M09b`)
+        let vfx_loaded = load_or_upload_vfx_flipbook_textures(
+            manifest.vfx_flipbook_atlas.as_ref(),
+            godot_root_hint.as_deref(),
+        );
+        self.vfx_atlas_loaded = true;
+        self.vfx_atlas_from_external = vfx_loaded.loaded_from_external_bundle;
+        self.vfx_atlas_size_px = (vfx_loaded.atlas_width, vfx_loaded.atlas_height);
+        if vfx_loaded.loaded_from_external_bundle {
+            self.external_hot_swap_count += 1;
+        }
+
+        if let Some(sh) = vfx_additive_shader {
+            let mat = self.make_vfx_flipbook_material(
+                &sh,
+                &vfx_loaded,
+                &prev_tex,
+                &curr_tex,
+                map_world_size_m,
+                MultiMeshBucketKey::VfxAdditive.pass_bias_m(),
+            );
+            if let Some(b) = pools.bucket_mut(MultiMeshBucketKey::VfxAdditive) {
+                b.set_material_override(&mat);
+            }
+        }
+        if let Some(sh) = vfx_color_shader {
+            for key in [
+                MultiMeshBucketKey::VfxAlphaCosmetic,
+                MultiMeshBucketKey::VfxPersistentZones,
+                MultiMeshBucketKey::VfxTurretPopOff,
+            ] {
+                let mat = self.make_vfx_flipbook_material(
+                    &sh,
+                    &vfx_loaded,
+                    &prev_tex,
+                    &curr_tex,
+                    map_world_size_m,
+                    key.pass_bias_m(),
+                );
+                if let Some(b) = pools.bucket_mut(key) {
+                    b.set_material_override(&mat);
+                }
+            }
+        }
+        if let Some(sh) = vfx_ribbon_shader {
+            let mat = self.make_vfx_fow_only_material(&sh, &prev_tex, &curr_tex, map_world_size_m);
+            if let Some(b) = pools.bucket_mut(MultiMeshBucketKey::VfxRibbons) {
+                b.set_material_override(&mat);
+            }
+        }
+        if let Some(sh) = vfx_decal_shader {
+            let mat = self.make_vfx_fow_only_material(&sh, &prev_tex, &curr_tex, map_world_size_m);
+            for key in [
+                MultiMeshBucketKey::VfxScorchDecals,
+                MultiMeshBucketKey::VfxTankTreads,
+                MultiMeshBucketKey::VfxWaterWakes,
+                MultiMeshBucketKey::VfxNightHeadlights,
+            ] {
+                if let Some(b) = pools.bucket_mut(key) {
+                    b.set_material_override(&mat);
+                }
+            }
+        }
+
         self.fow_prev_tex = Some(prev_tex);
         self.fow_curr_tex = Some(curr_tex);
     }
@@ -371,6 +464,9 @@ impl DynamicFowMaterialBinder {
         let lerp_var = self.fow_lerp.to_variant();
         for sm in &mut self.sprite_materials {
             sm.set_shader_parameter("fow_lerp", &lerp_var);
+        }
+        for vm in &mut self.vfx_materials {
+            vm.set_shader_parameter("fow_lerp", &lerp_var);
         }
         if let Some(tm) = self.terrain_material.as_mut() {
             tm.set_shader_parameter("fow_lerp", &lerp_var);
@@ -426,6 +522,45 @@ impl DynamicFowMaterialBinder {
         sm.set_shader_parameter("map_world_size_m", &map_world_size_m.to_variant());
         sm.set_shader_parameter("pass_bias", &pass_bias.to_variant());
         self.sprite_materials.push(sm.clone());
+        sm.upcast::<Material>()
+    }
+
+    fn make_vfx_flipbook_material(
+        &mut self,
+        shader: &Gd<Shader>,
+        loaded: &LoadedVfxAtlasTextures,
+        fow_prev: &Gd<ImageTexture>,
+        fow_curr: &Gd<ImageTexture>,
+        map_world_size_m: Vector2,
+        pass_bias: f32,
+    ) -> Gd<Material> {
+        let mut sm = ShaderMaterial::new_gd();
+        sm.set_shader(shader);
+        sm.set_shader_parameter("vfx_atlas", &loaded.atlas_tex.to_variant());
+        sm.set_shader_parameter("frame_rect_lut", &loaded.frame_rect_lut_tex.to_variant());
+        sm.set_shader_parameter("fow_prev", &fow_prev.to_variant());
+        sm.set_shader_parameter("fow_curr", &fow_curr.to_variant());
+        sm.set_shader_parameter("fow_lerp", &1.0_f32.to_variant());
+        sm.set_shader_parameter("map_world_size_m", &map_world_size_m.to_variant());
+        sm.set_shader_parameter("pass_bias", &pass_bias.to_variant());
+        self.vfx_materials.push(sm.clone());
+        sm.upcast::<Material>()
+    }
+
+    fn make_vfx_fow_only_material(
+        &mut self,
+        shader: &Gd<Shader>,
+        fow_prev: &Gd<ImageTexture>,
+        fow_curr: &Gd<ImageTexture>,
+        map_world_size_m: Vector2,
+    ) -> Gd<Material> {
+        let mut sm = ShaderMaterial::new_gd();
+        sm.set_shader(shader);
+        sm.set_shader_parameter("fow_prev", &fow_prev.to_variant());
+        sm.set_shader_parameter("fow_curr", &fow_curr.to_variant());
+        sm.set_shader_parameter("fow_lerp", &1.0_f32.to_variant());
+        sm.set_shader_parameter("map_world_size_m", &map_world_size_m.to_variant());
+        self.vfx_materials.push(sm.clone());
         sm.upcast::<Material>()
     }
 }

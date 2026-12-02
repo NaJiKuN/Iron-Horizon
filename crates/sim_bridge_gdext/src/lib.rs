@@ -10,6 +10,7 @@ pub mod multimesh_pools;
 pub mod net;
 pub mod sim_bridge_node;
 pub mod terrain_chunk_builder;
+pub mod vfx_renderer;
 pub mod visual_material_binder;
 
 pub use sim_bridge_node::IronHorizonSimBridge;

@@ -20,6 +20,7 @@ const LABELS_EN: Dictionary = {
 	"xp": "XP",
 	"missions": "MSN",
 	"map": "MAP",
+	"clarity": "CLR",
 	"drawer_open": "CMD",
 	"drawer_close": "HIDE",
 	"lasso": "LASSO",
@@ -58,6 +59,7 @@ const LABELS_AR: Dictionary = {
 	"xp": "خبرة",
 	"missions": "مهمات",
 	"map": "خريطة",
+	"clarity": "وضوح",
 	"drawer_open": "أوامر",
 	"drawer_close": "إخفاء",
 	"lasso": "تحديد",
@@ -129,10 +131,12 @@ var sim_bridge: Node = null
 var camera_controller: IronHorizonCameraController = null
 var touch_fsm: IronHorizonTouchInputFsm = null
 var platform_services: IronHorizonPlatformServices = null
+var protected_audio_mixer: IronHorizonProtectedAudioMixer = null
 var local_player_slot: int = 0
 
 var is_arabic_rtl: bool = false
 var is_left_handed: bool = false
+var is_competitive_clarity_mode: bool = false
 var drawer_expanded: bool = true
 
 # UI Root & Panels (tracked for exact viewport coverage measurement)
@@ -178,6 +182,7 @@ var _lbl_banner: Label = null
 var _btn_missions: Button = null
 var _btn_map: Button = null
 var _btn_compass: Button = null
+var _btn_clarity: Button = null
 var _btn_lang: Button = null
 var _btn_hand: Button = null
 var _btn_drawer_toggle: Button = null
@@ -231,7 +236,8 @@ func bind_systems(
 	cam: IronHorizonCameraController,
 	fsm: IronHorizonTouchInputFsm,
 	player_slot: int = 0,
-	platform: IronHorizonPlatformServices = null
+	platform: IronHorizonPlatformServices = null,
+	audio_mixer: IronHorizonProtectedAudioMixer = null
 ) -> void:
 	sim_bridge = bridge
 	camera_controller = cam
@@ -241,6 +247,11 @@ func bind_systems(
 		platform_services = platform
 	elif platform_services == null and get_parent() != null:
 		platform_services = get_parent().get_node_or_null("PlatformServices") as IronHorizonPlatformServices
+	if audio_mixer != null:
+		protected_audio_mixer = audio_mixer
+	elif protected_audio_mixer == null and get_parent() != null:
+		protected_audio_mixer = get_parent().get_node_or_null("ProtectedAudioMixer") as IronHorizonProtectedAudioMixer
+	set_competitive_clarity_mode(is_competitive_clarity_mode)
 
 	if touch_fsm != null:
 		if not touch_fsm.radial_wheel_updated.is_connected(_on_radial_wheel_updated):
@@ -421,6 +432,18 @@ func set_left_handed(left_handed: bool) -> void:
 	is_left_handed = left_handed
 	_apply_language_and_handedness()
 
+func set_competitive_clarity_mode(enabled: bool) -> void:
+	is_competitive_clarity_mode = enabled
+	if sim_bridge != null and sim_bridge.has_method("set_competitive_clarity_mode"):
+		sim_bridge.call("set_competitive_clarity_mode", enabled)
+	if protected_audio_mixer != null:
+		protected_audio_mixer.set_competitive_clarity_mode(enabled)
+	_update_clarity_button_visual()
+
+func _update_clarity_button_visual() -> void:
+	if _btn_clarity != null:
+		_btn_clarity.modulate = Color(0.32, 0.96, 0.88, 1.0) if is_competitive_clarity_mode else Color(1.0, 1.0, 1.0, 1.0)
+
 func set_drawer_expanded(expanded: bool) -> void:
 	drawer_expanded = expanded
 	if _context_drawer != null:
@@ -578,6 +601,9 @@ func _build_hud_tree() -> void:
 		if camera_controller != null:
 			camera_controller.reset_north_up_compass()
 	)
+	_btn_clarity = _make_touch_button("CLR", func():
+		set_competitive_clarity_mode(!is_competitive_clarity_mode)
+	)
 	_btn_lang = _make_touch_button("EN", func():
 		set_language_rtl(!is_arabic_rtl)
 	)
@@ -587,9 +613,10 @@ func _build_hud_tree() -> void:
 	_btn_drawer_toggle = _make_touch_button("HIDE", func():
 		set_drawer_expanded(!drawer_expanded)
 	)
-	for b in [_btn_missions, _btn_map, _btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
+	for b in [_btn_missions, _btn_map, _btn_compass, _btn_clarity, _btn_lang, _btn_hand, _btn_drawer_toggle]:
 		_top_row.add_child(b)
 		_top_buttons.append(b)
+	_controls_by_id["btn_clarity"] = _btn_clarity
 
 	# 2. Alert / Stalemate / Outcome Banner (collapsed by default)
 	_banner_panel = PanelContainer.new()
@@ -993,6 +1020,9 @@ func _apply_language_and_handedness() -> void:
 		_btn_missions.text = tr["missions"]
 	if _btn_map != null:
 		_btn_map.text = "%s:%s" % [tr["map"], _resolve_current_map_badge()]
+	if _btn_clarity != null:
+		_btn_clarity.text = tr["clarity"]
+		_update_clarity_button_visual()
 	if _btn_lasso != null:
 		_btn_lasso.text = tr["lasso"]
 	if _btn_form != null:
