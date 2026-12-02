@@ -21,3 +21,4 @@ lz4_flex = { version = "0.14.2", default-features = false, features = ["safe-enc
 xxhash-rust = { version = "0.8.15", default-features = false, features = ["xxh64"] }
 syn = { version = "2.0.100", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.94", features = ["span-locations"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

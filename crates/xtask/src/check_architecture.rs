@@ -1432,6 +1432,22 @@ fn validate_data_cross_references(
         }
     }
 
+    // Validate M09a `vfx_flipbook_atlas` & `vfx_clips` schema when present in data/asset_manifest.json
+    if let Some(manifest_doc) = parsed_docs.get("data/asset_manifest.json")
+        && (manifest_doc.get_field("vfx_flipbook_atlas").is_some()
+            || manifest_doc.get_field("vfx_clips").is_some()
+            || manifest_doc.get_field("atlases").is_some())
+        && let Err(err) = crate::validate_ruleset::validate_asset_manifest_document(
+            "data/asset_manifest.json",
+            manifest_doc,
+        )
+    {
+        violations.push(ArchViolation {
+            kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+            detail: err,
+        });
+    }
+
     // Cross-reference all milestone-present data/scenarios/*.json against registry, maps, and HUD control allowlist
     let mut scenario_entries: Vec<(&str, ScenarioDefinition)> = Vec::new();
     for (rel, doc) in &parsed_docs {
@@ -1992,6 +2008,41 @@ fn run_self_tests() -> Result<String, String> {
                         "conditions": [{"kind": "EntityCountAtLeast", "player_slot": 0, "prototype_id": "atc_nonexistent", "threshold": 1}],
                         "actions": [{"kind": "HighlightHudControl", "control_id": "btn_illegal"}]
                     }]
+                }"#
+                .to_string(),
+            );
+        },
+    )?;
+    probes_passed += 1;
+
+    // 19. Invalid `vfx_flipbook_atlas` / `vfx_clips` (> 2047 frame_idx, > 192 px, forbidden category, or atlases != 10)
+    assert_probe_rejected(
+        "vfx_manifest_frame_overflow_and_oversized",
+        ArchViolationKind::DataJsonParseOrIdMismatch,
+        |s| {
+            s.data_json_files.insert(
+                "data/asset_manifest.json".to_string(),
+                r#"{
+                    "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{}},
+                    "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                    "vfx_clips": {"bad":{"category":"explosions","buffer_kind":"light","base_frame_idx":2046,"frame_count":4,"frame_size_px":[256,256],"ticks_per_frame":2,"total_duration_ticks":8}}
+                }"#
+                .to_string(),
+            );
+        },
+    )?;
+    probes_passed += 1;
+
+    assert_probe_rejected(
+        "vfx_manifest_forbidden_category_and_nested_atlas",
+        ArchViolationKind::DataJsonParseOrIdMismatch,
+        |s| {
+            s.data_json_files.insert(
+                "data/asset_manifest.json".to_string(),
+                r#"{
+                    "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{},"vfx_flipbook_atlas":{}},
+                    "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                    "vfx_clips": {"bad":{"category":"arcane","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
                 }"#
                 .to_string(),
             );

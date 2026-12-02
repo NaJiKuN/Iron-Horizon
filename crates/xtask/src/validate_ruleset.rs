@@ -25,6 +25,18 @@ const CANONICAL_SCENARIO_IDS: &[&str] = &[
 
 const PURE_INT_UNIT_SUFFIXES: &[&str] = &["_bps", "_cm", "_cm_per_sec", "_ticks", "_px", "_cdeg"];
 
+const ALLOWED_VFX_CATEGORIES: &[&str] = &[
+    "explosions",
+    "impacts",
+    "projectiles",
+    "lightning",
+    "scifi",
+    "fire",
+    "water",
+];
+
+const ALLOWED_VFX_FRAME_SIZES_PX: &[i64] = &[32, 64, 96, 128, 192];
+
 pub fn run(
     workspace_root: &Path,
     self_test: bool,
@@ -352,6 +364,8 @@ pub fn validate_ruleset_json_document(
         let mut reg = FactionRegistry::new();
         reg.load_json_value(&doc, require_pillars)
             .map_err(|e| format!("'{rel_path}' failed FactionRegistry validation: {e:?}"))?;
+    } else if rel_path == "data/asset_manifest.json" {
+        validate_asset_manifest_document(rel_path, &doc)?;
     } else if rel_path.starts_with("data/scenarios/") {
         let scen = ScenarioDefinition::from_json_value(&doc)
             .map_err(|e| format!("'{rel_path}' failed ScenarioDefinition validation: {e:?}"))?;
@@ -364,6 +378,176 @@ pub fn validate_ruleset_json_document(
     }
 
     Ok(doc)
+}
+
+pub fn validate_asset_manifest_document(
+    rel_path: &str,
+    doc: &PureIntJsonValue,
+) -> Result<(), String> {
+    let atlases = doc
+        .get_field("atlases")
+        .and_then(PureIntJsonValue::as_object)
+        .ok_or_else(|| format!("'{rel_path}' missing 'atlases' object"))?;
+    if atlases.len() != 10 {
+        return Err(format!(
+            "'{rel_path}' 'atlases' must contain exactly 10 logical entity atlases, found {}",
+            atlases.len()
+        ));
+    }
+    if atlases.contains_key("vfx_flipbook_atlas") {
+        return Err(format!(
+            "'{rel_path}' must declare 'vfx_flipbook_atlas' as a top-level key, not inside 'atlases'"
+        ));
+    }
+
+    let vfx_atlas = doc
+        .get_field("vfx_flipbook_atlas")
+        .and_then(PureIntJsonValue::as_object)
+        .ok_or_else(|| format!("'{rel_path}' missing top-level 'vfx_flipbook_atlas' object"))?;
+
+    if vfx_atlas.get("mipmaps").and_then(PureIntJsonValue::as_bool) != Some(false) {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.mipmaps must be false"
+        ));
+    }
+
+    let size_arr = vfx_atlas
+        .get("logical_size_px")
+        .and_then(PureIntJsonValue::as_array)
+        .ok_or_else(|| format!("'{rel_path}' vfx_flipbook_atlas missing logical_size_px"))?;
+    if size_arr.len() != 2 {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.logical_size_px must be [w, h]"
+        ));
+    }
+    let vw = size_arr[0].as_i64().unwrap_or(0);
+    let vh = size_arr[1].as_i64().unwrap_or(0);
+    if !(1..=2048).contains(&vw) || !(1..=2048).contains(&vh) {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.logical_size_px [{vw}, {vh}] exceeds 2048x2048"
+        ));
+    }
+
+    let lut_arr = vfx_atlas
+        .get("lut_dimensions_px")
+        .and_then(PureIntJsonValue::as_array)
+        .ok_or_else(|| format!("'{rel_path}' vfx_flipbook_atlas missing lut_dimensions_px"))?;
+    if lut_arr.len() != 2 || lut_arr[0].as_i64() != Some(2048) || lut_arr[1].as_i64() != Some(2) {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.lut_dimensions_px must be [2048, 2]"
+        ));
+    }
+
+    let total_frames = vfx_atlas
+        .get("total_frames")
+        .and_then(PureIntJsonValue::as_i64)
+        .unwrap_or(0);
+    if !(1..=2048).contains(&total_frames) {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.total_frames={total_frames} must be in 1..=2048"
+        ));
+    }
+
+    let super_192 = vfx_atlas
+        .get("superweapon_192_frames")
+        .and_then(PureIntJsonValue::as_i64)
+        .unwrap_or(-1);
+    if !(0..=30).contains(&super_192) {
+        return Err(format!(
+            "'{rel_path}' vfx_flipbook_atlas.superweapon_192_frames={super_192} must be in 0..=30"
+        ));
+    }
+
+    let vfx_clips = doc
+        .get_field("vfx_clips")
+        .and_then(PureIntJsonValue::as_object)
+        .ok_or_else(|| format!("'{rel_path}' missing top-level 'vfx_clips' object"))?;
+    if vfx_clips.is_empty() {
+        return Err(format!("'{rel_path}' vfx_clips must not be empty"));
+    }
+
+    let mut ranges: Vec<(String, i64, i64)> = Vec::with_capacity(vfx_clips.len());
+    for (clip_id, cval) in vfx_clips {
+        let Some(cobj) = cval.as_object() else {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'] must be an object"
+            ));
+        };
+        let cat = cobj
+            .get("category")
+            .and_then(PureIntJsonValue::as_str)
+            .unwrap_or("");
+        if !ALLOWED_VFX_CATEGORIES.contains(&cat) {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'] uses disallowed category '{cat}'"
+            ));
+        }
+        let buf = cobj
+            .get("buffer_kind")
+            .and_then(PureIntJsonValue::as_str)
+            .unwrap_or("");
+        if buf != "color" && buf != "light" {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'] invalid buffer_kind '{buf}'"
+            ));
+        }
+        let base_idx = cobj
+            .get("base_frame_idx")
+            .and_then(PureIntJsonValue::as_i64)
+            .unwrap_or(-1);
+        let frame_count = cobj
+            .get("frame_count")
+            .and_then(PureIntJsonValue::as_i64)
+            .unwrap_or(0);
+        if base_idx < 0 || frame_count < 1 || base_idx + frame_count > 2048 {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'] frame range [{base_idx}..{}) exceeds 0..=2047 FP16 cap",
+                base_idx + frame_count
+            ));
+        }
+        let fs_arr = cobj
+            .get("frame_size_px")
+            .and_then(PureIntJsonValue::as_array)
+            .ok_or_else(|| format!("'{rel_path}' vfx_clips['{clip_id}'] missing frame_size_px"))?;
+        if fs_arr.len() != 2 {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'].frame_size_px must be [w, h]"
+            ));
+        }
+        let fw = fs_arr[0].as_i64().unwrap_or(0);
+        let fh = fs_arr[1].as_i64().unwrap_or(0);
+        if fw != fh || !ALLOWED_VFX_FRAME_SIZES_PX.contains(&fw) {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'].frame_size_px [{fw}, {fh}] must be square in [32, 64, 96, 128, 192]"
+            ));
+        }
+        let tpf = cobj
+            .get("ticks_per_frame")
+            .and_then(PureIntJsonValue::as_i64)
+            .unwrap_or(0);
+        let dur = cobj
+            .get("total_duration_ticks")
+            .and_then(PureIntJsonValue::as_i64)
+            .unwrap_or(0);
+        if tpf < 1 || dur != frame_count * tpf {
+            return Err(format!(
+                "'{rel_path}' vfx_clips['{clip_id}'] invalid ticks_per_frame={tpf} / total_duration_ticks={dur}"
+            ));
+        }
+        ranges.push((clip_id.clone(), base_idx, base_idx + frame_count));
+    }
+
+    ranges.sort_by_key(|r| r.1);
+    for pair in ranges.windows(2) {
+        if pair[0].2 > pair[1].1 {
+            return Err(format!(
+                "'{rel_path}' overlapping VFX clip LUT ranges: '{}' [{}, {}) and '{}' [{}, {})",
+                pair[0].0, pair[0].1, pair[0].2, pair[1].0, pair[1].1, pair[1].2
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 pub fn validate_scenario_cross_references(
@@ -931,6 +1115,51 @@ fn run_self_tests() -> Result<String, String> {
                 "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
                 "objectives": [],
                 "triggers": []
+            }"#,
+        ),
+        (
+            "vfx_clip_frame_idx_overflow",
+            "data/asset_manifest.json",
+            r#"{
+                "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{}},
+                "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                "vfx_clips": {"bad_clip":{"category":"explosions","buffer_kind":"light","base_frame_idx":2046,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
+            }"#,
+        ),
+        (
+            "vfx_clip_oversized_256_px",
+            "data/asset_manifest.json",
+            r#"{
+                "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{}},
+                "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                "vfx_clips": {"bad_clip":{"category":"explosions","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[256,256],"ticks_per_frame":2,"total_duration_ticks":8}}
+            }"#,
+        ),
+        (
+            "vfx_clip_forbidden_arcane_category",
+            "data/asset_manifest.json",
+            r#"{
+                "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{}},
+                "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                "vfx_clips": {"bad_clip":{"category":"arcane","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
+            }"#,
+        ),
+        (
+            "vfx_atlas_mipmaps_true",
+            "data/asset_manifest.json",
+            r#"{
+                "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{}},
+                "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":true,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                "vfx_clips": {"ok_clip":{"category":"explosions","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
+            }"#,
+        ),
+        (
+            "vfx_atlas_nested_inside_atlases_11",
+            "data/asset_manifest.json",
+            r#"{
+                "atlases": {"1":{},"2":{},"3":{},"4":{},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{},"vfx_flipbook_atlas":{}},
+                "vfx_flipbook_atlas": {"logical_size_px":[512,512],"mipmaps":false,"lut_dimensions_px":[2048,2],"total_frames":4,"superweapon_192_frames":0},
+                "vfx_clips": {"ok_clip":{"category":"explosions","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
             }"#,
         ),
     ];

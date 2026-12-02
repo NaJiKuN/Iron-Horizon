@@ -4,7 +4,13 @@ mod check_architecture;
 mod check_determinism;
 mod check_zero_fp_obj;
 mod gen_official_maps;
+mod pack_pad;
+mod pixel_bake;
 mod validate_ruleset;
+#[allow(dead_code)]
+mod vfx_flipbook_bake;
+#[allow(dead_code)]
+mod vox_pipeline;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -45,7 +51,9 @@ fn print_usage() {
            check-determinism  [--self-test]\n  \
            check-zero-fp-obj  [--self-test]\n  \
            validate-ruleset   [--self-test] [data_dir]\n  \
-           gen-official-maps  [--self-test]"
+           gen-official-maps  [--self-test]\n  \
+           pixel-bake         [--self-test]\n  \
+           pack-pad           [--self-test]"
     );
 }
 
@@ -88,6 +96,8 @@ fn main() -> ExitCode {
         "check-zero-fp-obj" => check_zero_fp_obj::run(&root, self_test),
         "validate-ruleset" => validate_ruleset::run(&root, self_test, target_dir_arg.as_deref()),
         "gen-official-maps" => gen_official_maps::run(&root, self_test),
+        "pixel-bake" => pixel_bake::run(&root, self_test),
+        "pack-pad" => pack_pad::run(&root, self_test),
         _ => {
             eprintln!("[xtask] unknown subcommand: '{subcmd}'");
             print_usage();

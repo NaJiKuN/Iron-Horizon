@@ -53,6 +53,13 @@ jobs:
           cargo xtask check-zero-fp-obj --self-test
           cargo xtask check-zero-fp-obj
 
+      - name: Pixel Bake & PAD Pack Self-Test + Bake Pipeline
+        run: |
+          cargo xtask pixel-bake --self-test
+          cargo xtask pixel-bake
+          cargo xtask pack-pad --self-test
+          cargo xtask pack-pad
+
       - name: Ruleset Pure-Integer Validator + Self-Test
         run: |
           cargo xtask validate-ruleset --self-test
@@ -137,10 +144,12 @@ jobs:
 
       - name: Build clean default=[] sim_bridge_gdext and run dual-backend GPU parity smoke
         run: |
+          cargo xtask pixel-bake
+          godot --headless --audio-driver Dummy --path godot_client --import --quit
+          cargo xtask pack-pad
           cargo build --workspace --release
           cp target/release/libsim_bridge_gdext.so godot_client/bin/libsim_bridge_gdext.so
-          rm -rf target/smoke_reports /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log
-          godot --headless --audio-driver Dummy --path godot_client --import --quit
+          rm -rf target/smoke_reports /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd 2>&1 | tee /tmp/smoke_vulkan.log
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_smoke_test.gd -- --require-backend-parity 2>&1 | tee /tmp/smoke_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/godot_map_load_smoke.gd 2>&1 | tee /tmp/smoke_map_vulkan.log
@@ -149,7 +158,9 @@ jobs:
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/godot_m07a_roster_smoke.gd 2>&1 | tee /tmp/smoke_roster_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/godot_m08_scenario_smoke.gd 2>&1 | tee /tmp/smoke_m08_vulkan.log
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/godot_m08_scenario_smoke.gd 2>&1 | tee /tmp/smoke_m08_gles3.log
-          ! grep -Eq 'SHADER ERROR|SCRIPT ERROR|ERROR:' /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/godot_m09a_pixel_pack_smoke.gd 2>&1 | tee /tmp/smoke_m09a_vulkan.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/godot_m09a_pixel_pack_smoke.gd 2>&1 | tee /tmp/smoke_m09a_gles3.log
+          ! grep -Eq 'SHADER ERROR|SCRIPT ERROR|ERROR:' /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log
           ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
 
   android-arm64-16kb:

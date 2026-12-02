@@ -9,3 +9,4 @@ publish.workspace = true
 core_sim = { workspace = true }
 syn = { workspace = true }
 proc-macro2 = { workspace = true }
+image = { workspace = true }
