@@ -56,6 +56,11 @@ pub fn run(workspace_root: &Path, self_test: bool) -> Result<String, String> {
         let stem = atlas_id.strip_suffix("_atlas").unwrap_or(atlas_id.as_str());
         write_atlas_bundle_with_imports(&pixel_packs_dir, stem, bundle)
             .map_err(|e| format!("failed writing atlas '{atlas_id}': {e}"))?;
+        if atlas_id == NEUTRAL_ATLAS_ID {
+            let hot_swap_dir = workspace_root.join("godot_client/assets_baked/hot_swap_test");
+            write_atlas_bundle_with_imports(&hot_swap_dir, stem, bundle)
+                .map_err(|e| format!("failed writing hot_swap_test '{atlas_id}': {e}"))?;
+        }
         total_entity_frames += bundle.frame_count as usize;
     }
 

@@ -6,6 +6,17 @@
       "env": {
         "GEMINI_API_KEY": "${GEMINI_API_KEY}"
       }
+    },
+    "voxel-mcp": {
+      "command": "node",
+      "args": ["/root/.local/share/iron-horizon-mcp/voxel-mcp/dist/index.js"],
+      "env": {
+        "MAGICVOXEL_MCP_WORKSPACE": "/root/Downloads/projects/RTSGame"
+      }
+    },
+    "froxel": {
+      "command": "/root/.local/share/iron-horizon-mcp/froxel/target/release/froxel",
+      "args": ["mcp"]
     }
   }
 }

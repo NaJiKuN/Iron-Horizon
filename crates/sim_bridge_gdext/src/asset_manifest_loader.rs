@@ -1102,6 +1102,38 @@ mod tests {
         let godot_dir = workspace_dir.join("godot_client");
         let out_dir = godot_dir.join("assets_baked/hot_swap_test");
 
+        struct RestoreFilesGuard(Vec<(std::path::PathBuf, Option<Vec<u8>>)>);
+        impl Drop for RestoreFilesGuard {
+            fn drop(&mut self) {
+                for (path, orig) in self.0.drain(..) {
+                    match orig {
+                        Some(bytes) => {
+                            let _ = fs::write(path, bytes);
+                        }
+                        None => {
+                            let _ = fs::remove_file(path);
+                        }
+                    }
+                }
+            }
+        }
+        let filenames = [
+            "map_neutral_props_diffuse.png",
+            "map_neutral_props_normal.png",
+            "map_neutral_props_mask.png",
+            "map_neutral_props_lut.png",
+        ];
+        let _restore_guard = RestoreFilesGuard(
+            filenames
+                .iter()
+                .map(|name| {
+                    let p = out_dir.join(name);
+                    let orig = fs::read(&p).ok();
+                    (p, orig)
+                })
+                .collect(),
+        );
+
         write_png_atlas_bundle_to_disk(&out_dir, "map_neutral_props", &baked)
             .expect("write hot-swap PNG bundle");
 

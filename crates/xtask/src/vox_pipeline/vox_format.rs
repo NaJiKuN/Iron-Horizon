@@ -658,7 +658,25 @@ impl VoxFile {
         let root_id = if self.scene_nodes.contains_key(&0) {
             0
         } else {
-            *self.scene_nodes.keys().next().unwrap_or(&0)
+            let mut referenced = std::collections::BTreeSet::new();
+            for node in self.scene_nodes.values() {
+                match node {
+                    VoxSceneNode::Transform(t) => {
+                        referenced.insert(t.child_node_id);
+                    }
+                    VoxSceneNode::Group(g) => {
+                        for &cid in &g.child_node_ids {
+                            referenced.insert(cid);
+                        }
+                    }
+                    VoxSceneNode::Shape(_) => {}
+                }
+            }
+            self.scene_nodes
+                .keys()
+                .copied()
+                .find(|id| !referenced.contains(id))
+                .unwrap_or_else(|| *self.scene_nodes.keys().next().unwrap_or(&0))
         };
 
         let identity_rot = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -733,12 +751,19 @@ impl VoxFile {
                 )
             }
             VoxSceneNode::Group(grp) => {
+                let grp_name = grp.attrs.get("_name").cloned();
+                if let Some(bname) = &grp_name {
+                    branch_pivots_vox
+                        .entry(bname.clone())
+                        .or_insert(parent_trans);
+                }
+                let next_branch = grp_name.or(current_branch);
                 for &cid in &grp.child_node_ids {
                     self.traverse_scene_node(
                         cid,
                         parent_rot,
                         parent_trans,
-                        current_branch.clone(),
+                        next_branch.clone(),
                         out_voxels,
                         branch_pivots_vox,
                     )?;
@@ -746,6 +771,7 @@ impl VoxFile {
                 Ok(())
             }
             VoxSceneNode::Shape(shp) => {
+                let shape_branch = shp.attrs.get("_name").cloned().or(current_branch);
                 if let Some(mref) = shp.models.first() {
                     let Some(model) = self.models.get(mref.model_id as usize) else {
                         return Err(VoxFormatError::MalformedChunk {
@@ -753,6 +779,15 @@ impl VoxFile {
                             detail: format!("model_id {} out of range", mref.model_id),
                         });
                     };
+                    if let Some(bname) = &shape_branch {
+                        branch_pivots_vox.entry(bname.clone()).or_insert_with(|| {
+                            [
+                                parent_trans[0],
+                                parent_trans[1],
+                                parent_trans[2] - ((model.size[2] / 2) as i32),
+                            ]
+                        });
+                    }
                     let hx = (model.size[0] / 2) as i32;
                     let hy = (model.size[1] / 2) as i32;
                     let hz = (model.size[2] / 2) as i32;
@@ -764,7 +799,7 @@ impl VoxFile {
                             y: rot[1] + parent_trans[1],
                             z: rot[2] + parent_trans[2],
                             color_index: v.color_index,
-                            branch_name: current_branch.clone(),
+                            branch_name: shape_branch.clone(),
                         });
                     }
                 }
@@ -936,7 +971,7 @@ fn parse_matl_dict(dict: &BTreeMap<String, String>) -> VoxMaterial {
         });
     let flux = dict
         .get("_flux")
-        .and_then(|s| s.trim().parse::<u8>().ok())
+        .and_then(|s| parse_flux_u8(s))
         .unwrap_or(if matl_type == VoxMatlType::Emit { 2 } else { 0 });
     VoxMaterial {
         matl_type,
@@ -947,23 +982,51 @@ fn parse_matl_dict(dict: &BTreeMap<String, String>) -> VoxMaterial {
     }
 }
 
-fn parse_decimal_milli(s: &str) -> Option<u16> {
-    let trimmed = s.trim();
+fn parse_flux_u8(s: &str) -> Option<u8> {
+    let trimmed = s.trim().trim_start_matches('+');
     if let Some((whole, frac)) = trimmed.split_once('.') {
-        let w = whole.parse::<u32>().ok()?;
+        if !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let mut w = if whole.is_empty() {
+            0_u32
+        } else {
+            whole.parse::<u32>().ok()?
+        };
+        if frac.as_bytes().first().copied().is_some_and(|b| b >= b'5') {
+            w = w.saturating_add(1);
+        }
+        Some(w.min(u8::MAX as u32) as u8)
+    } else {
+        trimmed.parse::<u8>().ok()
+    }
+}
+
+fn parse_decimal_milli(s: &str) -> Option<u16> {
+    let trimmed = s.trim().trim_start_matches('+');
+    if let Some((whole, frac)) = trimmed.split_once('.') {
+        if !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let w = if whole.is_empty() {
+            0_u32
+        } else {
+            whole.parse::<u32>().ok()?
+        };
         let mut f_val = 0_u32;
         let mut scale = 100_u32;
         for b in frac.bytes().take(3) {
-            if !b.is_ascii_digit() {
-                return None;
-            }
             f_val += ((b - b'0') as u32) * scale;
             scale /= 10;
         }
         Some((w * 1000 + f_val).min(u16::MAX as u32) as u16)
     } else {
         let w = trimmed.parse::<u32>().ok()?;
-        Some((w * 1000).min(u16::MAX as u32) as u16)
+        if w > 1 && w <= 1000 {
+            Some(w as u16)
+        } else {
+            Some((w * 1000).min(u16::MAX as u32) as u16)
+        }
     }
 }
 

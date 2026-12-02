@@ -73,6 +73,15 @@ pub enum RaycasterError {
         span_u_px: i32,
         span_v_px: i32,
     },
+    FrameBoundsClipped {
+        entity_id: String,
+        branch: String,
+        dir: String,
+        px: i32,
+        py: i32,
+        frame_w: u8,
+        frame_h: u8,
+    },
     ShelfOverflow {
         atlas_id: String,
         atlas_width: u32,
@@ -98,6 +107,20 @@ impl std::fmt::Display for RaycasterError {
             } => write!(
                 f,
                 "infantry frame bounds overflow (clip={clip_idx}, dir={dir_8}, kf={keyframe_idx}): span=({span_u_px}, {span_v_px}) > (20, 20)"
+            ),
+            Self::FrameBoundsClipped {
+                entity_id,
+                branch,
+                dir,
+                px,
+                py,
+                frame_w,
+                frame_h,
+            } => write!(
+                f,
+                "voxel bounds clipped for entity='{entity_id}' branch='{branch}' dir='{dir}': projected pixel ({px}, {py}) outside [1..{}]x[1..{}] in {frame_w}x{frame_h} frame (1px #12161E outline requires >=1px margin)",
+                frame_w.saturating_sub(2),
+                frame_h.saturating_sub(2),
             ),
             Self::ShelfOverflow {
                 atlas_id,
@@ -468,10 +491,52 @@ pub fn bake_infantry_128_frames_from_profile(
     bake_infantry_128_frames_from_rig(&vox, &rest)
 }
 
+/// Verifies that every voxel in `voxels` projects strictly inside `[1..frame_w-2] x [1..frame_h-2]`
+/// so the `1px #12161E` outer silhouette outline never clips at frame edges.
+pub fn check_voxels_frame_bounds(
+    entity_id: &str,
+    branch: &str,
+    dir: &str,
+    voxels: &[VoxelHitSample],
+    frame_size_px: [u8; 2],
+    origin_px: [i32; 2],
+) -> Result<(), RaycasterError> {
+    let [frame_w, frame_h] = frame_size_px;
+    let [origin_x_px, origin_y_px] = origin_px;
+    let max_px = (frame_w as i32) - 2;
+    let max_py = (frame_h as i32) - 2;
+    for v in voxels {
+        let (du, dv_down, _) = project_micro_voxel_dimetric(v.x, v.y, v.z);
+        let px = origin_x_px + du;
+        let py = origin_y_px + dv_down;
+        if px < 1 || px > max_px || py < 1 || py > max_py {
+            return Err(RaycasterError::FrameBoundsClipped {
+                entity_id: entity_id.to_string(),
+                branch: branch.to_string(),
+                dir: dir.to_string(),
+                px,
+                py,
+                frame_w,
+                frame_h,
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn bake_entity_frames_from_vox(
     spec: &BakeEntitySpec,
     vox: &VoxFile,
     is_single_prop: bool,
+) -> Result<(Vec<BakedFrameSprite>, Vec<BakedFrameSprite>), RaycasterError> {
+    bake_entity_frames_from_vox_checked(spec, vox, is_single_prop, false)
+}
+
+pub fn bake_entity_frames_from_vox_checked(
+    spec: &BakeEntitySpec,
+    vox: &VoxFile,
+    is_single_prop: bool,
+    strict_bounds: bool,
 ) -> Result<(Vec<BakedFrameSprite>, Vec<BakedFrameSprite>), RaycasterError> {
     if spec.is_infantry {
         let rig = extract_infantry_rig_voxels_from_vox(vox).map_err(RaycasterError::IoOrCodec)?;
@@ -506,6 +571,16 @@ pub fn bake_entity_frames_from_vox(
     if is_single_prop {
         let cx = (fw as i32) / 2;
         let cy = (fh as i32) / 2 + 4;
+        if strict_bounds {
+            check_voxels_frame_bounds(
+                &spec.entity_id,
+                "hull",
+                "prop_0",
+                &hull_voxels,
+                [fw, fh],
+                [cx, cy],
+            )?;
+        }
         hull_frames.push(rasterize_voxels_to_sprite_frame(
             vox,
             &hull_voxels,
@@ -519,17 +594,37 @@ pub fn bake_entity_frames_from_vox(
             let damaged = apply_structural_damage_voxels(&hull_voxels, dmg_tier);
             let origin_x = (fw as i32) / 2;
             let origin_y = ((fh as i32) * 3) / 5;
+            if strict_bounds {
+                check_voxels_frame_bounds(
+                    &spec.entity_id,
+                    "hull",
+                    &format!("dmg_{dmg_tier}"),
+                    &damaged,
+                    [fw, fh],
+                    [origin_x, origin_y],
+                )?;
+            }
             hull_frames.push(rasterize_voxels_to_sprite_frame(
                 vox, &damaged, fw, fh, origin_x, origin_y,
             ));
         }
     } else if spec.roll_bank_states == 3 {
         let bank_rolls: [i16; 3] = [0, -2_500, 2_500];
-        for &roll_cdeg in &bank_rolls {
+        for (bank_idx, &roll_cdeg) in bank_rolls.iter().enumerate() {
             for dir_16 in 0_u8..spec.hull_directions.max(16) {
                 let rot = rotate_voxels_hull(&hull_voxels, dir_16, 16, roll_cdeg);
                 let cx = (fw as i32) / 2;
                 let cy = (fh as i32) / 2 + 2;
+                if strict_bounds {
+                    check_voxels_frame_bounds(
+                        &spec.entity_id,
+                        "hull",
+                        &format!("bank_{bank_idx}_dir_{dir_16}"),
+                        &rot,
+                        [fw, fh],
+                        [cx, cy],
+                    )?;
+                }
                 hull_frames.push(rasterize_voxels_to_sprite_frame(vox, &rot, fw, fh, cx, cy));
             }
         }
@@ -539,6 +634,16 @@ pub fn bake_entity_frames_from_vox(
             let rot = rotate_voxels_hull(&hull_voxels, dir, dirs, 0);
             let cx = (fw as i32) / 2;
             let cy = (fh as i32) / 2 + 4;
+            if strict_bounds {
+                check_voxels_frame_bounds(
+                    &spec.entity_id,
+                    "hull",
+                    &format!("dir_{dir}"),
+                    &rot,
+                    [fw, fh],
+                    [cx, cy],
+                )?;
+            }
             hull_frames.push(rasterize_voxels_to_sprite_frame(vox, &rot, fw, fh, cx, cy));
         }
     }
@@ -557,11 +662,31 @@ pub fn bake_entity_frames_from_vox(
         for dir in 0..spec.turret_directions {
             let rot =
                 rotate_voxels_around_pivot(&turret_voxels, pivot, 0, dir, spec.turret_directions);
+            if strict_bounds {
+                check_voxels_frame_bounds(
+                    &spec.entity_id,
+                    "turret",
+                    &format!("dir_{dir}"),
+                    &rot,
+                    [tw, tw],
+                    [cx, cy],
+                )?;
+            }
             turret_frames.push(rasterize_voxels_to_sprite_frame(vox, &rot, tw, tw, cx, cy));
         }
 
         // Mandatory `-15.00 deg` (`-1500 cdeg`) `barrel_droop` frame pitched in 3D voxel space
         let drooped = rotate_voxels_around_pivot(&turret_voxels, pivot, -1_500, 2, 16);
+        if strict_bounds {
+            check_voxels_frame_bounds(
+                &spec.entity_id,
+                "turret",
+                "barrel_droop_-15deg",
+                &drooped,
+                [tw, tw],
+                [cx, cy],
+            )?;
+        }
         turret_frames.push(rasterize_voxels_to_sprite_frame(
             vox, &drooped, tw, tw, cx, cy,
         ));
@@ -885,11 +1010,13 @@ pub fn bake_all_10_entity_atlases(
                 "bake_manifest.json missing entity '{eid}'"
             )));
         };
+        let has_custom_vox = workspace_root.join(&spec.vox_source_rel).is_file();
         let vox = load_or_synthesize_entity_vox(workspace_root, spec, &specs, &palettes)
             .map_err(RaycasterError::IoOrCodec)?;
 
         let is_single_prop = single_prop_ids.contains(eid.as_str());
-        let (hulls, turrets) = bake_entity_frames_from_vox(spec, &vox, is_single_prop)?;
+        let (hulls, turrets) =
+            bake_entity_frames_from_vox_checked(spec, &vox, is_single_prop, has_custom_vox)?;
 
         let slots = per_atlas_slots.get_mut(&spec.atlas_id).ok_or_else(|| {
             RaycasterError::IoOrCodec(format!("unknown atlas '{}'", spec.atlas_id))
@@ -1069,12 +1196,12 @@ pub fn render_png_import_sidecar(kind: ImportKind) -> String {
 mod tests {
     use super::*;
     use crate::vox_pipeline::procedural_vox_gen::{
-        BackpackKitSlot, FactionSlot, HeadgearOpticsSlot, LegsBootsSlot, TorsoArmorSlot,
+        BackpackKitSlot, FactionSlot, HeadgearOpticsSlot, LegsBootsSlot, RigPartId, TorsoArmorSlot,
         WeaponPropSlot, verify_18_canonical_infantry_ids, verify_socket_parity,
     };
     use crate::vox_pipeline::vox_format::{
-        VoxGroupNode, VoxMaterial, VoxMatlType, VoxModel, VoxPoint, VoxSceneNode, VoxShapeModelRef,
-        VoxShapeNode, VoxTransformNode, VoxTrnFrame,
+        VOX_VERSION_150, VOX_VERSION_200, VoxGroupNode, VoxMaterial, VoxMatlType, VoxModel,
+        VoxPoint, VoxSceneNode, VoxShapeModelRef, VoxShapeNode, VoxTransformNode, VoxTrnFrame,
     };
 
     fn workspace_root() -> std::path::PathBuf {
@@ -1440,6 +1567,152 @@ mod tests {
     }
 
     #[test]
+    fn all_149_sculpted_vox_files_exist_parse_match_pivots_and_bake_cleanly() {
+        let root = workspace_root();
+        let voxels_dir = root.join("assets_raw/voxels");
+        let specs = load_bake_entity_specs(&root).expect("bake_manifest");
+        assert_eq!(specs.len(), 149, "expected 149 canonical entities");
+
+        // 1. Exact 149/149 files on disk in `assets_raw/voxels/` (45 ATC + 45 VID + 45 HFS + 14 Neutral/Sub, 0 stray files)
+        let mut disk_files: Vec<String> = Vec::new();
+        for entry in fs::read_dir(&voxels_dir).expect("read assets_raw/voxels") {
+            let entry = entry.expect("dir entry");
+            let file_type = entry.file_type().expect("file_type");
+            assert!(
+                file_type.is_file(),
+                "unexpected non-file entry in assets_raw/voxels: {}",
+                entry.path().display()
+            );
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".gitkeep" {
+                continue;
+            }
+            assert!(
+                name.ends_with(".vox"),
+                "unexpected non-.vox file in assets_raw/voxels: {name}"
+            );
+            disk_files.push(name);
+        }
+        disk_files.sort();
+        assert_eq!(
+            disk_files.len(),
+            149,
+            "assets_raw/voxels must contain exact 149 .vox files, got {}",
+            disk_files.len()
+        );
+        let atc_count = disk_files.iter().filter(|n| n.starts_with("atc_")).count();
+        let vid_count = disk_files.iter().filter(|n| n.starts_with("vid_")).count();
+        let hfs_count = disk_files.iter().filter(|n| n.starts_with("hfs_")).count();
+        let neutral_count = disk_files.len() - atc_count - vid_count - hfs_count;
+        assert_eq!(atc_count, 45, "expected 45 atc_*.vox");
+        assert_eq!(vid_count, 45, "expected 45 vid_*.vox");
+        assert_eq!(hfs_count, 45, "expected 45 hfs_*.vox");
+        assert_eq!(neutral_count, 14, "expected 14 neutral/sub .vox");
+
+        // 2. Verify socket parity (offset_cm == offset_vox * 10)
+        let checked_sockets = verify_socket_parity(&root).expect("100% [0,0,0] socket parity");
+        assert!(checked_sockets >= 45);
+
+        // 3. Parse every `.vox` on disk as valid v200 multi-node scene graph & check pivots + strict bounds
+        let single_prop_ids: BTreeSet<&str> = [
+            "neutral_ore_standard",
+            "neutral_ore_rich",
+            "sub_salvage_crate",
+            "sub_cluster_mine",
+        ]
+        .into_iter()
+        .collect();
+        let mut infantry_frames_baked = 0_usize;
+
+        for (entity_id, spec) in &specs {
+            let vox_path = root.join(&spec.vox_source_rel);
+            assert!(
+                vox_path.is_file(),
+                "missing .vox file for {entity_id}: {}",
+                vox_path.display()
+            );
+            let bytes = fs::read(&vox_path).expect("read .vox");
+            let vox = VoxFile::from_bytes(&bytes)
+                .unwrap_or_else(|e| panic!("failed parsing {}: {e}", vox_path.display()));
+            assert!(
+                vox.version == VOX_VERSION_150 || vox.version == VOX_VERSION_200,
+                "{entity_id}.vox must be VOX v150/v200, got {}",
+                vox.version
+            );
+            assert!(
+                !vox.scene_nodes.is_empty(),
+                "{entity_id}.vox must contain multi-node v200 scene graph"
+            );
+
+            if spec.is_infantry {
+                let rig = extract_infantry_rig_voxels_from_vox(&vox)
+                    .unwrap_or_else(|e| panic!("{entity_id} infantry rig extract failed: {e}"));
+                let present_parts: BTreeSet<RigPartId> = rig.iter().map(|m| m.part).collect();
+                for part in RigPartId::ALL {
+                    assert!(
+                        present_parts.contains(&part),
+                        "{entity_id}.vox missing RigPartId::{part:?} ('{}')",
+                        part.node_name()
+                    );
+                }
+                let (frames, turrets) =
+                    bake_entity_frames_from_vox_checked(spec, &vox, false, true)
+                        .unwrap_or_else(|e| panic!("{entity_id} strict infantry bake failed: {e}"));
+                assert_eq!(frames.len(), 128);
+                assert!(turrets.is_empty());
+                infantry_frames_baked += frames.len();
+            } else {
+                let flat = vox
+                    .flatten_scene_to_world_voxels()
+                    .unwrap_or_else(|e| panic!("{entity_id} scene flatten failed: {e}"));
+                assert!(
+                    flat.branch_pivots_vox.contains_key("hull"),
+                    "{entity_id}.vox missing 'hull' branch node"
+                );
+                let hull_count = flat
+                    .voxels
+                    .iter()
+                    .filter(|v| v.branch_name.as_deref() == Some("hull"))
+                    .count();
+                assert!(hull_count > 0, "{entity_id}.vox has empty 'hull' voxels");
+
+                if spec.turret_directions > 0 {
+                    let pivot = flat
+                        .branch_pivots_vox
+                        .get("turret")
+                        .unwrap_or_else(|| panic!("{entity_id}.vox missing 'turret' branch node"));
+                    let turret_count = flat
+                        .voxels
+                        .iter()
+                        .filter(|v| v.branch_name.as_deref() == Some("turret"))
+                        .count();
+                    assert!(
+                        turret_count > 0,
+                        "{entity_id}.vox has empty 'turret' voxels"
+                    );
+                    let expected_pivot = [
+                        spec.turret_pivot_vox[0] as i32,
+                        spec.turret_pivot_vox[1] as i32,
+                        spec.turret_pivot_vox[2] as i32,
+                    ];
+                    assert_eq!(
+                        *pivot, expected_pivot,
+                        "{entity_id}.vox turret pivot mismatch: got {pivot:?}, expected {expected_pivot:?}"
+                    );
+                }
+
+                let is_single_prop = single_prop_ids.contains(entity_id.as_str());
+                bake_entity_frames_from_vox_checked(spec, &vox, is_single_prop, true)
+                    .unwrap_or_else(|e| panic!("{entity_id} strict bake failed: {e}"));
+            }
+        }
+        assert_eq!(
+            infantry_frames_baked, 2_304,
+            "expected exact 18 * 128 = 2304 infantry frames"
+        );
+    }
+
+    #[test]
     fn turret_barrel_droop_and_png_import_sidecar_round_trip() {
         let root = workspace_root();
         let palettes = LoadedPalettes::from_workspace(&root).expect("palettes");
@@ -1554,5 +1827,143 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn vox_aux_chunks_nshp_name_matl_milli_and_bounds_clipping_check() {
+        // 1. Verify MATL float/milli strings, nSHP _name fallback, and auxiliary chunks (PACK/LAYR/rOBJ/rCAM/NOTE/IMAP)
+        let mut raw_vox = Vec::new();
+        raw_vox.extend_from_slice(b"VOX ");
+        raw_vox.extend_from_slice(&200_u32.to_le_bytes());
+
+        let mut children = Vec::new();
+        let push_chunk = |out: &mut Vec<u8>, id: &[u8; 4], content: &[u8]| {
+            out.extend_from_slice(id);
+            out.extend_from_slice(&(content.len() as u32).to_le_bytes());
+            out.extend_from_slice(&0_u32.to_le_bytes());
+            out.extend_from_slice(content);
+        };
+        let push_str = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        let push_dict = |out: &mut Vec<u8>, pairs: &[(&str, &str)]| {
+            out.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+            for (k, v) in pairs {
+                push_str(out, k);
+                push_str(out, v);
+            }
+        };
+
+        // PACK chunk (numModels = 1)
+        push_chunk(&mut children, b"PACK", &1_u32.to_le_bytes());
+        // SIZE + XYZI
+        let mut size_buf = Vec::new();
+        size_buf.extend_from_slice(&3_u32.to_le_bytes());
+        size_buf.extend_from_slice(&3_u32.to_le_bytes());
+        size_buf.extend_from_slice(&3_u32.to_le_bytes());
+        push_chunk(&mut children, b"SIZE", &size_buf);
+        let mut xyzi_buf = Vec::new();
+        xyzi_buf.extend_from_slice(&1_u32.to_le_bytes());
+        xyzi_buf.extend_from_slice(&[1_u8, 1, 1, 225]);
+        push_chunk(&mut children, b"XYZI", &xyzi_buf);
+
+        // nTRN(0, unnamed) -> nSHP(1, _name = "turret")
+        let mut trn_buf = Vec::new();
+        trn_buf.extend_from_slice(&0_u32.to_le_bytes());
+        push_dict(&mut trn_buf, &[]);
+        trn_buf.extend_from_slice(&1_u32.to_le_bytes());
+        trn_buf.extend_from_slice(&(-1_i32).to_le_bytes());
+        trn_buf.extend_from_slice(&0_i32.to_le_bytes());
+        trn_buf.extend_from_slice(&1_u32.to_le_bytes());
+        push_dict(&mut trn_buf, &[("_t", "0 0 5")]);
+        push_chunk(&mut children, b"nTRN", &trn_buf);
+
+        let mut shp_buf = Vec::new();
+        shp_buf.extend_from_slice(&1_u32.to_le_bytes());
+        push_dict(&mut shp_buf, &[("_name", "turret")]);
+        shp_buf.extend_from_slice(&1_u32.to_le_bytes());
+        shp_buf.extend_from_slice(&0_u32.to_le_bytes());
+        push_dict(&mut shp_buf, &[]);
+        push_chunk(&mut children, b"nSHP", &shp_buf);
+
+        // Auxiliary chunks: LAYR, rOBJ, rCAM, NOTE, IMAP
+        let mut layr_buf = Vec::new();
+        layr_buf.extend_from_slice(&0_i32.to_le_bytes());
+        push_dict(&mut layr_buf, &[("_name", "Default")]);
+        layr_buf.extend_from_slice(&(-1_i32).to_le_bytes());
+        push_chunk(&mut children, b"LAYR", &layr_buf);
+        let mut robj_buf = Vec::new();
+        push_dict(&mut robj_buf, &[("_type", "_uni"), ("_i", "0.5")]);
+        push_chunk(&mut children, b"rOBJ", &robj_buf);
+        let mut rcam_buf = Vec::new();
+        rcam_buf.extend_from_slice(&0_i32.to_le_bytes());
+        push_dict(&mut rcam_buf, &[("_mode", "ortho")]);
+        push_chunk(&mut children, b"rCAM", &rcam_buf);
+        let mut note_buf = Vec::new();
+        note_buf.extend_from_slice(&1_u32.to_le_bytes());
+        push_str(&mut note_buf, "palette_note");
+        push_chunk(&mut children, b"NOTE", &note_buf);
+        push_chunk(&mut children, b"IMAP", &[0_u8; 256]);
+
+        // MATL with float string ".32", "0.85", "_flux: 2.0" and integer milli string "850"
+        let mut matl_emit = Vec::new();
+        matl_emit.extend_from_slice(&225_u32.to_le_bytes());
+        push_dict(
+            &mut matl_emit,
+            &[
+                ("_type", "_emit"),
+                ("_rough", ".25"),
+                ("_emit", "0.95"),
+                ("_flux", "2.0"),
+            ],
+        );
+        push_chunk(&mut children, b"MATL", &matl_emit);
+
+        let mut matl_metal = Vec::new();
+        matl_metal.extend_from_slice(&210_u32.to_le_bytes());
+        push_dict(
+            &mut matl_metal,
+            &[("_type", "_metal"), ("_rough", "320"), ("_metal", "850")],
+        );
+        push_chunk(&mut children, b"MATL", &matl_metal);
+
+        raw_vox.extend_from_slice(b"MAIN");
+        raw_vox.extend_from_slice(&0_u32.to_le_bytes());
+        raw_vox.extend_from_slice(&(children.len() as u32).to_le_bytes());
+        raw_vox.extend_from_slice(&children);
+
+        let parsed = VoxFile::from_bytes(&raw_vox).expect("parse vox with aux chunks");
+        assert_eq!(parsed.materials[&225].rough_milli, 250);
+        assert_eq!(parsed.materials[&225].emit_milli, 950);
+        assert_eq!(parsed.materials[&225].flux, 2);
+        assert_eq!(parsed.materials[&210].rough_milli, 320);
+        assert_eq!(parsed.materials[&210].metal_milli, 850);
+
+        let flat = parsed.flatten_scene_to_world_voxels().expect("flatten");
+        assert_eq!(flat.voxels.len(), 1);
+        assert_eq!(flat.voxels[0].branch_name.as_deref(), Some("turret"));
+        assert_eq!(flat.branch_pivots_vox["turret"], [0, 0, 4]);
+
+        // 2. Strict bounds clipping check must fail with FrameBoundsClipped
+        let root = workspace_root();
+        let specs = load_bake_entity_specs(&root).expect("bake_manifest");
+        let mbt_spec = &specs["atc_vanguard_mbt"];
+        let mut oversized = VoxFile::default();
+        oversized.models.push(VoxModel {
+            size: [120, 120, 40],
+            voxels: vec![VoxPoint {
+                x: 119,
+                y: 0,
+                z: 39,
+                color_index: 38,
+            }],
+        });
+        let err = bake_entity_frames_from_vox_checked(mbt_spec, &oversized, false, true)
+            .expect_err("oversized voxel must fail strict bounds check");
+        assert!(
+            matches!(err, RaycasterError::FrameBoundsClipped { .. }),
+            "expected FrameBoundsClipped, got {err:?}"
+        );
     }
 }
