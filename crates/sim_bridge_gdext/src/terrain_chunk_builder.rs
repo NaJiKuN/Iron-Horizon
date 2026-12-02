@@ -541,7 +541,7 @@ impl TerrainChunkManager {
     }
 
     pub fn initialize_all_chunks(&mut self, world: &dyn SimulationWorld, mut parent: Gd<Node3D>) {
-        self.teardown();
+        self.teardown_chunks_only();
 
         let map_w = world.map_width();
         let map_h = world.map_height();
@@ -761,16 +761,28 @@ impl TerrainChunkManager {
         )
     }
 
-    pub fn teardown(&mut self) {
-        for mut c in self.chunks.drain(..) {
-            c.terrain_node.queue_free();
-            c.water_node.queue_free();
+    fn teardown_chunks_only(&mut self) {
+        for c in self.chunks.drain(..) {
+            if let Some(mut parent) = c.terrain_node.get_parent() {
+                parent.remove_child(&c.terrain_node);
+            }
+            c.terrain_node.free();
+            if let Some(mut parent) = c.water_node.get_parent() {
+                parent.remove_child(&c.water_node);
+            }
+            c.water_node.free();
         }
         self.vis_dirty_flags.clear();
         self.chunks_x = 0;
         self.chunks_y = 0;
         self.vis_chunks_x = 0;
         self.vis_chunks_y = 0;
+    }
+
+    pub fn teardown(&mut self) {
+        self.teardown_chunks_only();
+        self.terrain_material = None;
+        self.water_material = None;
     }
 }
 

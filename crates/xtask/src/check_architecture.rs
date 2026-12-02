@@ -4,7 +4,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
+use core_sim::data::faction_registry::FactionRegistry;
 use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
+use core_sim::maps::OfficialMapData;
+use core_sim::scenario::ScenarioDefinition;
 
 const FORBIDDEN_NATIVE_C_CRATES: &[&str] = &[
     "cc",
@@ -1428,6 +1431,131 @@ fn validate_data_cross_references(
             }
         }
     }
+
+    // Cross-reference all milestone-present data/scenarios/*.json against registry, maps, and HUD control allowlist
+    let mut scenario_entries: Vec<(&str, ScenarioDefinition)> = Vec::new();
+    for (rel, doc) in &parsed_docs {
+        if rel.starts_with("data/scenarios/") {
+            match ScenarioDefinition::from_json_value(doc) {
+                Ok(scen) => scenario_entries.push((rel.as_str(), scen)),
+                Err(e) => {
+                    violations.push(ArchViolation {
+                        kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                        detail: format!("scenario '{rel}' failed schema parse: {e:?}"),
+                    });
+                }
+            }
+        }
+    }
+
+    if !scenario_entries.is_empty() {
+        let mut reg = FactionRegistry::new();
+        for (rel, doc) in &parsed_docs {
+            if matches!(
+                rel.as_str(),
+                "data/factions/atc.json" | "data/factions/vid.json" | "data/factions/hfs.json"
+            ) {
+                let _ = reg.load_json_value(doc, false);
+            } else if rel == "data/neutral_and_sub_entities.json" {
+                let _ = reg.load_neutral_and_sub_entities_value(doc);
+            } else if rel == "data/general_powers.json" {
+                let _ = reg.load_general_powers_value(doc);
+            }
+        }
+
+        let needed_full_maps: BTreeSet<String> = scenario_entries
+            .iter()
+            .filter(|(_, s)| !s.tunnel_pairs.is_empty())
+            .map(|(_, s)| s.map_id.clone())
+            .collect();
+        let mut maps_by_id: BTreeMap<String, OfficialMapData> = BTreeMap::new();
+        let mut map_presets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut map_bridge_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut map_dam_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for (rel, doc) in &parsed_docs {
+            if rel.starts_with("data/maps/")
+                && let Some(mid) = doc.get_field("map_id").and_then(PureIntJsonValue::as_str)
+            {
+                let presets = doc
+                    .get_field("spawn_presets")
+                    .and_then(PureIntJsonValue::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|p| {
+                                p.get_field("preset_id").and_then(PureIntJsonValue::as_str)
+                            })
+                            .map(String::from)
+                            .collect::<BTreeSet<String>>()
+                    })
+                    .unwrap_or_default();
+                map_presets.insert(mid.to_string(), presets);
+                map_bridge_counts.insert(
+                    mid.to_string(),
+                    doc.get_field("bridges")
+                        .and_then(PureIntJsonValue::as_array)
+                        .map_or(0, |a| a.len()),
+                );
+                map_dam_counts.insert(
+                    mid.to_string(),
+                    doc.get_field("dams")
+                        .and_then(PureIntJsonValue::as_array)
+                        .map_or(0, |a| a.len()),
+                );
+                if needed_full_maps.contains(mid)
+                    && let Ok(map) = OfficialMapData::from_json_value(doc)
+                {
+                    maps_by_id.insert(map.map_id.clone(), map);
+                }
+            }
+        }
+
+        let empty_maps = BTreeMap::new();
+        let mut scen_errs = Vec::new();
+        for (rel, scen) in &scenario_entries {
+            if !map_presets.is_empty() {
+                match map_presets.get(&scen.map_id) {
+                    None => scen_errs.push(format!(
+                        "'{rel}' references missing map JSON for map_id '{}'",
+                        scen.map_id
+                    )),
+                    Some(pset) if !pset.contains(&scen.spawn_preset) => scen_errs.push(format!(
+                        "'{rel}' references unknown spawn_preset '{}' for map '{}'",
+                        scen.spawn_preset, scen.map_id
+                    )),
+                    _ => {}
+                }
+            }
+            if let Some(&b_cnt) = map_bridge_counts.get(&scen.map_id) {
+                for bs in &scen.initial_bridge_states {
+                    if (bs.bridge_id as usize) >= b_cnt {
+                        scen_errs.push(format!(
+                            "'{rel}' initial_bridge_states references out-of-range bridge_id {} on '{}'",
+                            bs.bridge_id, scen.map_id
+                        ));
+                    }
+                }
+            }
+            let _ = map_dam_counts;
+            let map_arg = if !scen.tunnel_pairs.is_empty() {
+                &maps_by_id
+            } else {
+                &empty_maps
+            };
+            crate::validate_ruleset::validate_scenario_cross_references(
+                rel,
+                scen,
+                &reg,
+                map_arg,
+                &mut scen_errs,
+            );
+        }
+        for detail in scen_errs {
+            violations.push(ArchViolation {
+                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                detail,
+            });
+        }
+    }
 }
 
 fn clean_baseline_snapshot() -> ArchitectureSnapshot {
@@ -1825,6 +1953,47 @@ fn run_self_tests() -> Result<String, String> {
                 "data/asset_manifest.json".to_string(),
                 r#"{"entities": {"atc_riptide_hover_ifv": {"atlas_id": "atc_naval_atlas", "base_frame_idx": 0}}}"#
                     .to_string(),
+            );
+        },
+    )?;
+    probes_passed += 1;
+
+    // 18. Dangling scenario control_id or prototype reference in data/scenarios/*.json
+    assert_probe_rejected(
+        "scenario_invalid_control_and_dangling_prototype",
+        ArchViolationKind::DataJsonParseOrIdMismatch,
+        |s| {
+            s.data_json_files.insert(
+                "data/factions/atc.json".to_string(),
+                r#"{
+                    "faction_id": "atc",
+                    "structures": [{"id": "atc_war_factory"}],
+                    "units": [{"id": "atc_vanguard_mbt", "produced_by": ["atc_war_factory"]}]
+                }"#
+                .to_string(),
+            );
+            s.data_json_files.insert(
+                "data/scenarios/bad_probe.json".to_string(),
+                r#"{
+                    "schema_version": 1,
+                    "scenario_id": "bad_probe",
+                    "category": "tutorial",
+                    "title_key": "T",
+                    "briefing_key": "B",
+                    "faction_id": "atc",
+                    "map_id": "official_scorched_wadi",
+                    "spawn_preset": "1v1",
+                    "seed": 1,
+                    "initial_camera_focus_cm": [4500, 4500],
+                    "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
+                    "objectives": [],
+                    "triggers": [{
+                        "id": "t1",
+                        "conditions": [{"kind": "EntityCountAtLeast", "player_slot": 0, "prototype_id": "atc_nonexistent", "threshold": 1}],
+                        "actions": [{"kind": "HighlightHudControl", "control_id": "btn_illegal"}]
+                    }]
+                }"#
+                .to_string(),
             );
         },
     )?;

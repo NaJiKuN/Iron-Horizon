@@ -1058,6 +1058,27 @@ pub fn build_terrain_grid_for_official_map(
     Ok(grid)
 }
 
+/// Applies only the static terrain and neutral resource nodes / garrisons / derricks
+/// of an `OfficialMapData` onto `world` (without spawning preset HQs), used by
+/// custom scenario setups that place player forces explicitly.
+pub fn apply_official_map_environment_to_world(
+    map: &OfficialMapData,
+    world: &mut SimWorld,
+) -> Result<(), OfficialMapError> {
+    if world.map_width() != map.width || world.map_height() != map.height {
+        return Err(OfficialMapError::DimensionMismatch {
+            expected_w: map.width,
+            expected_h: map.height,
+            actual_w: world.map_width(),
+            actual_h: world.map_height(),
+        });
+    }
+    apply_official_map_to_terrain(map, &mut world.terrain)?;
+    apply_map_resource_nodes_to_world(map, world);
+    world.refresh_sensors_now();
+    Ok(())
+}
+
 /// Applies an `OfficialMapData` and one of its `spawn_presets` onto a `SimWorld`
 /// (already initialized with matching dimensions and registered `FactionRegistry`).
 pub fn apply_official_map_to_world(
@@ -1145,6 +1166,12 @@ pub fn apply_official_map_to_world(
         si += 1;
     }
 
+    apply_map_resource_nodes_to_world(map, world);
+    world.refresh_sensors_now();
+    Ok(())
+}
+
+fn apply_map_resource_nodes_to_world(map: &OfficialMapData, world: &mut SimWorld) {
     let res_len = map.resource_nodes.len() as u32;
     let mut ri: u32 = 0;
     while ri < res_len {
@@ -1260,9 +1287,6 @@ pub fn apply_official_map_to_world(
         }
         ri += 1;
     }
-
-    world.refresh_sensors_now();
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

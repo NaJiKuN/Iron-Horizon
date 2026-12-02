@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "scenario_id": "camp_hfs_01",
+  "category": "campaign",
+  "sort_order": 3,
+  "title_key": "SCEN_CAMP_HFS_01_TITLE",
+  "briefing_key": "SCEN_CAMP_HFS_01_BRIEFING",
+  "faction_id": "hfs",
+  "sub_commander_id": "hfs_kestrel_breach_hazmat",
+  "map_id": "official_archipelago_strait",
+  "spawn_preset": "2v2",
+  "seed": 4001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [8400, 8400],
+  "tunnel_pairs": [
+    {
+      "src_tile_x": 34,
+      "src_tile_y": 38,
+      "dst_tile_x": 54,
+      "dst_tile_y": 62
+    }
+  ],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "hfs",
+      "sub_commander_id": "hfs_kestrel_breach_hazmat",
+      "starting_credits": 7000,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "hfs_modular_generator", "tile_x": 20, "tile_y": 32, "facing_cdeg": 9000 },
+        { "building_id": "hfs_war_factory", "tile_x": 32, "tile_y": 26, "facing_cdeg": 9000 },
+        { "building_id": "hfs_tbm_tunnel_hub", "tile_x": 30, "tile_y": 34, "facing_cdeg": 9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "hfs_barracuda_hover_skiff", "tile_x": 36, "tile_y": 36, "count": 2, "facing_cdeg": 9000 },
+        { "unit_id": "hfs_chameleon_operative", "tile_x": 38, "tile_y": 38, "count": 3, "facing_cdeg": 9000 },
+        { "unit_id": "hfs_breacher_rover", "tile_x": 40, "tile_y": 36, "count": 2, "facing_cdeg": 9000 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "atc",
+      "sub_commander_id": "atc_kael_specops",
+      "starting_credits": 5500,
+      "is_ai": true,
+      "ai_difficulty": "Standard",
+      "ai_personality": "Balanced",
+      "spawn_hq": true,
+      "hq_tile_override": [226, 226],
+      "starting_structures": [
+        { "building_id": "atc_rail_pillbox", "tile_x": 62, "tile_y": 72, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_riptide_hover_ifv", "tile_x": 190, "tile_y": 190, "count": 2, "facing_cdeg": -9000 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_tbm_ambush",
+      "title_key": "SCEN_CAMP_HFS_01_OBJ_TBM",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_salvage_quota",
+      "title_key": "SCEN_CAMP_HFS_01_OBJ_SALVAGE",
+      "is_bonus": true,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 7500
+    },
+    {
+      "id": "obj_destroy_island_hq",
+      "title_key": "SCEN_CAMP_HFS_01_OBJ_HQ",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_hfs01_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 5 }
+      ],
+      "actions": [
+        {
+          "kind": "RevealZone",
+          "player_slot": 0,
+          "center_x_cm": 16200,
+          "center_y_cm": 18600,
+          "radius_cm": 4200,
+          "duration_ticks": 6000
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_HFS_01_BORE_READY",
+          "cue_id": 401,
+          "bus_id": 4,
+          "x_cm": 16200,
+          "y_cm": 18600
+        }
+      ]
+    },
+    {
+      "id": "trig_hfs01_tbm_ambush",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "AreaEntered",
+          "player_slot": 0,
+          "center_x_cm": 16200,
+          "center_y_cm": 18600,
+          "radius_cm": 2700,
+          "min_count": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 0,
+          "unit_id": "hfs_chameleon_operative",
+          "tile_x": 54,
+          "tile_y": 62,
+          "count": 3,
+          "spread_cm": 350,
+          "facing_cdeg": 4500,
+          "discontinuous_teleport": true
+        },
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 0,
+          "unit_id": "hfs_breacher_rover",
+          "tile_x": 52,
+          "tile_y": 64,
+          "count": 2,
+          "spread_cm": 400,
+          "facing_cdeg": 4500,
+          "discontinuous_teleport": true
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_tbm_ambush",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_HFS_01_AMBUSH_SPRUNG",
+          "cue_id": 402,
+          "bus_id": 4,
+          "x_cm": 16200,
+          "y_cm": 18600
+        }
+      ]
+    },
+    {
+      "id": "trig_hfs01_salvage_quota",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "CashReached",
+          "player_slot": 0,
+          "amount_credits": 7500
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_salvage_quota",
+          "state": "Completed",
+          "progress_current": 7500,
+          "progress_target": 7500
+        },
+        {
+          "kind": "GrantGeneralPower",
+          "player_slot": 0,
+          "general_power_id": "Tunnel_Ambush_Pod",
+          "xp_bonus": 2,
+          "reset_cooldown": true
+        }
+      ]
+    },
+    {
+      "id": "trig_hfs01_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "atc_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_destroy_island_hq",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_hfs01_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

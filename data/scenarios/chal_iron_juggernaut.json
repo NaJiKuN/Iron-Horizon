@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "scenario_id": "chal_iron_juggernaut",
+  "category": "challenge",
+  "sort_order": 2,
+  "title_key": "SCEN_CHAL_IRON_JUGGERNAUT_TITLE",
+  "briefing_key": "SCEN_CHAL_IRON_JUGGERNAUT_BRIEFING",
+  "faction_id": "atc",
+  "map_id": "official_highland_hydro_dam",
+  "spawn_preset": "1v1",
+  "seed": 6001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [7200, 7200],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "atc",
+      "starting_credits": 8500,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "atc_fusion_plant", "tile_x": 16, "tile_y": 28, "facing_cdeg": 9000 },
+        { "building_id": "atc_war_factory", "tile_x": 28, "tile_y": 22, "facing_cdeg": 9000 },
+        { "building_id": "atc_laser_ciws_turret", "tile_x": 30, "tile_y": 32, "facing_cdeg": 9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_vanguard_mbt", "tile_x": 32, "tile_y": 36, "count": 3, "facing_cdeg": 9000 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "vid",
+      "sub_commander_id": "vid_kozlov_heavy_air",
+      "starting_credits": 10000,
+      "is_ai": true,
+      "ai_difficulty": "Veteran",
+      "ai_personality": "ArmorSpearhead",
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "vid_reactor_core", "tile_x": 160, "tile_y": 170, "facing_cdeg": -9000 },
+        { "building_id": "vid_war_factory", "tile_x": 156, "tile_y": 162, "facing_cdeg": -9000 },
+        { "building_id": "vid_tactical_airfield", "tile_x": 172, "tile_y": 156, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "vid_korsar_air_cruiser", "tile_x": 164, "tile_y": 154, "count": 1, "facing_cdeg": -13500 },
+        { "unit_id": "vid_goliath_colossus", "tile_x": 150, "tile_y": 156, "count": 2, "facing_cdeg": -13500 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_defeat_kozlov_hq",
+      "title_key": "SCEN_CHAL_IRON_JUGGERNAUT_OBJ_HQ",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_down_korsar",
+      "title_key": "SCEN_CHAL_IRON_JUGGERNAUT_OBJ_KORSAR",
+      "is_bonus": true,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_chal_jugg_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 10 }
+      ],
+      "actions": [
+        {
+          "kind": "RevealZone",
+          "player_slot": 0,
+          "center_x_cm": 48000,
+          "center_y_cm": 46800,
+          "radius_cm": 4500,
+          "duration_ticks": 900
+        },
+        {
+          "kind": "GrantGeneralPower",
+          "player_slot": 0,
+          "general_power_id": "Cluster_Mine_Drop",
+          "xp_bonus": 2,
+          "reset_cooldown": true
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_IRON_JUGGERNAUT_ALERT",
+          "cue_id": 601,
+          "bus_id": 4,
+          "x_cm": 48000,
+          "y_cm": 46800
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_jugg_korsar_down",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 30 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 1,
+          "unit_id": "vid_korsar_air_cruiser",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_down_korsar",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_KORSAR_DESTROYED",
+          "cue_id": 602,
+          "bus_id": 4,
+          "x_cm": 7200,
+          "y_cm": 7200
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_jugg_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "vid_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_defeat_kozlov_hq",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_jugg_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

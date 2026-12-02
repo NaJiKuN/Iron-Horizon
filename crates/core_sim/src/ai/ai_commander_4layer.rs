@@ -1816,7 +1816,8 @@ impl AiCommander4Layer {
 
         // 3. Base & Tech scaffold line (`scaffolds[0]`)
         if !ps.scaffolds[0].active
-            && let Some(st) = self.pick_next_base_structure(summary, ps, current_tick, entities)
+            && let Some(st) =
+                self.pick_next_base_structure(summary, ps, current_tick, economy, entities)
         {
             let eff_cost = self.catalog.effective_structure_cost(&st);
             let down_payment = (((eff_cost as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
@@ -1842,7 +1843,7 @@ impl AiCommander4Layer {
         // 4. Defenses & Strategic scaffold line (`scaffolds[1]`)
         if !ps.scaffolds[1].active
             && summary.refinery_count >= 1
-            && let Some(st) = self.pick_next_defense_structure(summary, ps)
+            && let Some(st) = self.pick_next_defense_structure(summary, ps, economy)
         {
             let eff_cost = self.catalog.effective_structure_cost(&st);
             let down_payment = (((eff_cost as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
@@ -1969,6 +1970,7 @@ impl AiCommander4Layer {
         summary: &PlayerOwnedSummary,
         ps: &crate::world::economy_production::PlayerEconomyState,
         current_tick: u32,
+        economy: &EconomyProductionSystem,
         entities: &SparseSet<EntityState>,
     ) -> Option<AiStructureEntry> {
         let power_headroom = ps.power_produced - ps.power_consumed;
@@ -1989,7 +1991,10 @@ impl AiCommander4Layer {
         let mut i: u32 = 0;
         while i < (self.catalog.structure_count as u32) {
             let st = self.catalog.structures[i as usize];
-            if st.build_line != BuildLineKind::BaseAndTech || st.is_hq {
+            if st.build_line != BuildLineKind::BaseAndTech
+                || st.is_hq
+                || economy.is_prototype_locked_for_slot(self.player_slot, st.proto_hash)
+            {
                 i += 1;
                 continue;
             }
@@ -2089,6 +2094,7 @@ impl AiCommander4Layer {
         &self,
         summary: &PlayerOwnedSummary,
         ps: &crate::world::economy_production::PlayerEconomyState,
+        economy: &EconomyProductionSystem,
     ) -> Option<AiStructureEntry> {
         let tel = self.telemetry.sum_counts();
         let air_threat = tel.air_high_ratio_bps() + tel.air_low_ratio_bps();
@@ -2103,7 +2109,9 @@ impl AiCommander4Layer {
         let mut i: u32 = 0;
         while i < (self.catalog.structure_count as u32) {
             let st = self.catalog.structures[i as usize];
-            if st.build_line != BuildLineKind::DefensesAndStrategic {
+            if st.build_line != BuildLineKind::DefensesAndStrategic
+                || economy.is_prototype_locked_for_slot(self.player_slot, st.proto_hash)
+            {
                 i += 1;
                 continue;
             }
@@ -2564,7 +2572,11 @@ impl AiCommander4Layer {
             let mut ui: u32 = 0;
             while ui < (self.catalog.unit_count as u32) {
                 let u = &self.catalog.units[ui as usize];
-                if u.is_disabled_by_subcmd || u.is_mcr || u.is_harvester {
+                if u.is_disabled_by_subcmd
+                    || u.is_mcr
+                    || u.is_harvester
+                    || !economy.can_player_produce_unit(self.player_slot, u.proto_hash)
+                {
                     ui += 1;
                     continue;
                 }

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,22 @@ use core_sim::data::balance_matrix::BalanceMatrix;
 use core_sim::data::faction_registry::FactionRegistry;
 use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::data::socket_tables::SocketTables;
+use core_sim::maps::{OfficialMapData, OfficialMapId};
+use core_sim::pathfinding::tile_packed::PassabilityBits;
+use core_sim::scenario::{
+    ScenarioActionKind, ScenarioConditionKind, ScenarioDefinition, ScenarioTargetDomainKind,
+    is_allowed_hud_control_id,
+};
+
+const CANONICAL_SCENARIO_IDS: &[&str] = &[
+    "tutorial_00",
+    "camp_atc_01",
+    "camp_vid_01",
+    "camp_hfs_01",
+    "chal_air_bastion",
+    "chal_iron_juggernaut",
+    "chal_swarm_frontier",
+];
 
 const PURE_INT_UNIT_SUFFIXES: &[&str] = &["_bps", "_cm", "_cm_per_sec", "_ticks", "_px", "_cdeg"];
 
@@ -51,42 +67,58 @@ pub fn run(
     let mut seen_neutral_sub = false;
     let mut seen_general_powers = false;
     let mut asset_manifest_doc: Option<PureIntJsonValue> = None;
+    let mut maps_by_id: BTreeMap<String, OfficialMapData> = BTreeMap::new();
+    let mut parsed_scenarios: Vec<(String, ScenarioDefinition)> = Vec::new();
 
     for (rel_path, full_path) in &json_files {
         let raw = fs::read_to_string(full_path)
             .map_err(|e| format!("failed to read {}: {e}", full_path.display()))?;
-        if let Err(err) = validate_ruleset_json_document(rel_path, &raw) {
-            errors.push(err);
-            continue;
-        }
+        let doc = match validate_ruleset_json_document(rel_path, &raw) {
+            Ok(doc) => doc,
+            Err(err) => {
+                errors.push(err);
+                continue;
+            }
+        };
         if matches!(
             rel_path.as_str(),
             "data/factions/atc.json" | "data/factions/vid.json" | "data/factions/hfs.json"
         ) {
             seen_canonical_factions.insert(rel_path.clone());
-            if let Err(e) = full_faction_registry.load_json_str(&raw, true) {
+            if let Err(e) = full_faction_registry.load_json_value(&doc, true) {
                 errors.push(format!(
                     "'{rel_path}' failed full-faction registry load: {e:?}"
                 ));
             }
         } else if rel_path == "data/neutral_and_sub_entities.json" {
             seen_neutral_sub = true;
-            if let Err(e) = full_faction_registry.load_neutral_and_sub_entities_str(&raw) {
+            if let Err(e) = full_faction_registry.load_neutral_and_sub_entities_value(&doc) {
                 errors.push(format!(
                     "'{rel_path}' failed neutral/sub-entity registry load: {e:?}"
                 ));
             }
         } else if rel_path == "data/general_powers.json" {
             seen_general_powers = true;
-            if let Err(e) = full_faction_registry.load_general_powers_str(&raw) {
+            if let Err(e) = full_faction_registry.load_general_powers_value(&doc) {
                 errors.push(format!(
                     "'{rel_path}' failed general_powers registry load: {e:?}"
                 ));
             }
-        } else if rel_path == "data/asset_manifest.json"
-            && let Ok(doc) = parse_pure_int_json(&raw)
-        {
+        } else if rel_path == "data/asset_manifest.json" {
             asset_manifest_doc = Some(doc);
+        } else if rel_path.starts_with("data/maps/") {
+            match OfficialMapData::from_json_value(&doc) {
+                Ok(map) => {
+                    maps_by_id.insert(map.map_id.clone(), map);
+                }
+                Err(e) => {
+                    errors.push(format!("'{rel_path}' failed OfficialMapData parse: {e:?}"));
+                }
+            }
+        } else if rel_path.starts_with("data/scenarios/")
+            && let Ok(scen) = ScenarioDefinition::from_json_value(&doc)
+        {
+            parsed_scenarios.push((rel_path.clone(), scen));
         }
     }
 
@@ -134,6 +166,32 @@ pub fn run(
                 "canonical 3-faction roster failed 48-structure / 87-unit count check: {e:?}"
             ));
         }
+
+        if seen_general_powers && !parsed_scenarios.is_empty() {
+            let mut seen_scen_ids = BTreeSet::new();
+            for (rel_path, scen) in &parsed_scenarios {
+                if !seen_scen_ids.insert(scen.scenario_id.clone()) {
+                    errors.push(format!(
+                        "duplicate scenario_id '{}' in '{rel_path}'",
+                        scen.scenario_id
+                    ));
+                }
+                validate_scenario_cross_references(
+                    rel_path,
+                    scen,
+                    &full_faction_registry,
+                    &maps_by_id,
+                    &mut errors,
+                );
+            }
+            for req_id in CANONICAL_SCENARIO_IDS {
+                if !seen_scen_ids.contains(*req_id) {
+                    errors.push(format!(
+                        "data/scenarios/ missing canonical M08 scenario '{req_id}'"
+                    ));
+                }
+            }
+        }
     }
 
     if !errors.is_empty() {
@@ -148,6 +206,50 @@ pub fn run(
             .unwrap_or(&data_dir)
             .display()
     ))
+}
+
+fn map_tiles_share_ground_landmass_without_bridges(
+    map: &OfficialMapData,
+    sx: u16,
+    sy: u16,
+    dx: u16,
+    dy: u16,
+) -> bool {
+    let w = map.width as usize;
+    let h = map.height as usize;
+    let is_ground = |x: usize, y: usize| -> bool {
+        let t = map.tiles[y * w + x];
+        !t.is_deep_naval_only() && (t.passability_mask() & PassabilityBits::GROUND) != 0
+    };
+    if !is_ground(sx as usize, sy as usize) || !is_ground(dx as usize, dy as usize) {
+        return false;
+    }
+    if sx == dx && sy == dy {
+        return true;
+    }
+    let mut visited = vec![false; w * h];
+    let mut queue = VecDeque::new();
+    let start_idx = (sy as usize) * w + (sx as usize);
+    visited[start_idx] = true;
+    queue.push_back((sx as usize, sy as usize));
+    while let Some((cx, cy)) = queue.pop_front() {
+        for (ox, oy) in [(-1_isize, 0_isize), (1, 0), (0, -1), (0, 1)] {
+            let nx = cx as isize + ox;
+            let ny = cy as isize + oy;
+            if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                let (ux, uy) = (nx as usize, ny as usize);
+                let idx = uy * w + ux;
+                if !visited[idx] && is_ground(ux, uy) {
+                    if ux == dx as usize && uy == dy as usize {
+                        return true;
+                    }
+                    visited[idx] = true;
+                    queue.push_back((ux, uy));
+                }
+            }
+        }
+    }
+    false
 }
 
 fn collect_json_files(
@@ -210,7 +312,10 @@ fn scan_legacy_trademarks(rel_path: &str, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn validate_ruleset_json_document(rel_path: &str, raw: &str) -> Result<(), String> {
+pub fn validate_ruleset_json_document(
+    rel_path: &str,
+    raw: &str,
+) -> Result<PureIntJsonValue, String> {
     scan_legacy_trademarks(rel_path, raw)?;
 
     let doc = parse_pure_int_json(raw).map_err(|e| {
@@ -247,9 +352,319 @@ pub fn validate_ruleset_json_document(rel_path: &str, raw: &str) -> Result<(), S
         let mut reg = FactionRegistry::new();
         reg.load_json_value(&doc, require_pillars)
             .map_err(|e| format!("'{rel_path}' failed FactionRegistry validation: {e:?}"))?;
+    } else if rel_path.starts_with("data/scenarios/") {
+        let scen = ScenarioDefinition::from_json_value(&doc)
+            .map_err(|e| format!("'{rel_path}' failed ScenarioDefinition validation: {e:?}"))?;
+        if OfficialMapId::from_slug(&scen.map_id).is_none() {
+            return Err(format!(
+                "'{rel_path}' references unknown official map_id '{}'",
+                scen.map_id
+            ));
+        }
     }
 
-    Ok(())
+    Ok(doc)
+}
+
+pub fn validate_scenario_cross_references(
+    rel_path: &str,
+    scen: &ScenarioDefinition,
+    registry: &FactionRegistry,
+    maps_by_id: &BTreeMap<String, OfficialMapData>,
+    errors: &mut Vec<String>,
+) {
+    if OfficialMapId::from_slug(&scen.map_id).is_none() {
+        errors.push(format!(
+            "'{rel_path}' references unknown OfficialMapId '{}'",
+            scen.map_id
+        ));
+    }
+
+    let map_opt = maps_by_id.get(&scen.map_id);
+    if let Some(map) = map_opt
+        && map.find_preset(&scen.spawn_preset).is_none()
+    {
+        errors.push(format!(
+            "'{rel_path}' references unknown spawn_preset '{}' for map '{}'",
+            scen.spawn_preset, scen.map_id
+        ));
+    }
+
+    let check_sub = |fid: &str, sc_opt: Option<&String>, who: &str, errs: &mut Vec<String>| {
+        let Some(fb) = registry.factions.get(fid) else {
+            errs.push(format!(
+                "'{rel_path}' {who} references unknown faction_id '{fid}'"
+            ));
+            return;
+        };
+        if let Some(sc_id) = sc_opt
+            && fb.find_sub_commander(sc_id).is_none()
+        {
+            errs.push(format!(
+                "'{rel_path}' {who} references unknown sub_commander_id '{sc_id}' for faction '{fid}'"
+            ));
+        }
+    };
+
+    if !registry.factions.is_empty() {
+        check_sub(
+            &scen.faction_id,
+            scen.sub_commander_id.as_ref(),
+            "top-level",
+            errors,
+        );
+    }
+
+    let has_structure = |id: &str| {
+        registry
+            .factions
+            .values()
+            .any(|fb| fb.structures.contains_key(id))
+    };
+    let has_unit = |id: &str| {
+        registry
+            .factions
+            .values()
+            .any(|fb| fb.units.contains_key(id))
+    };
+    let has_any_entity =
+        |id: &str| has_structure(id) || has_unit(id) || registry.neutral_entities.contains_key(id);
+    let has_doctrine = |id: &str| {
+        registry
+            .factions
+            .values()
+            .any(|fb| fb.doctrines.iter().any(|d| d.id == id))
+    };
+
+    let map_bounds = map_opt.map(|m| (m.width, m.height));
+
+    for (pi, p) in scen.players.iter().enumerate() {
+        if !registry.factions.is_empty() {
+            check_sub(
+                &p.faction_id,
+                p.sub_commander_id.as_ref(),
+                &format!("players[{pi}]"),
+                errors,
+            );
+            for lock_id in &p.locked_prototypes {
+                if !has_structure(lock_id) && !has_unit(lock_id) {
+                    errors.push(format!(
+                        "'{rel_path}' players[{pi}].locked_prototypes references unknown prototype '{lock_id}'"
+                    ));
+                }
+            }
+            for ss in &p.starting_structures {
+                if !has_structure(&ss.building_id) {
+                    errors.push(format!(
+                        "'{rel_path}' players[{pi}].starting_structures references unknown building_id '{}'",
+                        ss.building_id
+                    ));
+                }
+                if let Some((mw, mh)) = map_bounds
+                    && (ss.tile_x >= mw || ss.tile_y >= mh)
+                {
+                    errors.push(format!(
+                        "'{rel_path}' starting structure '{}' at ({},{}) is outside map bounds ({mw}x{mh})",
+                        ss.building_id, ss.tile_x, ss.tile_y
+                    ));
+                }
+            }
+            for su in &p.starting_units {
+                if !has_unit(&su.unit_id) {
+                    errors.push(format!(
+                        "'{rel_path}' players[{pi}].starting_units references unknown unit_id '{}'",
+                        su.unit_id
+                    ));
+                }
+                if let Some((mw, mh)) = map_bounds
+                    && (su.tile_x >= mw || su.tile_y >= mh)
+                {
+                    errors.push(format!(
+                        "'{rel_path}' starting unit '{}' at ({},{}) is outside map bounds ({mw}x{mh})",
+                        su.unit_id, su.tile_x, su.tile_y
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(map) = map_opt {
+        for bs in &scen.initial_bridge_states {
+            if (bs.bridge_id as usize) >= map.bridges.len() {
+                errors.push(format!(
+                    "'{rel_path}' initial_bridge_states references out-of-range bridge_id {} on '{}'",
+                    bs.bridge_id, map.map_id
+                ));
+            }
+        }
+
+        if !scen.tunnel_pairs.is_empty() {
+            for (t_idx, tp) in scen.tunnel_pairs.iter().enumerate() {
+                if tp.src_tile_x >= map.width
+                    || tp.src_tile_y >= map.height
+                    || tp.dst_tile_x >= map.width
+                    || tp.dst_tile_y >= map.height
+                {
+                    errors.push(format!(
+                        "'{rel_path}' tunnel_pairs[{t_idx}] coordinates out of bounds on '{}'",
+                        map.map_id
+                    ));
+                    continue;
+                }
+                let src_idx =
+                    (tp.src_tile_y as usize) * (map.width as usize) + (tp.src_tile_x as usize);
+                let dst_idx =
+                    (tp.dst_tile_y as usize) * (map.width as usize) + (tp.dst_tile_x as usize);
+                let src_tile = map.tiles[src_idx];
+                let dst_tile = map.tiles[dst_idx];
+                if src_tile.is_deep_naval_only() || dst_tile.is_deep_naval_only() {
+                    errors.push(format!(
+                        "'{rel_path}' tunnel_pairs[{t_idx}] endpoints lie in Deep_Naval water"
+                    ));
+                    continue;
+                }
+                if !map_tiles_share_ground_landmass_without_bridges(
+                    map,
+                    tp.src_tile_x,
+                    tp.src_tile_y,
+                    tp.dst_tile_x,
+                    tp.dst_tile_y,
+                ) {
+                    errors.push(format!(
+                        "'{rel_path}' tunnel_pairs[{t_idx}] crosses water / bridge instead of connected Ground landmass"
+                    ));
+                }
+            }
+        }
+    }
+
+    let obj_ids: BTreeSet<&str> = scen.objectives.iter().map(|o| o.id.as_str()).collect();
+    for trig in &scen.triggers {
+        for cond in &trig.conditions {
+            if !registry.factions.is_empty()
+                && let Some(ref pid) = cond.prototype_id
+                && !has_any_entity(pid)
+            {
+                errors.push(format!(
+                    "'{rel_path}' trigger '{}' condition {:?} references unknown prototype '{pid}'",
+                    trig.id, cond.kind
+                ));
+            }
+            if !registry.factions.is_empty()
+                && cond.kind == ScenarioConditionKind::DoctrineResearched
+            {
+                match cond.doctrine_id.as_deref() {
+                    Some(did) if has_doctrine(did) => {}
+                    other => errors.push(format!(
+                        "'{rel_path}' trigger '{}' DoctrineResearched references unknown doctrine '{:?}'",
+                        trig.id, other
+                    )),
+                }
+            }
+            if cond.kind == ScenarioConditionKind::BridgeOrDamStateChanged
+                && let Some(map) = map_opt
+            {
+                match cond.target_domain_kind {
+                    ScenarioTargetDomainKind::Bridge
+                        if (cond.target_id as usize) >= map.bridges.len() =>
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' references missing bridge_id {}",
+                            trig.id, cond.target_id
+                        ));
+                    }
+                    ScenarioTargetDomainKind::Dam
+                        if (cond.target_id as usize) >= map.dams.len() =>
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' references missing dam_id {}",
+                            trig.id, cond.target_id
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for act in &trig.actions {
+            match act.kind {
+                ScenarioActionKind::SpawnUnits => {
+                    if !registry.factions.is_empty()
+                        && let Some(ref uid) = act.unit_id
+                        && !has_unit(uid)
+                        && !has_structure(uid)
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' SpawnUnits references unknown prototype '{uid}'",
+                            trig.id
+                        ));
+                    }
+                    if let Some((mw, mh)) = map_bounds
+                        && (act.tile_x >= mw || act.tile_y >= mh)
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' SpawnUnits at ({},{}) outside map ({mw}x{mh})",
+                            trig.id, act.tile_x, act.tile_y
+                        ));
+                    }
+                }
+                ScenarioActionKind::SetObjectiveState => {
+                    if let Some(ref oid) = act.objective_id
+                        && !obj_ids.contains(oid.as_str())
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' SetObjectiveState references unknown objective_id '{oid}'",
+                            trig.id
+                        ));
+                    }
+                }
+                ScenarioActionKind::GrantGeneralPower => {
+                    if !registry.global_general_powers.is_empty()
+                        && let Some(ref gpid) = act.general_power_id
+                        && !registry.global_general_powers.contains_key(gpid)
+                    {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' GrantGeneralPower references unknown general_power_id '{gpid}'",
+                            trig.id
+                        ));
+                    }
+                }
+                ScenarioActionKind::HighlightHudControl => {
+                    let cid = act.control_id.as_deref().unwrap_or("");
+                    if !is_allowed_hud_control_id(cid) {
+                        errors.push(format!(
+                            "'{rel_path}' trigger '{}' HighlightHudControl uses disallowed control_id '{cid}'",
+                            trig.id
+                        ));
+                    }
+                }
+                ScenarioActionKind::TriggerDamOrBridgeEvent => {
+                    if let Some(map) = map_opt {
+                        match act.target_domain_kind {
+                            ScenarioTargetDomainKind::Bridge
+                                if (act.target_id as usize) >= map.bridges.len() =>
+                            {
+                                errors.push(format!(
+                                    "'{rel_path}' trigger '{}' TriggerDamOrBridgeEvent references missing bridge_id {}",
+                                    trig.id, act.target_id
+                                ));
+                            }
+                            ScenarioTargetDomainKind::Dam
+                                if (act.target_id as usize) >= map.dams.len() =>
+                            {
+                                errors.push(format!(
+                                    "'{rel_path}' trigger '{}' TriggerDamOrBridgeEvent references missing dam_id {}",
+                                    trig.id, act.target_id
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn validate_unit_suffixed_keys(
@@ -476,6 +891,48 @@ fn run_self_tests() -> Result<String, String> {
             "data/factions/probe.json",
             r#"{"faction_id": "atc", "structures": [{"id": "kirov_hangar", "armor_class": "Structure_Light"}], "units": []}"#,
         ),
+        (
+            "scenario_invalid_hud_control_id",
+            "data/scenarios/probe.json",
+            r#"{
+                "schema_version": 1,
+                "scenario_id": "probe_bad_ctrl",
+                "category": "tutorial",
+                "title_key": "T",
+                "briefing_key": "B",
+                "faction_id": "atc",
+                "map_id": "official_scorched_wadi",
+                "spawn_preset": "1v1",
+                "seed": 1,
+                "initial_camera_focus_cm": [4500, 4500],
+                "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
+                "objectives": [],
+                "triggers": [{
+                    "id": "t1",
+                    "conditions": [{"kind": "TickReached", "tick": 1}],
+                    "actions": [{"kind": "HighlightHudControl", "control_id": "btn_fake_cheat"}]
+                }]
+            }"#,
+        ),
+        (
+            "scenario_unknown_official_map",
+            "data/scenarios/probe.json",
+            r#"{
+                "schema_version": 1,
+                "scenario_id": "probe_bad_map",
+                "category": "campaign",
+                "title_key": "T",
+                "briefing_key": "B",
+                "faction_id": "atc",
+                "map_id": "official_nonexistent_island",
+                "spawn_preset": "1v1",
+                "seed": 1,
+                "initial_camera_focus_cm": [4500, 4500],
+                "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
+                "objectives": [],
+                "triggers": []
+            }"#,
+        ),
     ];
 
     for (probe_name, rel_path, bad_json) in invalid_probes {
@@ -486,8 +943,55 @@ fn run_self_tests() -> Result<String, String> {
         }
     }
 
+    // Cross-reference probe: dangling prototype / objective / general power inside scenario must fail
+    let reg_probe = {
+        let mut r = FactionRegistry::new();
+        r.load_json_str(valid_faction, false)
+            .map_err(|e| format!("probe faction load failed: {e:?}"))?;
+        r.load_general_powers_str(
+            r#"{"schema_version": 1, "max_xp_points": 10, "general_powers": [{"id": "Tactical_Recon_Sweep", "power_index": 0, "tier": 1, "factions": ["atc"]}]}"#,
+        )
+        .map_err(|e| format!("probe gp load failed: {e:?}"))?;
+        r
+    };
+    let bad_scen = ScenarioDefinition::from_json_str(
+        r#"{
+            "schema_version": 1,
+            "scenario_id": "probe_dangling_xref",
+            "category": "challenge",
+            "title_key": "T",
+            "briefing_key": "B",
+            "faction_id": "atc",
+            "map_id": "official_scorched_wadi",
+            "spawn_preset": "1v1",
+            "seed": 1,
+            "initial_camera_focus_cm": [4500, 4500],
+            "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
+            "objectives": [{"id": "obj_1", "title_key": "O1"}],
+            "triggers": [{
+                "id": "t1",
+                "conditions": [{"kind": "EntityCountAtLeast", "player_slot": 0, "prototype_id": "atc_nonexistent_unit", "threshold": 1}],
+                "actions": [{"kind": "GrantGeneralPower", "player_slot": 0, "general_power_id": "Nonexistent_Power"}]
+            }]
+        }"#,
+    )
+    .map_err(|e| format!("probe scenario parse failed: {e:?}"))?;
+    let mut xref_errs = Vec::new();
+    validate_scenario_cross_references(
+        "data/scenarios/probe_dangling_xref.json",
+        &bad_scen,
+        &reg_probe,
+        &BTreeMap::new(),
+        &mut xref_errs,
+    );
+    if xref_errs.len() < 2 {
+        return Err(String::from(
+            "validate-ruleset self-test FAILED to reject dangling scenario cross-references",
+        ));
+    }
+
     Ok(format!(
-        "all {} synthetic float/schema/balance/counter-pillar violation probes deterministically rejected",
-        invalid_probes.len()
+        "all {} synthetic float/schema/balance/counter-pillar/scenario probes deterministically rejected",
+        invalid_probes.len() + 1
     ))
 }

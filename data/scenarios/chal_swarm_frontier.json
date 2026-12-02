@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "scenario_id": "chal_swarm_frontier",
+  "category": "challenge",
+  "sort_order": 3,
+  "title_key": "SCEN_CHAL_SWARM_FRONTIER_TITLE",
+  "briefing_key": "SCEN_CHAL_SWARM_FRONTIER_BRIEFING",
+  "faction_id": "vid",
+  "map_id": "official_scorched_wadi",
+  "spawn_preset": "1v1",
+  "seed": 7001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [4500, 4500],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "vid",
+      "starting_credits": 8500,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "vid_reactor_core", "tile_x": 10, "tile_y": 14, "facing_cdeg": 9000 },
+        { "building_id": "vid_autocannon_bunker", "tile_x": 22, "tile_y": 22, "facing_cdeg": 4500 }
+      ],
+      "starting_units": [
+        { "unit_id": "vid_hailstorm_flak_sam", "tile_x": 24, "tile_y": 20, "count": 2, "facing_cdeg": 4500 },
+        { "unit_id": "vid_ursus_mbt", "tile_x": 20, "tile_y": 24, "count": 2, "facing_cdeg": 4500 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "hfs",
+      "sub_commander_id": "hfs_rook_tunnel_swarm",
+      "starting_credits": 10000,
+      "is_ai": true,
+      "ai_difficulty": "Veteran",
+      "ai_personality": "AmbushSwarm",
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "hfs_modular_generator", "tile_x": 104, "tile_y": 110, "facing_cdeg": -9000 },
+        { "building_id": "hfs_tbm_tunnel_hub", "tile_x": 98, "tile_y": 104, "facing_cdeg": -9000 },
+        { "building_id": "hfs_drone_ew_hub", "tile_x": 104, "tile_y": 98, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "hfs_hornet_fpv_swarm", "tile_x": 94, "tile_y": 100, "count": 3, "facing_cdeg": -13500 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_defeat_rook_hq",
+      "title_key": "SCEN_CHAL_SWARM_FRONTIER_OBJ_HQ",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_survive_tbm_wave",
+      "title_key": "SCEN_CHAL_SWARM_FRONTIER_OBJ_WAVE",
+      "is_bonus": true,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_chal_swarm_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 10 }
+      ],
+      "actions": [
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_SWARM_DETECTED",
+          "cue_id": 701,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        },
+        { "kind": "HighlightHudControl", "control_id": "minimap" }
+      ]
+    },
+    {
+      "id": "trig_chal_swarm_tbm_surge",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 300 }
+      ],
+      "actions": [
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 1,
+          "unit_id": "hfs_termite_assault_borer",
+          "tile_x": 42,
+          "tile_y": 42,
+          "count": 1,
+          "spread_cm": 300,
+          "facing_cdeg": -13500,
+          "discontinuous_teleport": true
+        },
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 1,
+          "unit_id": "hfs_hornet_fpv_swarm",
+          "tile_x": 44,
+          "tile_y": 44,
+          "count": 3,
+          "spread_cm": 350,
+          "facing_cdeg": -13500,
+          "discontinuous_teleport": true
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_SWARM_BREACH",
+          "cue_id": 702,
+          "bus_id": 4,
+          "x_cm": 12600,
+          "y_cm": 12600
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_swarm_wave_cleared",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 900 },
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_survive_tbm_wave",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_swarm_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "hfs_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_defeat_rook_hq",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_swarm_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

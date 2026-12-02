@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "scenario_id": "camp_vid_01",
+  "category": "campaign",
+  "sort_order": 2,
+  "title_key": "SCEN_CAMP_VID_01_TITLE",
+  "briefing_key": "SCEN_CAMP_VID_01_BRIEFING",
+  "faction_id": "vid",
+  "sub_commander_id": "vid_morozova_thermo_siege",
+  "map_id": "official_highland_hydro_dam",
+  "spawn_preset": "1v1",
+  "seed": 3001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [7200, 7200],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "vid",
+      "sub_commander_id": "vid_morozova_thermo_siege",
+      "starting_credits": 9000,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "vid_reactor_core", "tile_x": 16, "tile_y": 28, "facing_cdeg": 9000 },
+        { "building_id": "vid_war_factory", "tile_x": 28, "tile_y": 22, "facing_cdeg": 9000 },
+        { "building_id": "vid_strategy_center", "tile_x": 28, "tile_y": 30, "facing_cdeg": 9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "vid_ursus_mbt", "tile_x": 32, "tile_y": 40, "count": 4, "facing_cdeg": 9000 },
+        { "unit_id": "vid_inferno_thermo_mlrs", "tile_x": 34, "tile_y": 44, "count": 2, "facing_cdeg": 9000 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "atc",
+      "sub_commander_id": "atc_sterling_helion_def",
+      "starting_credits": 6000,
+      "is_ai": true,
+      "ai_difficulty": "Standard",
+      "ai_personality": "SiegeTurtle",
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "atc_rail_pillbox", "tile_x": 62, "tile_y": 112, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_helion_beam_tank", "tile_x": 68, "tile_y": 118, "count": 2, "facing_cdeg": -9000 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_breach_west_dam",
+      "title_key": "SCEN_CAMP_VID_01_OBJ_DAM",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_crush_atc_garrison",
+      "title_key": "SCEN_CAMP_VID_01_OBJ_GARRISON",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_vid01_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 10 }
+      ],
+      "actions": [
+        {
+          "kind": "RevealZone",
+          "player_slot": 0,
+          "center_x_cm": 5400,
+          "center_y_cm": 28500,
+          "radius_cm": 4800,
+          "duration_ticks": 6000
+        },
+        { "kind": "HighlightHudControl", "control_id": "minimap" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_VID_01_DAM_ASSAULT",
+          "cue_id": 301,
+          "bus_id": 4,
+          "x_cm": 5400,
+          "y_cm": 28500
+        }
+      ]
+    },
+    {
+      "id": "trig_vid01_dam_perimeter_breach",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "AreaEntered",
+          "player_slot": 0,
+          "center_x_cm": 5400,
+          "center_y_cm": 26100,
+          "radius_cm": 3300,
+          "min_count": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "TriggerDamOrBridgeEvent",
+          "target_kind": "Dam",
+          "target_id": 0,
+          "event": "BreachDam"
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_VID_01_DELUGE_UNLEASHED",
+          "cue_id": 302,
+          "bus_id": 4,
+          "x_cm": 5400,
+          "y_cm": 28500
+        }
+      ]
+    },
+    {
+      "id": "trig_vid01_dam_breached",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BridgeOrDamStateChanged",
+          "target_kind": "Dam",
+          "target_id": 0,
+          "expected_state": "Breached"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_breach_west_dam",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "GrantGeneralPower",
+          "player_slot": 0,
+          "general_power_id": "Bastion_Overdrive_Surge",
+          "xp_bonus": 3,
+          "reset_cooldown": true
+        },
+        {
+          "kind": "SetAiProfile",
+          "player_slot": 1,
+          "ai_difficulty": "Veteran",
+          "ai_personality": "ArmorSpearhead",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "trig_vid01_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "atc_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_crush_atc_garrison",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_vid01_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

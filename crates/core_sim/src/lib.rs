@@ -15,6 +15,7 @@ pub mod data;
 pub mod maps;
 pub mod math;
 pub mod pathfinding;
+pub mod scenario;
 pub mod serialization;
 pub mod traits;
 pub mod world;
@@ -75,8 +76,8 @@ pub use maps::{
     MapBridgeSpec, MapDamSpec, MapFairnessReport, MapFloodBasinRect, MapResourceNode,
     MapResourceNodeKind, MapSpawnPreset, MapSpawnSlot, OFFICIAL_MAP_SCHEMA_VERSION,
     OfficialMapBuilder, OfficialMapData, OfficialMapError, OfficialMapId, PresetFairnessReport,
-    SpawnFairnessMetrics, apply_official_map_to_terrain, apply_official_map_to_world,
-    build_terrain_grid_for_official_map, build_world_for_official_map,
+    SpawnFairnessMetrics, apply_official_map_environment_to_world, apply_official_map_to_terrain,
+    apply_official_map_to_world, build_terrain_grid_for_official_map, build_world_for_official_map,
 };
 pub use math::fixed64::Fixed64;
 pub use math::lut_trig::{
@@ -103,6 +104,16 @@ pub use pathfinding::terrain_grid::{
 pub use pathfinding::tile_packed::{
     BridgeAxis, BridgeSpanRecord, CardinalDir, DamBreachState, NavDomain, PassabilityBits,
     TileCoord, TileCoverKind, TilePacked4B, TileResourceKind, TileSlopeKind,
+};
+pub use scenario::{
+    ALLOWED_HUD_CONTROL_IDS, MAX_SCENARIO_OBJECTIVES, MAX_SCENARIO_TRIGGERS, MAX_TRIGGER_ACTIONS,
+    MAX_TRIGGER_CONDITIONS, ScenarioActionKind, ScenarioActionSpec, ScenarioBridgeEventKind,
+    ScenarioBridgeInitialState, ScenarioCategory, ScenarioConditionKind, ScenarioConditionSpec,
+    ScenarioDefinition, ScenarioEntityKindFilter, ScenarioError, ScenarioObjectiveSpec,
+    ScenarioPlayerSpec, ScenarioRunner, ScenarioStartingStructure, ScenarioStartingUnit,
+    ScenarioTargetDomainKind, ScenarioTriggerSpec, ScenarioTunnelPair, apply_scenario_to_world,
+    boot_scenario_world, default_power_index_from_id, hud_control_hash_from_str,
+    is_allowed_hud_control_id,
 };
 pub use serialization::lz4_snapshot::{
     LZ4_SNAPSHOT_HEADER_BYTES, LZ4_SNAPSHOT_MAGIC, LZ4_SNAPSHOT_VERSION, Lz4SnapshotHeader,

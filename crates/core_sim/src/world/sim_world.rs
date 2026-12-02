@@ -20,6 +20,7 @@ use crate::data::faction_registry::{
 };
 use crate::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use crate::data::socket_tables::{OffsetCm3, SocketProfileKind, SocketTables};
+use crate::maps::OfficialMapData;
 use crate::math::lut_trig::atan2_cm;
 use crate::math::xoshiro256ss::Xoshiro256StarStar;
 use crate::pathfinding::chunked_hpa::{ChunkedHpaStar, resolve_destination_with_radial_fallback};
@@ -28,6 +29,10 @@ use crate::pathfinding::rvo_nonholonomic::{LocomotionMode, RvoAgentState, RvoLoc
 use crate::pathfinding::terrain_grid::{ELEVATION_STEP_CM, TILE_SIZE_CM, TerrainGrid};
 use crate::pathfinding::tile_packed::{
     BridgeSpanRecord, DamBreachState, NavDomain, PassabilityBits, TilePacked4B,
+};
+use crate::scenario::{
+    CompiledScenarioAction, ScenarioActionKind, ScenarioBridgeEventKind, ScenarioDefinition,
+    ScenarioError, ScenarioRunner, ScenarioTargetDomainKind,
 };
 use crate::serialization::lz4_snapshot::{
     LZ4_SNAPSHOT_HEADER_BYTES, SnapshotError, SnapshotReader, SnapshotWriter,
@@ -55,9 +60,9 @@ use crate::traits::trait_registry::{
 };
 use crate::world::economy_production::{
     EconomyProductionSystem, MAX_PLAYERS, MAX_SUB_COMMANDER_DISABLED_UNITS, MatchEndReason,
-    PowerGridTier, SUB_COMMANDER_CAT_AIR, SUB_COMMANDER_CAT_INFANTRY, SUB_COMMANDER_CAT_NAVAL,
-    SUB_COMMANDER_CAT_STRUCTURE, SUB_COMMANDER_CAT_SUPERWEAPON, SUB_COMMANDER_CAT_VEHICLES,
-    StructureRuntimeSpec, SubCommanderRuntimeProfile, UnitRuntimeSpec,
+    MatchOutcome, PowerGridTier, SUB_COMMANDER_CAT_AIR, SUB_COMMANDER_CAT_INFANTRY,
+    SUB_COMMANDER_CAT_NAVAL, SUB_COMMANDER_CAT_STRUCTURE, SUB_COMMANDER_CAT_SUPERWEAPON,
+    SUB_COMMANDER_CAT_VEHICLES, StructureRuntimeSpec, SubCommanderRuntimeProfile, UnitRuntimeSpec,
 };
 use crate::world::entity::{
     CloakMode, EntityKind, EntityState, EntityStatusFlags, NEUTRAL_OWNER_SLOT, NativeWeaponSlot,
@@ -116,6 +121,7 @@ pub struct SimWorld {
     pub audio_count_this_tick: u32,
     pub power_cooldown_ticks: [[u16; 6]; 8],
     pub scenario_hud: ScenarioHudState,
+    pub scenario: ScenarioRunner,
     pub ai: AiArena,
     ai_cmd_scratch: FixedAiCommandBuffer,
     airfield_proto_hashes: [u32; 8],
@@ -166,6 +172,7 @@ impl SimWorld {
             audio_count_this_tick: 0,
             power_cooldown_ticks: [[0_u16; 6]; 8],
             scenario_hud: ScenarioHudState::default(),
+            scenario: ScenarioRunner::new(),
             ai: AiArena::new(),
             ai_cmd_scratch: FixedAiCommandBuffer::new(),
             airfield_proto_hashes: [0_u32; 8],
@@ -945,6 +952,16 @@ impl SimWorld {
     }
 
     /// Force-refreshes `SensorGrid4Hz` and `PerPlayerGhostMap` immediately at current tick (useful right after scenario/test spawn).
+    /// Loads a validated `ScenarioDefinition` onto this world (`map` + `registry` must match).
+    pub fn load_scenario(
+        &mut self,
+        scenario: &ScenarioDefinition,
+        map: &OfficialMapData,
+        registry: &FactionRegistry,
+    ) -> Result<(), ScenarioError> {
+        crate::scenario::apply_scenario_to_world(self, scenario, map, registry)
+    }
+
     pub fn refresh_sensors_now(&mut self) {
         let ctxs = self.build_sensor_contexts();
         let (player_teams, player_active) = self.build_player_team_and_active_arrays();
@@ -2458,6 +2475,7 @@ impl SimWorld {
             pl += 1;
         }
         self.ai.write_to_snapshot(&mut w)?;
+        self.scenario.write_snapshot(&mut w)?;
         Ok(w.position())
     }
 
@@ -2508,6 +2526,258 @@ impl SimWorld {
                 }
             }
             slot += 1;
+        }
+    }
+
+    fn step_scenario_for_tick(&mut self) {
+        if !self.scenario.enabled {
+            return;
+        }
+        let produced_len = (self.economy.produced_units_this_tick_count as u32)
+            .min(crate::world::economy_production::MAX_PRODUCED_UNITS_PER_TICK);
+        let mut p_i: u32 = 0;
+        while p_i < produced_len {
+            let (slot, proto_hash) = self.economy.produced_units_this_tick[p_i as usize];
+            self.scenario.record_produced_unit(slot, proto_hash);
+            p_i += 1;
+        }
+        self.economy.produced_units_this_tick_count = 0;
+
+        self.scenario.tick_cooldowns();
+
+        let mut fired_indices = [0_u8; 32];
+        let mut fired_count: u32 = 0;
+        let trig_len = (self.scenario.trigger_count as u32).min(32);
+        let mut ti: u32 = 0;
+        while ti < trig_len {
+            if self.scenario.can_evaluate_trigger(ti)
+                && self.scenario.evaluate_trigger_conditions(
+                    &self.scenario.triggers[ti as usize],
+                    self.tick,
+                    &self.economy,
+                    &self.entities,
+                    &self.terrain,
+                )
+                && fired_count < 32
+            {
+                fired_indices[fired_count as usize] = ti as u8;
+                fired_count += 1;
+            }
+            ti += 1;
+        }
+
+        let mut fi: u32 = 0;
+        while fi < fired_count {
+            let idx = fired_indices[fi as usize] as u32;
+            let trig = self.scenario.triggers[idx as usize];
+            self.scenario
+                .mark_trigger_fired(idx, trig.once, trig.cooldown_ticks);
+            let act_len = (trig.action_count as u32).min(6);
+            let mut ai: u32 = 0;
+            while ai < act_len {
+                self.execute_scenario_action(trig.actions[ai as usize]);
+                ai += 1;
+            }
+            fi += 1;
+        }
+
+        self.scenario.sync_to_hud(&mut self.scenario_hud);
+    }
+
+    fn execute_scenario_action(&mut self, act: CompiledScenarioAction) {
+        match act.kind {
+            ScenarioActionKind::SpawnUnits => {
+                let hash = act.proto_or_obj_or_ctrl_hash;
+                if self.economy.find_structure_spec(hash).is_some() {
+                    if let Some(eid) =
+                        self.spawn_starting_structure(act.player_slot, hash, act.tile_x, act.tile_y)
+                        && let Some(e_mut) = self.entities.get_mut(eid)
+                    {
+                        e_mut.hull_yaw_cdeg = act.facing_cdeg;
+                        e_mut.turret_yaw_cdeg = act.facing_cdeg;
+                    }
+                } else if self.economy.find_unit_spec(hash).is_some() {
+                    let count = act.count.max(1);
+                    let spread = if act.spread_cm > 0 {
+                        act.spread_cm
+                    } else {
+                        TILE_SIZE_CM
+                    };
+                    let mut k: u8 = 0;
+                    while k < count {
+                        let ox = ((k % 3) as i32) * spread;
+                        let oy = ((k / 3) as i32) * spread;
+                        let px_cm = (act.tile_x as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2) + ox;
+                        let py_cm = (act.tile_y as i32) * TILE_SIZE_CM + (TILE_SIZE_CM / 2) + oy;
+                        if let Some(eid) = self.spawn_unit(
+                            act.player_slot,
+                            hash,
+                            px_cm,
+                            py_cm,
+                            crate::world::sparse_set::INVALID_ENTITY_ID,
+                        ) && let Some(e_mut) = self.entities.get_mut(eid)
+                        {
+                            e_mut.hull_yaw_cdeg = act.facing_cdeg;
+                            e_mut.turret_yaw_cdeg = act.facing_cdeg;
+                            if act.discontinuous_teleport {
+                                e_mut.status_flags |= EntityStatusFlags::DISCONTINUOUS_TELEPORT;
+                            }
+                        }
+                        k += 1;
+                    }
+                }
+            }
+            ScenarioActionKind::RevealZone => {
+                let slot = if (act.player_slot as u32) < MAX_PLAYERS {
+                    act.player_slot
+                } else {
+                    0
+                };
+                let team_id = self.economy.players[slot as usize].team_id;
+                let duration = if act.duration_ticks == 0 {
+                    6_000
+                } else {
+                    act.duration_ticks
+                };
+                self.traits.spawn_recon_sweep(
+                    slot,
+                    team_id,
+                    act.center_x_cm,
+                    act.center_y_cm,
+                    act.radius_cm,
+                    duration,
+                );
+                self.refresh_sensors_now();
+            }
+            ScenarioActionKind::PlayTacComCue => {
+                self.scenario.last_tac_com_cue_id = act.cue_id;
+                self.scenario.last_tac_com_cue_hash = act.proto_or_obj_or_ctrl_hash;
+                self.scenario.last_tac_com_cue_tick = self.tick;
+                self.push_audio(SimAudioEvent {
+                    cue_id: act.cue_id,
+                    bus_id: act.bus_id,
+                    priority: 255,
+                    x_cm: act.center_x_cm,
+                    y_cm: act.center_y_cm,
+                    source_entity_id: 0,
+                });
+            }
+            ScenarioActionKind::SetObjectiveState => {
+                self.scenario.set_objective_state(
+                    act.proto_or_obj_or_ctrl_hash,
+                    act.objective_state,
+                    act.progress_current_opt,
+                    act.progress_target_opt,
+                );
+            }
+            ScenarioActionKind::GrantGeneralPower => {
+                let slot = if (act.player_slot as u32) < MAX_PLAYERS {
+                    act.player_slot
+                } else {
+                    0
+                };
+                let p_idx = act.power_index.min(5);
+                self.economy.players[slot as usize].unlocked_powers_mask |= 1_u16 << p_idx;
+                if act.xp_bonus > 0 {
+                    self.economy.players[slot as usize].commander_xp_points = self.economy.players
+                        [slot as usize]
+                        .commander_xp_points
+                        .saturating_add(act.xp_bonus);
+                }
+                if act.reset_cooldown {
+                    self.power_cooldown_ticks[slot as usize][p_idx as usize] = 0;
+                }
+            }
+            ScenarioActionKind::HighlightHudControl => {
+                self.scenario.highlight_control_hash = act.proto_or_obj_or_ctrl_hash;
+            }
+            ScenarioActionKind::SetAiProfile => {
+                let slot = if (act.player_slot as u32) < MAX_PLAYERS {
+                    act.player_slot
+                } else {
+                    1
+                };
+                let ai_slot = &mut self.ai.slots[slot as usize];
+                ai_slot.config.difficulty = act.ai_difficulty;
+                ai_slot.config.personality = act.ai_personality;
+                match act.ai_enabled_override {
+                    1 => ai_slot.enabled = false,
+                    2 => ai_slot.enabled = true,
+                    _ => {}
+                }
+            }
+            ScenarioActionKind::TriggerDamOrBridgeEvent => match act.target_domain_kind {
+                ScenarioTargetDomainKind::Bridge => {
+                    let intact = matches!(act.bridge_event, ScenarioBridgeEventKind::RepairBridge);
+                    if self
+                        .terrain
+                        .set_bridge_intact(act.target_id, intact, self.tick)
+                    {
+                        self.flow_cache.clear_all_cached_fields();
+                        self.hpa.invalidate_all_chunks();
+                        self.refresh_sensors_now();
+                    }
+                }
+                ScenarioTargetDomainKind::Dam => {
+                    if self.terrain.breach_hydro_dam(act.target_id, self.tick) {
+                        self.flow_cache.clear_all_cached_fields();
+                        self.hpa.invalidate_all_chunks();
+                        self.refresh_sensors_now();
+                    }
+                }
+            },
+            ScenarioActionKind::EndMatch => {
+                let slot = if (act.player_slot as u32) < MAX_PLAYERS {
+                    act.player_slot
+                } else {
+                    0
+                };
+                self.scenario.match_ended_by_scenario = true;
+                self.economy.match_end_reason = act.match_end_reason;
+                let target_team = self.economy.players[slot as usize].team_id;
+                match act.match_outcome {
+                    MatchOutcome::Victory => {
+                        self.economy.winning_team_id = target_team;
+                        let mut k: u32 = 0;
+                        while k < MAX_PLAYERS {
+                            if self.economy.players[k as usize].active {
+                                self.economy.match_outcome_by_slot[k as usize] =
+                                    if self.economy.players[k as usize].team_id == target_team {
+                                        MatchOutcome::Victory
+                                    } else {
+                                        MatchOutcome::Defeat
+                                    };
+                            }
+                            k += 1;
+                        }
+                    }
+                    MatchOutcome::Defeat => {
+                        self.economy.winning_team_id = if target_team == 0 { 1 } else { 0 };
+                        let mut k: u32 = 0;
+                        while k < MAX_PLAYERS {
+                            if self.economy.players[k as usize].active {
+                                self.economy.match_outcome_by_slot[k as usize] =
+                                    if self.economy.players[k as usize].team_id == target_team {
+                                        MatchOutcome::Defeat
+                                    } else {
+                                        MatchOutcome::Victory
+                                    };
+                            }
+                            k += 1;
+                        }
+                    }
+                    other => {
+                        self.economy.winning_team_id = 0xFF;
+                        let mut k: u32 = 0;
+                        while k < MAX_PLAYERS {
+                            if self.economy.players[k as usize].active {
+                                self.economy.match_outcome_by_slot[k as usize] = other;
+                            }
+                            k += 1;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2717,7 +2987,10 @@ impl SimulationWorld for SimWorld {
         // 9. Reconcile destroyed entities, footprints, passenger evacuation (`Bit5`), and Victory/Defeat.
         self.cleanup_destroyed_entities();
 
-        // 10. Advance deterministic simulation tick.
+        // 10. Evaluate deterministic ScenarioRunner triggers & HUD state (0 heap allocations).
+        self.step_scenario_for_tick();
+
+        // 11. Advance deterministic simulation tick.
         self.tick = self.tick.wrapping_add(1);
     }
 
@@ -3402,6 +3675,7 @@ impl SimulationWorld for SimWorld {
             pl += 1;
         }
         self.ai.hash_into(&mut h.economy);
+        self.scenario.hash_into(&mut h.economy);
 
         self.ballistics.hash_into(&mut h.projectiles);
         self.airfields.hash_into(&mut h.projectiles);
@@ -3527,6 +3801,9 @@ impl SimulationWorld for SimWorld {
         if self.ai.read_from_snapshot(&mut r).is_err() {
             return false;
         }
+        if self.scenario.read_snapshot(&mut r).is_err() {
+            return false;
+        }
         let Ok(expected_world_hash) = r.read_u64_le() else {
             return false;
         };
@@ -3540,6 +3817,7 @@ impl SimulationWorld for SimWorld {
         self.audio_count_this_tick = 0;
         self.flow_cache.clear_all_cached_fields();
         self.hpa.invalidate_all_chunks();
+        self.scenario.sync_to_hud(&mut self.scenario_hud);
         self.compute_hashes().world == expected_world_hash
     }
 }

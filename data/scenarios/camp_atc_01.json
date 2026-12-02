@@ -1,0 +1,292 @@
+{
+  "schema_version": 1,
+  "scenario_id": "camp_atc_01",
+  "category": "campaign",
+  "sort_order": 1,
+  "title_key": "SCEN_CAMP_ATC_01_TITLE",
+  "briefing_key": "SCEN_CAMP_ATC_01_BRIEFING",
+  "faction_id": "atc",
+  "sub_commander_id": "atc_vance_air_drone",
+  "map_id": "official_metro_crossing",
+  "spawn_preset": "1v1",
+  "seed": 2001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [13800, 26400],
+  "initial_bridge_states": [
+    { "bridge_id": 0, "intact": false },
+    { "bridge_id": 1, "intact": true }
+  ],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "atc",
+      "sub_commander_id": "atc_vance_air_drone",
+      "starting_credits": 8500,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "atc_fusion_plant", "tile_x": 16, "tile_y": 28, "facing_cdeg": 9000 },
+        { "building_id": "atc_infantry_barracks", "tile_x": 28, "tile_y": 22, "facing_cdeg": 9000 },
+        { "building_id": "atc_war_factory", "tile_x": 28, "tile_y": 28, "facing_cdeg": 9000 },
+        { "building_id": "atc_tactical_airfield", "tile_x": 14, "tile_y": 34, "facing_cdeg": 9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_field_sapper", "tile_x": 45, "tile_y": 84, "count": 2, "facing_cdeg": 9000 },
+        { "unit_id": "atc_helion_beam_tank", "tile_x": 38, "tile_y": 78, "count": 3, "facing_cdeg": 9000 },
+        { "unit_id": "atc_talon_strike_jet", "tile_x": 16, "tile_y": 38, "count": 2, "facing_cdeg": 9000 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "vid",
+      "sub_commander_id": "vid_morozova_thermo_siege",
+      "starting_credits": 5500,
+      "is_ai": true,
+      "ai_difficulty": "Standard",
+      "ai_personality": "SiegeTurtle",
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "vid_cannon_casemate", "tile_x": 45, "tile_y": 112, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "vid_ursus_mbt", "tile_x": 48, "tile_y": 116, "count": 2, "facing_cdeg": -9000 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_repair_west_bridge",
+      "title_key": "SCEN_CAMP_ATC_01_OBJ_BRIDGE",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_secure_south_crossing",
+      "title_key": "SCEN_CAMP_ATC_01_OBJ_CROSS",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_optic_doctrine",
+      "title_key": "SCEN_CAMP_ATC_01_OBJ_DOCTRINE",
+      "is_bonus": true,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_destroy_vid_hq",
+      "title_key": "SCEN_CAMP_ATC_01_OBJ_HQ",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_atc01_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 5 }
+      ],
+      "actions": [
+        {
+          "kind": "RevealZone",
+          "player_slot": 0,
+          "center_x_cm": 14400,
+          "center_y_cm": 28800,
+          "radius_cm": 4200,
+          "duration_ticks": 6000
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_ATC_01_BRIDGE_DOWN",
+          "cue_id": 201,
+          "bus_id": 4,
+          "x_cm": 14400,
+          "y_cm": 28800
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_amv" }
+      ]
+    },
+    {
+      "id": "trig_atc01_bridge_repaired",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BridgeOrDamStateChanged",
+          "target_kind": "Bridge",
+          "target_id": 0,
+          "expected_state": "Intact"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_repair_west_bridge",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_secure_south_crossing",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 1
+        },
+        {
+          "kind": "GrantGeneralPower",
+          "player_slot": 0,
+          "general_power_id": "Precision_Glide_Strike",
+          "xp_bonus": 2,
+          "reset_cooldown": true
+        },
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 0,
+          "unit_id": "atc_vanguard_mbt",
+          "tile_x": 38,
+          "tile_y": 82,
+          "count": 2,
+          "spread_cm": 450,
+          "facing_cdeg": 9000
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_ATC_01_BRIDGE_SECURED",
+          "cue_id": 202,
+          "bus_id": 4,
+          "x_cm": 14400,
+          "y_cm": 28800
+        }
+      ]
+    },
+    {
+      "id": "trig_atc01_south_crossing",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "AreaEntered",
+          "player_slot": 0,
+          "center_x_cm": 14400,
+          "center_y_cm": 33600,
+          "radius_cm": 3600,
+          "min_count": 2
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_secure_south_crossing",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetAiProfile",
+          "player_slot": 1,
+          "ai_difficulty": "Veteran",
+          "ai_personality": "Balanced",
+          "enabled": true
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_ATC_01_PUSH_SOUTH",
+          "cue_id": 203,
+          "bus_id": 4,
+          "x_cm": 14400,
+          "y_cm": 33600
+        }
+      ]
+    },
+    {
+      "id": "trig_atc01_doctrine_bonus",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "DoctrineResearched",
+          "player_slot": 0,
+          "doctrine_id": "Optic_Overdrive"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_optic_doctrine",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_ATC_01_OPTIC_ONLINE",
+          "cue_id": 204,
+          "bus_id": 4,
+          "x_cm": 6600,
+          "y_cm": 6600
+        }
+      ]
+    },
+    {
+      "id": "trig_atc01_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "vid_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_destroy_vid_hq",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_atc01_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

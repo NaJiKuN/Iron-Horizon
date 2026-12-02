@@ -97,6 +97,26 @@ func boot_full_roster_showcase(
 	)
 	return _bind_post_boot(w, h, spawn_cm)
 
+func boot_scenario(scenario_id_or_path: String) -> bool:
+	if sim_bridge == null:
+		return false
+	var ok: bool = bool(sim_bridge.call("boot_scenario", scenario_id_or_path))
+	if not ok:
+		return false
+	var w: int = int(sim_bridge.call("map_width"))
+	var h: int = int(sim_bridge.call("map_height"))
+	var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+	var loaded_id := str(meta.get("map_id", ""))
+	for i in range(MAP_CYCLE_ENTRIES.size()):
+		if str(MAP_CYCLE_ENTRIES[i]["id"]) == loaded_id:
+			current_map_cycle_index = i
+			break
+	var spawn_cm := Vector2i(
+		int(meta.get("first_spawn_x_cm", 4200)),
+		int(meta.get("first_spawn_y_cm", 4800))
+	)
+	return _bind_post_boot(w, h, spawn_cm)
+
 func cycle_next_map() -> bool:
 	var next_idx := (current_map_cycle_index + 1) % MAP_CYCLE_ENTRIES.size()
 	var entry: Dictionary = MAP_CYCLE_ENTRIES[next_idx]

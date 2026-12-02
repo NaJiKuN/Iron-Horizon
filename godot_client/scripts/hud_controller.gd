@@ -18,6 +18,7 @@ const LABELS_EN: Dictionary = {
 	"power": "POWER",
 	"cap": "CAP",
 	"xp": "XP",
+	"missions": "MSN",
 	"map": "MAP",
 	"drawer_open": "CMD",
 	"drawer_close": "HIDE",
@@ -55,6 +56,7 @@ const LABELS_AR: Dictionary = {
 	"power": "طاقة",
 	"cap": "وحدات",
 	"xp": "خبرة",
+	"missions": "مهمات",
 	"map": "خريطة",
 	"drawer_open": "أوامر",
 	"drawer_close": "إخفاء",
@@ -85,6 +87,42 @@ const LABELS_AR: Dictionary = {
 	"victory": "انتصار",
 	"defeat": "هزيمة",
 	"draw": "تعادل",
+}
+
+const FACTION_PROTO_MAP: Dictionary = {
+	"atc": {
+		"hq": "atc_command_hq",
+		"mcr": "atc_command_mcr",
+		"pwr": "atc_fusion_plant",
+		"ref": "atc_supply_refinery",
+		"bks": "atc_infantry_barracks",
+		"fac": "atc_war_factory",
+		"tur": "atc_laser_ciws_turret",
+		"inf": "atc_sentinel_squad",
+		"mbt": "atc_vanguard_mbt",
+	},
+	"vid": {
+		"hq": "vid_command_hq",
+		"mcr": "vid_command_mcr",
+		"pwr": "vid_reactor_core",
+		"ref": "vid_supply_refinery",
+		"bks": "vid_infantry_barracks",
+		"fac": "vid_war_factory",
+		"tur": "vid_autocannon_bunker",
+		"inf": "vid_shock_guards",
+		"mbt": "vid_ursus_mbt",
+	},
+	"hfs": {
+		"hq": "hfs_command_hq",
+		"mcr": "hfs_command_mcr",
+		"pwr": "hfs_modular_generator",
+		"ref": "hfs_supply_refinery",
+		"bks": "hfs_infantry_barracks",
+		"fac": "hfs_war_factory",
+		"tur": "hfs_ciws_flak_turret",
+		"inf": "hfs_raider_cell",
+		"mbt": "hfs_hyena_salvage_tank",
+	},
 }
 
 var sim_bridge: Node = null
@@ -137,6 +175,7 @@ var _lbl_xp: Label = null
 var _lbl_sw: Label = null
 var _lbl_fps: Label = null
 var _lbl_banner: Label = null
+var _btn_missions: Button = null
 var _btn_map: Button = null
 var _btn_compass: Button = null
 var _btn_lang: Button = null
@@ -145,6 +184,8 @@ var _btn_drawer_toggle: Button = null
 var _btn_lasso: Button = null
 var _btn_form: Button = null
 var _btn_deselect: Button = null
+var _controls_by_id: Dictionary = {}
+var _scenario_overlay: IronHorizonScenarioHudOverlay = null
 var _lbl_selected: Label = null
 var _lbl_queues: Label = null
 var _lbl_pings: Label = null
@@ -214,6 +255,8 @@ func bind_systems(
 			camera_controller.snap_quarter_turn_changed.connect(_on_camera_snap_changed)
 
 	_apply_language_and_handedness()
+	if _scenario_overlay != null:
+		_scenario_overlay.bind_owner(self, sim_bridge)
 	_refresh_telemetry_and_ui(true)
 
 func _process(delta: float) -> void:
@@ -224,6 +267,9 @@ func _process(delta: float) -> void:
 
 	if sim_bridge == null:
 		return
+
+	if _scenario_overlay != null:
+		_scenario_overlay.update_from_bridge(delta)
 
 	_minimap_upload_accum_sec += delta
 	var cur_tick: int = int(sim_bridge.call("current_tick"))
@@ -391,7 +437,38 @@ func measure_hud_coverage_ratio() -> float:
 		if panel != null and panel.visible:
 			var r: Rect2 = panel.get_global_rect()
 			covered += maxf(0.0, r.size.x * r.size.y)
+	if _scenario_overlay != null:
+		for sr in _scenario_overlay.get_gameplay_panel_rects():
+			covered += maxf(0.0, sr.size.x * sr.size.y)
 	return covered / vp_area
+
+func open_mission_select() -> void:
+	if _scenario_overlay != null:
+		_scenario_overlay.open_mission_select()
+
+func close_mission_select() -> void:
+	if _scenario_overlay != null:
+		_scenario_overlay.close_mission_select()
+
+func get_scenario_overlay() -> IronHorizonScenarioHudOverlay:
+	return _scenario_overlay
+
+func get_hud_control_for_highlight(control_id: String) -> Control:
+	if _controls_by_id.has(control_id):
+		return _controls_by_id[control_id] as Control
+	return null
+
+func _active_faction_code() -> String:
+	if sim_bridge != null and sim_bridge.has_method("active_player_faction"):
+		var f := str(sim_bridge.call("active_player_faction"))
+		if FACTION_PROTO_MAP.has(f):
+			return f
+	return "atc"
+
+func _resolve_faction_proto(role: String) -> String:
+	var fc := _active_faction_code()
+	var table: Dictionary = FACTION_PROTO_MAP.get(fc, FACTION_PROTO_MAP["atc"])
+	return str(table.get(role, ""))
 
 func get_p95_frame_ms() -> float:
 	return p95_frame_ms
@@ -489,6 +566,9 @@ func _build_hud_tree() -> void:
 	_top_row.add_child(spacer)
 	_top_row.add_child(_lbl_fps)
 
+	_btn_missions = _make_touch_button("MSN", func():
+		open_mission_select()
+	)
 	_btn_map = _make_touch_button("MAP:SLICE", func():
 		var p := get_parent()
 		if p != null and p.has_method("cycle_next_map"):
@@ -507,7 +587,7 @@ func _build_hud_tree() -> void:
 	_btn_drawer_toggle = _make_touch_button("HIDE", func():
 		set_drawer_expanded(!drawer_expanded)
 	)
-	for b in [_btn_map, _btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
+	for b in [_btn_missions, _btn_map, _btn_compass, _btn_lang, _btn_hand, _btn_drawer_toggle]:
 		_top_row.add_child(b)
 		_top_buttons.append(b)
 
@@ -632,67 +712,72 @@ func _build_hud_tree() -> void:
 
 	_add_drawer_cmd_button("build_pwr", "PWR", func():
 		if touch_fsm != null:
-			touch_fsm.enter_build_placement("atc_fusion_plant", Vector2i(2, 2))
-	)
+			touch_fsm.enter_build_placement(_resolve_faction_proto("pwr"), Vector2i(2, 2))
+	, "btn_pwr")
 	_add_drawer_cmd_button("build_ref", "REF", func():
 		if touch_fsm != null:
-			touch_fsm.enter_build_placement("atc_supply_refinery", Vector2i(3, 3))
-	)
+			touch_fsm.enter_build_placement(_resolve_faction_proto("ref"), Vector2i(3, 3))
+	, "btn_ref")
 	_add_drawer_cmd_button("build_bks", "BKS", func():
 		if touch_fsm != null:
-			touch_fsm.enter_build_placement("atc_infantry_barracks", Vector2i(2, 2))
-	)
+			touch_fsm.enter_build_placement(_resolve_faction_proto("bks"), Vector2i(2, 2))
+	, "btn_bks")
 	_add_drawer_cmd_button("build_fac", "FAC", func():
 		if touch_fsm != null:
-			touch_fsm.enter_build_placement("atc_war_factory", Vector2i(3, 3))
-	)
+			touch_fsm.enter_build_placement(_resolve_faction_proto("fac"), Vector2i(3, 3))
+	, "btn_fac")
 	_add_drawer_cmd_button("build_tur", "TUR", func():
 		if touch_fsm != null:
-			touch_fsm.enter_build_placement("atc_laser_ciws_turret", Vector2i(1, 1))
-	)
+			touch_fsm.enter_build_placement(_resolve_faction_proto("tur"), Vector2i(1, 1))
+	, "btn_tur")
 	_add_drawer_cmd_button("ping", "PING", func():
 		if sim_bridge != null and camera_controller != null:
 			var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
 			var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
 			sim_bridge.call("submit_command", local_player_slot, 25, 0, 0, 0, fx, fy, 0, 0, PackedInt32Array())
-	)
+	, "btn_ping")
 	_add_drawer_cmd_button("train_inf", "INF", func():
-		_enqueue_from_owned_producer("atc_infantry_barracks", "atc_sentinel_squad")
-	)
+		_enqueue_from_owned_producer(_resolve_faction_proto("bks"), _resolve_faction_proto("inf"))
+	, "btn_inf")
 	_add_drawer_cmd_button("train_tank", "MBT", func():
-		_enqueue_from_owned_producer("atc_war_factory", "atc_vanguard_mbt")
-	)
+		_enqueue_from_owned_producer(_resolve_faction_proto("fac"), _resolve_faction_proto("mbt"))
+	, "btn_mbt")
 	_add_drawer_cmd_button("pause_q", "PAUSE", func():
 		if sim_bridge == null:
 			return
-		var bks_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_infantry_barracks")
-		var wf_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
+		var bks_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
+		var wf_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
 		var prod_id := bks_id if bks_id > 0 else wf_id
 		if prod_id > 0:
 			sim_bridge.call("submit_command", local_player_slot, 28, 0, prod_id, 0, 0, 0, 0, 0, PackedInt32Array())
-	)
+	, "btn_pause")
 	_add_drawer_cmd_button("rally", "RALLY", func():
 		if sim_bridge != null and camera_controller != null:
-			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_war_factory")
+			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
 			if prod_id <= 0:
-				prod_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_infantry_barracks")
+				prod_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
 			if prod_id > 0:
 				var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
 				var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
 				sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, fx, fy, 0, 0, PackedInt32Array())
-	)
+	, "btn_rally")
 	_add_drawer_cmd_button("mcr", "MCR", func():
 		if sim_bridge != null:
-			var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_command_mcr")
+			var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("mcr"))
 			if mcr_id <= 0:
-				mcr_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, "atc_command_hq")
+				mcr_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("hq"))
 			if mcr_id > 0:
 				sim_bridge.call("submit_command", local_player_slot, 15, 0, mcr_id, 0, 0, 0, 0, 0, PackedInt32Array([mcr_id]))
-	)
+	, "btn_mcr")
 	_add_drawer_cmd_button("atk_move", "A-MV", func():
 		if touch_fsm != null:
 			touch_fsm.toggle_attack_move_armed()
-	)
+	, "btn_amv")
+
+	_controls_by_id["pill_lasso"] = _btn_lasso
+	_controls_by_id["pill_form"] = _btn_form
+	_controls_by_id["pill_clear"] = _btn_deselect
+	_controls_by_id["minimap"] = _minimap_panel
 
 	# 6. 6-Slice Radial Wheel & Lasso Overlays
 	_radial_overlay = _RadialAndLassoOverlay.new()
@@ -700,6 +785,11 @@ func _build_hud_tree() -> void:
 	_radial_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_radial_overlay.hud_owner = self
 	_root_ctrl.add_child(_radial_overlay)
+
+	# 7. M08 Scenario Objectives, Highlight Ring, TAC-COM Banner & Mission Select Modal
+	_scenario_overlay = IronHorizonScenarioHudOverlay.new()
+	_scenario_overlay.name = "ScenarioHudOverlay"
+	_root_ctrl.add_child(_scenario_overlay)
 
 func _on_viewport_size_changed() -> void:
 	_apply_language_and_handedness()
@@ -780,7 +870,8 @@ func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r:
 		ui_s = 1.55
 	ui_s = clampf(ui_s, 1.0, 1.82)
 
-	# Keep combined visible HUD + alert banner coverage strictly <= 0.255 (well under <= 0.28 cap).
+	# Keep combined visible HUD + alert banner (+ scenario tracker/taccom when active) <= 0.255 (well under <= 0.28 cap).
+	var scen_active := sim_bridge != null and bool(sim_bridge.call("is_scenario_active"))
 	var vp_area := maxf(1.0, vp_sz.x * vp_sz.y)
 	var top_w := maxf(100.0, vp_sz.x - inset_l - inset_r)
 	for _attempt in range(6):
@@ -798,7 +889,12 @@ func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r:
 		var est_drw_w := roundf(400.0 * lerpf(1.0, ui_s, 0.78))
 		var est_drw_h := roundf(216.0 * lerpf(1.0, ui_s, 0.68))
 		var est_banner := (0.36 * vp_sz.x) * roundf(38.0 * lerpf(1.0, ui_s, 0.52))
-		var est_ratio := (top_w * est_top_h + est_mm * est_mm + est_pill_w * est_pill_h + est_drw_w * est_drw_h + est_banner) / vp_area
+		var est_scen := 0.0
+		if scen_active:
+			var est_obj_area := roundf(218.0 * lerpf(1.0, ui_s, 0.45)) * roundf(76.0 * lerpf(1.0, ui_s, 0.40))
+			var est_tac_area := (0.30 * vp_sz.x) * roundf(32.0 * lerpf(1.0, ui_s, 0.40))
+			est_scen = est_obj_area + est_tac_area
+		var est_ratio := (top_w * est_top_h + est_mm * est_mm + est_pill_w * est_pill_h + est_drw_w * est_drw_h + est_banner + est_scen) / vp_area
 		if est_ratio <= 0.255 or ui_s <= 1.01:
 			break
 		ui_s = maxf(1.0, ui_s * 0.90)
@@ -893,6 +989,8 @@ func _apply_language_and_handedness() -> void:
 	_btn_hand.text = "LH" if is_left_handed else "RH"
 	var tr: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
 	_btn_drawer_toggle.text = tr["drawer_close"] if drawer_expanded else tr["drawer_open"]
+	if _btn_missions != null:
+		_btn_missions.text = tr["missions"]
 	if _btn_map != null:
 		_btn_map.text = "%s:%s" % [tr["map"], _resolve_current_map_badge()]
 	if _btn_lasso != null:
@@ -1011,6 +1109,8 @@ func _apply_language_and_handedness() -> void:
 
 	if _minimap_frustum_overlay != null:
 		_minimap_frustum_overlay.queue_redraw()
+	if _scenario_overlay != null:
+		_scenario_overlay.sync_layout_metrics(is_arabic_rtl, is_left_handed, ui_s, _safe_insets_canvas, top_bar_h)
 
 func _enqueue_from_owned_producer(producer_proto: String, unit_proto: String) -> void:
 	if sim_bridge == null:
@@ -1089,13 +1189,15 @@ func _resolve_current_map_badge() -> String:
 			return "مضيق" if is_arabic_rtl else "STRAIT"
 	return "شريحة" if is_arabic_rtl else "SLICE"
 
-func _add_drawer_cmd_button(label_key: String, label_text: String, on_pressed: Callable) -> void:
+func _add_drawer_cmd_button(label_key: String, label_text: String, on_pressed: Callable, control_id: String = "") -> void:
 	var c_btn := _make_touch_button(label_text, on_pressed)
 	c_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	c_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_cmd_grid.add_child(c_btn)
 	_drawer_buttons.append(c_btn)
 	_drawer_btn_keys.append(label_key)
+	if not control_id.is_empty():
+		_controls_by_id[control_id] = c_btn
 
 static func _make_status_label(text: String, col: Color) -> Label:
 	var lbl := Label.new()

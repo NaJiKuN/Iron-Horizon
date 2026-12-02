@@ -578,8 +578,11 @@ impl MultiMeshPoolManager {
 
     pub fn teardown(&mut self) {
         for b in &mut self.buckets {
-            if let Some(mut node) = b.instance_node.take() {
-                node.queue_free();
+            if let Some(node) = b.instance_node.take() {
+                if let Some(mut parent) = node.get_parent() {
+                    parent.remove_child(&node);
+                }
+                node.free();
             }
             b.multimesh = None;
             b.loaded_in_vram = false;

@@ -1,0 +1,532 @@
+{
+  "schema_version": 1,
+  "scenario_id": "tutorial_00",
+  "category": "tutorial",
+  "sort_order": 1,
+  "title_key": "SCEN_TUTORIAL_00_TITLE",
+  "briefing_key": "SCEN_TUTORIAL_00_BRIEFING",
+  "faction_id": "atc",
+  "map_id": "official_scorched_wadi",
+  "spawn_preset": "1v1",
+  "seed": 1001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [4500, 4500],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "atc",
+      "starting_credits": 9000,
+      "is_ai": false,
+      "spawn_hq": false,
+      "locked_prototypes": [
+        "atc_orbital_uplink",
+        "atc_solaris_orbital_lance",
+        "atc_naval_shipyard"
+      ],
+      "starting_units": [
+        {
+          "unit_id": "atc_command_mcr",
+          "tile_x": 14,
+          "tile_y": 14,
+          "count": 1,
+          "facing_cdeg": 9000
+        }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "hfs",
+      "starting_credits": 0,
+      "is_ai": false,
+      "spawn_hq": false,
+      "starting_structures": [
+        {
+          "building_id": "hfs_atgm_pillbox",
+          "tile_x": 42,
+          "tile_y": 42,
+          "facing_cdeg": -9000
+        }
+      ],
+      "starting_units": [
+        {
+          "unit_id": "hfs_raider_cell",
+          "tile_x": 40,
+          "tile_y": 40,
+          "count": 2,
+          "facing_cdeg": -9000
+        }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_deploy_mcr",
+      "title_key": "SCEN_TUT_00_OBJ_DEPLOY_MCR",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_build_power",
+      "title_key": "SCEN_TUT_00_OBJ_BUILD_POWER",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_build_refinery",
+      "title_key": "SCEN_TUT_00_OBJ_BUILD_REFINERY",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_train_infantry",
+      "title_key": "SCEN_TUT_00_OBJ_TRAIN_INFANTRY",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 2
+    },
+    {
+      "id": "obj_train_vanguards",
+      "title_key": "SCEN_TUT_00_OBJ_TRAIN_VANGUARDS",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 2
+    },
+    {
+      "id": "obj_stage_assault",
+      "title_key": "SCEN_TUT_00_OBJ_STAGE_ASSAULT",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_destroy_outpost",
+      "title_key": "SCEN_TUT_00_OBJ_DESTROY_OUTPOST",
+      "is_bonus": false,
+      "initial_state": "Hidden",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_tut_welcome",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 1 }
+      ],
+      "actions": [
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_DEPLOY_MCR",
+          "cue_id": 101,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_mcr" }
+      ]
+    },
+    {
+      "id": "trig_tut_mcr_deployed",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "prototype_id": "atc_command_hq",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_deploy_mcr",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_build_power",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_build_refinery",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 1
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_pwr" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_BUILD_POWER",
+          "cue_id": 102,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_power_built",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "prototype_id": "atc_fusion_plant",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_build_power",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_ref" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_BUILD_REFINERY",
+          "cue_id": 103,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_refinery_built",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "prototype_id": "atc_supply_refinery",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_build_refinery",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_train_infantry",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 2
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_bks" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_BUILD_BARRACKS",
+          "cue_id": 104,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_barracks_built",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "prototype_id": "atc_infantry_barracks",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        { "kind": "HighlightHudControl", "control_id": "btn_inf" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_TRAIN_INFANTRY",
+          "cue_id": 105,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_infantry_trained",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "UnitTypeProduced",
+          "player_slot": 0,
+          "unit_id": "atc_sentinel_squad",
+          "count": 2
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_train_infantry",
+          "state": "Completed",
+          "progress_current": 2,
+          "progress_target": 2
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_train_vanguards",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 2
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_fac" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_BUILD_FACTORY",
+          "cue_id": 106,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_factory_built",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "EntityCountAtLeast",
+          "player_slot": 0,
+          "prototype_id": "atc_war_factory",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        { "kind": "HighlightHudControl", "control_id": "btn_mbt" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_TRAIN_VANGUARDS",
+          "cue_id": 107,
+          "bus_id": 4,
+          "x_cm": 4500,
+          "y_cm": 4500
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_vanguards_trained",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "UnitTypeProduced",
+          "player_slot": 0,
+          "unit_id": "atc_vanguard_mbt",
+          "count": 2
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_train_vanguards",
+          "state": "Completed",
+          "progress_current": 2,
+          "progress_target": 2
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_stage_assault",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 1
+        },
+        { "kind": "HighlightHudControl", "control_id": "pill_form" },
+        {
+          "kind": "RevealZone",
+          "player_slot": 0,
+          "center_x_cm": 12750,
+          "center_y_cm": 12750,
+          "radius_cm": 3600,
+          "duration_ticks": 6000
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_DRAW_FORMATION",
+          "cue_id": 108,
+          "bus_id": 4,
+          "x_cm": 9000,
+          "y_cm": 9000
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_stage_entered",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "AreaEntered",
+          "player_slot": 0,
+          "center_x_cm": 8400,
+          "center_y_cm": 8400,
+          "radius_cm": 2100,
+          "min_count": 2
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_stage_assault",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_destroy_outpost",
+          "state": "Active",
+          "progress_current": 0,
+          "progress_target": 1
+        },
+        { "kind": "HighlightHudControl", "control_id": "btn_amv" },
+        {
+          "kind": "GrantGeneralPower",
+          "player_slot": 0,
+          "general_power_id": "Tactical_Recon_Sweep",
+          "xp_bonus": 2,
+          "reset_cooldown": true
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_ATTACK_MOVE",
+          "cue_id": 109,
+          "bus_id": 4,
+          "x_cm": 12750,
+          "y_cm": 12750
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_radial_hint",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "AreaEntered",
+          "player_slot": 0,
+          "center_x_cm": 10800,
+          "center_y_cm": 10800,
+          "radius_cm": 2100,
+          "min_count": 1
+        }
+      ],
+      "actions": [
+        { "kind": "HighlightHudControl", "control_id": "radial_wheel" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_RADIAL_POWER",
+          "cue_id": 110,
+          "bus_id": 4,
+          "x_cm": 12750,
+          "y_cm": 12750
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_outpost_destroyed",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "hfs_atgm_pillbox"
+        },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 1,
+          "entity_kind": "Any",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_destroy_outpost",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        { "kind": "HighlightHudControl", "control_id": "none" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_TUT_00_VICTORY",
+          "cue_id": 111,
+          "bus_id": 4,
+          "x_cm": 12750,
+          "y_cm": 12750
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_tut_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 120 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "unit_id": "atc_command_mcr",
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}

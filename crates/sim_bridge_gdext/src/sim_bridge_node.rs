@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 
 use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::{
-    AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers, AltitudeBand, BalanceMatrix,
-    CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch, FactionRegistry,
-    INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapBuilder, OfficialMapData,
-    OfficialMapId, ProductionCategory, RenderEntityPacked, RenderFrameArena, SimWorld,
-    SimulationWorld, SocketTables, SplitSubHashes, TILE_SIZE_CM, TilePacked4B,
-    apply_official_map_to_world, prototype_hash_id_from_str,
+    ALLOWED_HUD_CONTROL_IDS, AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers,
+    AltitudeBand, BalanceMatrix, CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch,
+    FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain, OfficialMapBuilder,
+    OfficialMapData, OfficialMapId, ProductionCategory, RenderEntityPacked, RenderFrameArena,
+    ScenarioActionKind, ScenarioDefinition, SimWorld, SimulationWorld, SocketTables,
+    SplitSubHashes, TILE_SIZE_CM, TilePacked4B, apply_official_map_to_world,
+    hud_control_hash_from_str, prototype_hash_id_from_str,
 };
 #[cfg(not(test))]
 use godot::classes::file_access::ModeFlags;
@@ -42,6 +43,103 @@ const HFS_FACTION_JSON: &str = include_str!("../../../data/factions/hfs.json");
 const NEUTRAL_SUB_JSON: &str = include_str!("../../../data/neutral_and_sub_entities.json");
 const GENERAL_POWERS_JSON: &str = include_str!("../../../data/general_powers.json");
 const ASSET_MANIFEST_JSON: &str = include_str!("../../../data/asset_manifest.json");
+
+const BUILTIN_SCENARIO_JSONS: &[(&str, &str)] = &[
+    (
+        "tutorial_00",
+        include_str!("../../../data/scenarios/tutorial_00.json"),
+    ),
+    (
+        "camp_atc_01",
+        include_str!("../../../data/scenarios/camp_atc_01.json"),
+    ),
+    (
+        "camp_vid_01",
+        include_str!("../../../data/scenarios/camp_vid_01.json"),
+    ),
+    (
+        "camp_hfs_01",
+        include_str!("../../../data/scenarios/camp_hfs_01.json"),
+    ),
+    (
+        "chal_air_bastion",
+        include_str!("../../../data/scenarios/chal_air_bastion.json"),
+    ),
+    (
+        "chal_iron_juggernaut",
+        include_str!("../../../data/scenarios/chal_iron_juggernaut.json"),
+    ),
+    (
+        "chal_swarm_frontier",
+        include_str!("../../../data/scenarios/chal_swarm_frontier.json"),
+    ),
+];
+
+#[derive(Clone, Debug)]
+pub struct ActiveScenarioObjectiveMeta {
+    pub objective_hash_id: u32,
+    pub objective_id: String,
+    pub title_key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveScenarioMetadata {
+    pub scenario_id: String,
+    pub category: String,
+    pub title_key: String,
+    pub briefing_key: String,
+    pub map_id: String,
+    pub player_faction: String,
+    pub objectives_by_hash: BTreeMap<u32, ActiveScenarioObjectiveMeta>,
+    pub tac_com_cues_by_hash: BTreeMap<u32, String>,
+    pub control_ids_by_hash: BTreeMap<u32, String>,
+}
+
+impl ActiveScenarioMetadata {
+    fn from_definition(def: &ScenarioDefinition) -> Self {
+        let mut objectives_by_hash = BTreeMap::new();
+        for obj in &def.objectives {
+            let h = prototype_hash_id_from_str(&obj.id);
+            objectives_by_hash.insert(
+                h,
+                ActiveScenarioObjectiveMeta {
+                    objective_hash_id: h,
+                    objective_id: obj.id.clone(),
+                    title_key: obj.title_key.clone(),
+                },
+            );
+        }
+        let mut tac_com_cues_by_hash = BTreeMap::new();
+        for trig in &def.triggers {
+            for act in &trig.actions {
+                if act.kind == ScenarioActionKind::PlayTacComCue
+                    && let Some(ref cue_key) = act.cue_key
+                {
+                    tac_com_cues_by_hash
+                        .insert(prototype_hash_id_from_str(cue_key), cue_key.clone());
+                }
+            }
+        }
+        let mut control_ids_by_hash = BTreeMap::new();
+        for &cid in ALLOWED_HUD_CONTROL_IDS {
+            let h = hud_control_hash_from_str(cid);
+            if h != 0 {
+                control_ids_by_hash.insert(h, String::from(cid));
+            }
+        }
+        Self {
+            scenario_id: def.scenario_id.clone(),
+            category: String::from(def.category.as_str()),
+            title_key: def.title_key.clone(),
+            briefing_key: def.briefing_key.clone(),
+            map_id: def.map_id.clone(),
+            player_faction: def.faction_id.clone(),
+            objectives_by_hash,
+            tac_com_cues_by_hash,
+            control_ids_by_hash,
+        }
+    }
+}
 
 pub const SIM_TICK_DT_SEC: f64 = 0.05; // 20 Hz deterministic tick
 pub const MAX_CATCH_UP_TICKS_PER_FRAME: u32 = 3;
@@ -129,6 +227,7 @@ pub struct IronHorizonSimBridge {
     pub(crate) loaded_player_count: u8,
     pub(crate) loaded_has_navigable_water: bool,
     pub(crate) loaded_first_spawn_cm: (i32, i32),
+    pub(crate) active_scenario_meta: Option<ActiveScenarioMetadata>,
 }
 
 #[godot_api]
@@ -169,6 +268,7 @@ impl INode for IronHorizonSimBridge {
             loaded_player_count: 2,
             loaded_has_navigable_water: false,
             loaded_first_spawn_cm: (4_200, 4_800),
+            active_scenario_meta: None,
         }
     }
 
@@ -308,6 +408,204 @@ impl IronHorizonSimBridge {
             return false;
         };
         self.boot_official_map_data(map, &preset_name.to_string(), seed as u64, ai_enabled)
+    }
+
+    /// Returns metadata for all `7` canonical M08 scenarios (100% Android APK compatible via `include_str!`).
+    #[func]
+    pub fn list_scenarios_metadata(&self) -> VarArray {
+        let mut out = VarArray::new();
+        for (slug, raw_json) in BUILTIN_SCENARIO_JSONS {
+            let Ok(def) = ScenarioDefinition::from_json_str(raw_json) else {
+                continue;
+            };
+            let mut d = VarDictionary::new();
+            let sid = GString::from(def.scenario_id.as_str());
+            let cat = GString::from(def.category.as_str());
+            let title = GString::from(def.title_key.as_str());
+            let briefing = GString::from(def.briefing_key.as_str());
+            let map_id = GString::from(def.map_id.as_str());
+            let faction = GString::from(def.faction_id.as_str());
+            let sub_cmdr = GString::from(def.sub_commander_id.as_deref().unwrap_or(""));
+            let slug_gs = GString::from(*slug);
+            d.set("scenario_id", &sid);
+            d.set("slug", &slug_gs);
+            d.set("category", &cat);
+            d.set("sort_order", def.sort_order as i32);
+            d.set("title_key", &title);
+            d.set("briefing_key", &briefing);
+            d.set("map_id", &map_id);
+            d.set("player_faction", &faction);
+            d.set("sub_commander_id", &sub_cmdr);
+            d.set("objective_count", def.objectives.len() as i32);
+            out.push(&d.to_variant());
+        }
+        out
+    }
+
+    /// Boots any of the `7` M08 scenarios (or a `res://` / host scenario JSON path) deterministically.
+    /// Supports Godot `FileAccess::open` (`res://`/`user://`), host `std::fs`, and built-in `include_str!` fallback.
+    #[func]
+    pub fn boot_scenario(&mut self, scenario_id_or_path: GString) -> bool {
+        let raw = scenario_id_or_path.to_string();
+        let Some(def) = Self::resolve_scenario_definition(&raw) else {
+            return false;
+        };
+        let Ok(built) = Self::build_scenario_world_and_meta(&def) else {
+            return false;
+        };
+        let meta = ActiveScenarioMetadata::from_definition(&def);
+        self.loaded_first_spawn_cm = built.first_spawn_cm;
+        self.finalize_world_boot_with_plan(
+            built.world,
+            built.registry,
+            built.manifest,
+            built.player_count,
+            built.has_navigable_water,
+            built.map_id,
+            built.map_hash_sha256,
+            built.preset_id,
+            built.atlas_plan,
+        );
+        self.active_scenario_meta = Some(meta);
+        true
+    }
+
+    #[func]
+    pub fn is_scenario_active(&self) -> bool {
+        self.curr_frame.scenario_hud.active_scenario_hash != 0
+            && self.active_scenario_meta.is_some()
+    }
+
+    #[func]
+    pub fn active_scenario_id(&self) -> GString {
+        let s = self
+            .active_scenario_meta
+            .as_ref()
+            .map(|m| m.scenario_id.as_str())
+            .unwrap_or("");
+        GString::from(s)
+    }
+
+    #[func]
+    pub fn active_player_faction(&self) -> GString {
+        let f = self
+            .active_scenario_meta
+            .as_ref()
+            .map(|m| m.player_faction.as_str())
+            .unwrap_or("atc");
+        GString::from(f)
+    }
+
+    /// Reads `curr_frame.scenario_hud`, `curr_frame.hud.match_outcome`, and resolved objective/TacCom
+    /// string keys with zero per-unit GDScript loops.
+    #[func]
+    pub fn get_scenario_hud_dictionary(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let sh = &self.curr_frame.scenario_hud;
+        let active = sh.active_scenario_hash != 0;
+        d.set("active", active);
+        d.set("active_scenario_hash", sh.active_scenario_hash as i64);
+        d.set("highlight_control_hash", sh.highlight_control_hash as i64);
+        d.set("objective_count", sh.objective_count as i32);
+        d.set("match_outcome", self.curr_frame.hud.match_outcome as i32);
+        d.set(
+            "match_end_reason",
+            self.curr_frame.hud.match_end_reason as i32,
+        );
+
+        let highlight_ctrl_id = if sh.highlight_control_hash == 0 {
+            "none"
+        } else {
+            self.active_scenario_meta
+                .as_ref()
+                .and_then(|m| m.control_ids_by_hash.get(&sh.highlight_control_hash))
+                .map(String::as_str)
+                .unwrap_or_else(|| {
+                    ALLOWED_HUD_CONTROL_IDS
+                        .iter()
+                        .copied()
+                        .find(|&cid| hud_control_hash_from_str(cid) == sh.highlight_control_hash)
+                        .unwrap_or("none")
+                })
+        };
+        let highlight_gs = GString::from(highlight_ctrl_id);
+        d.set("highlight_control_id", &highlight_gs);
+
+        if let Some(meta) = self.active_scenario_meta.as_ref() {
+            let sid = GString::from(meta.scenario_id.as_str());
+            let cat = GString::from(meta.category.as_str());
+            let title = GString::from(meta.title_key.as_str());
+            let brief = GString::from(meta.briefing_key.as_str());
+            let map_id = GString::from(meta.map_id.as_str());
+            let pf = GString::from(meta.player_faction.as_str());
+            d.set("scenario_id", &sid);
+            d.set("category", &cat);
+            d.set("title_key", &title);
+            d.set("briefing_key", &brief);
+            d.set("map_id", &map_id);
+            d.set("player_faction", &pf);
+        } else {
+            d.set("scenario_id", "");
+            d.set("category", "");
+            d.set("title_key", "");
+            d.set("briefing_key", "");
+            d.set("map_id", "");
+            d.set("player_faction", "atc");
+        }
+
+        let mut obj_arr = VarArray::new();
+        let obj_len = (sh.objective_count as usize).min(sh.objectives.len());
+        for obj in &sh.objectives[..obj_len] {
+            let mut od = VarDictionary::new();
+            od.set("objective_hash_id", obj.objective_hash_id as i64);
+            od.set("state", obj.state as i32);
+            od.set("is_bonus", obj.is_bonus != 0);
+            od.set("progress_current", obj.progress_current as i32);
+            od.set("progress_target", obj.progress_target as i32);
+            if let Some(om) = self
+                .active_scenario_meta
+                .as_ref()
+                .and_then(|m| m.objectives_by_hash.get(&obj.objective_hash_id))
+            {
+                let oid_gs = GString::from(om.objective_id.as_str());
+                let tkey_gs = GString::from(om.title_key.as_str());
+                od.set("objective_id", &oid_gs);
+                od.set("title_key", &tkey_gs);
+            } else {
+                od.set("objective_id", "");
+                od.set("title_key", "");
+            }
+            obj_arr.push(&od.to_variant());
+        }
+        d.set("objectives", &obj_arr);
+
+        let (cue_id, cue_hash, cue_tick) = self
+            .sim_world
+            .as_deref()
+            .map(|w| {
+                (
+                    w.scenario.last_tac_com_cue_id,
+                    w.scenario.last_tac_com_cue_hash,
+                    w.scenario.last_tac_com_cue_tick,
+                )
+            })
+            .unwrap_or((0, 0, 0));
+        let cue_key = if cue_hash != 0 {
+            self.active_scenario_meta
+                .as_ref()
+                .and_then(|m| m.tac_com_cues_by_hash.get(&cue_hash))
+                .map(String::as_str)
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let cue_key_gs = GString::from(cue_key);
+        d.set("last_tac_com_cue_id", cue_id as i32);
+        d.set("last_tac_com_cue_hash", cue_hash as i64);
+        d.set("last_tac_com_cue_key", &cue_key_gs);
+        d.set("last_tac_com_cue_tick", cue_tick as i64);
+
+        d
     }
 
     /// Enables/configures the faction-agnostic `4`-Layer Adaptive AI on `player_slot` (`0..7`).
@@ -2605,6 +2903,7 @@ impl IronHorizonSimBridge {
         self.loaded_preset_id = preset_id;
         self.loaded_player_count = player_count.clamp(1, 8);
         self.loaded_has_navigable_water = has_navigable_water;
+        self.active_scenario_meta = None;
 
         // Initial render-state extraction into both prev_frame & curr_frame (0 mid-match heap allocs).
         let viewer = self.local_viewer_slot;
@@ -2622,11 +2921,17 @@ impl IronHorizonSimBridge {
         self.loaded_has_navigable_water = has_naval;
 
         self.terrain_chunks.teardown();
+        self.material_binder.teardown();
         if let Some(mut old_pools) = self.multimesh_pools.take() {
             old_pools.teardown();
         }
-        if let Some(mut old_root) = self.world_visual_root.take() {
-            old_root.queue_free();
+        if let Some(old_root) = self.world_visual_root.take() {
+            let mut base = self.base_mut();
+            if old_root.get_parent().is_some() {
+                base.remove_child(&old_root);
+            }
+            drop(base);
+            old_root.free();
         }
         let mut visual_root = Node3D::new_alloc();
         visual_root.set_name("WorldVisualRoot");
@@ -2826,6 +3131,132 @@ impl IronHorizonSimBridge {
 
         // (c) Direct built-in fallback for the 4 canonical official maps
         OfficialMapId::from_slug(slug).map(OfficialMapBuilder::build)
+    }
+
+    fn resolve_scenario_definition(raw: &str) -> Option<ScenarioDefinition> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let file_name = if trimmed.ends_with(".json") {
+            Path::new(trimmed)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| String::from(trimmed))
+        } else {
+            format!("{trimmed}.json")
+        };
+        let slug = file_name.trim_end_matches(".json");
+
+        // (a) Godot FileAccess for res:// and user:// (Android APK / .pck compatible)
+        #[cfg(not(test))]
+        {
+            let mut vfs_candidates: Vec<String> = Vec::new();
+            if trimmed.starts_with("res://") || trimmed.starts_with("user://") {
+                vfs_candidates.push(String::from(trimmed));
+            }
+            vfs_candidates.push(format!("res://data/scenarios/{file_name}"));
+            vfs_candidates.push(format!("res://../data/scenarios/{file_name}"));
+            for cand in vfs_candidates {
+                let gs = GString::from(cand.as_str());
+                if let Some(fh) = FileAccess::open(&gs, ModeFlags::READ) {
+                    let text = fh.get_as_text().to_string();
+                    if let Ok(def) = ScenarioDefinition::from_json_str(&text) {
+                        return Some(def);
+                    }
+                }
+            }
+        }
+
+        // (b) Host filesystem path fallback
+        let host_candidates = [
+            PathBuf::from(trimmed),
+            PathBuf::from("data/scenarios").join(&file_name),
+            PathBuf::from("../data/scenarios").join(&file_name),
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/scenarios"))
+                .join(&file_name),
+        ];
+        for cand in host_candidates {
+            if cand.is_file()
+                && let Ok(text) = std::fs::read_to_string(&cand)
+                && let Ok(def) = ScenarioDefinition::from_json_str(&text)
+            {
+                return Some(def);
+            }
+        }
+
+        // (c) Built-in include_str! registry fallback (guaranteed 100% Android APK offline parity)
+        for &(builtin_slug, json_str) in BUILTIN_SCENARIO_JSONS {
+            if builtin_slug == slug
+                && let Ok(def) = ScenarioDefinition::from_json_str(json_str)
+            {
+                return Some(def);
+            }
+        }
+        None
+    }
+
+    fn build_scenario_world_and_meta(
+        scenario: &ScenarioDefinition,
+    ) -> Result<BuiltScenarioState, &'static str> {
+        let map = Self::resolve_official_map_data(&scenario.map_id).ok_or("unknown_map_id")?;
+        let balance = BalanceMatrix::from_json_str(BALANCE_JSON).map_err(|_| "bad_balance")?;
+        let sockets = SocketTables::from_json_str(SOCKETS_JSON).map_err(|_| "bad_sockets")?;
+        let registry = Self::load_full_canonical_faction_registry()?;
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).map_err(|_| "bad_mf")?;
+
+        let mut world = Box::new(SimWorld::new(
+            map.width,
+            map.height,
+            scenario.seed,
+            scenario.enable_stalemate_detector,
+            balance,
+            sockets,
+        ));
+        world
+            .register_faction_registry(&registry)
+            .map_err(|_| "register_factions_failed")?;
+        world
+            .register_neutral_and_sub_entities_json(NEUTRAL_SUB_JSON)
+            .map_err(|_| "register_neutral_failed")?;
+        world
+            .load_scenario(scenario, &map, &registry)
+            .map_err(|_| "load_scenario_failed")?;
+
+        let mut active_factions: Vec<FactionVisualSlot> = Vec::new();
+        for p in &scenario.players {
+            if let Some(fslot) = FactionVisualSlot::from_id_prefix(&p.faction_id)
+                && !active_factions.contains(&fslot)
+            {
+                active_factions.push(fslot);
+            }
+        }
+        let has_naval =
+            map.has_navigable_water || world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
+        let atlas_plan = MatchAtlasLoadPlan::new(&active_factions, has_naval);
+        let player_count = scenario
+            .players
+            .iter()
+            .map(|p| p.slot.saturating_add(1))
+            .max()
+            .unwrap_or(2)
+            .clamp(2, 8);
+
+        Ok(BuiltScenarioState {
+            world,
+            registry,
+            manifest,
+            player_count,
+            has_navigable_water: has_naval,
+            map_id: map.map_id,
+            map_hash_sha256: map.canonical_hash_sha256,
+            preset_id: scenario.spawn_preset.clone(),
+            first_spawn_cm: (
+                scenario.initial_camera_focus_cm[0],
+                scenario.initial_camera_focus_cm[1],
+            ),
+            atlas_plan,
+        })
     }
 
     fn resolve_map_json_path(raw: &str) -> Option<PathBuf> {
@@ -3403,6 +3834,19 @@ struct BuiltOfficialMapState {
     first_spawn_cm: (i32, i32),
 }
 
+struct BuiltScenarioState {
+    world: Box<SimWorld>,
+    registry: FactionRegistry,
+    manifest: AssetManifest,
+    player_count: u8,
+    has_navigable_water: bool,
+    map_id: String,
+    map_hash_sha256: String,
+    preset_id: String,
+    first_spawn_cm: (i32, i32),
+    atlas_plan: MatchAtlasLoadPlan,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3652,5 +4096,46 @@ mod tests {
         .expect("build showcase world");
         assert_eq!(built.player_count, 3);
         assert!(built.has_navigable_water);
+    }
+
+    #[test]
+    fn all_7_scenarios_resolve_and_boot_via_bridge_android_apk_registry() {
+        assert_eq!(BUILTIN_SCENARIO_JSONS.len(), 7);
+        for (slug, _) in BUILTIN_SCENARIO_JSONS {
+            let def = IronHorizonSimBridge::resolve_scenario_definition(slug)
+                .expect("resolve scenario by slug");
+            assert_eq!(def.scenario_id, *slug);
+            // Also verify res:// non-existent APK path falls back cleanly to include_str!
+            let res_def = IronHorizonSimBridge::resolve_scenario_definition(&format!(
+                "res://nonexistent_apk_dir/{slug}.json"
+            ))
+            .expect("resolve scenario via res:// include_str! fallback");
+            assert_eq!(res_def.scenario_id, *slug);
+
+            let built = IronHorizonSimBridge::build_scenario_world_and_meta(&def)
+                .expect("build scenario world");
+            assert!(built.world.scenario.enabled);
+            assert_eq!(
+                built.world.scenario.active_scenario_hash,
+                prototype_hash_id_from_str(slug)
+            );
+            assert!(!built.world.economy.stalemate.enabled);
+            let mut arena =
+                RenderFrameArena::new(built.world.map_width(), built.world.map_height());
+            arena.with_buffer(|buf| {
+                built.world.extract_render_state(0, buf, 0);
+            });
+            assert_eq!(
+                arena.scenario_hud.active_scenario_hash,
+                prototype_hash_id_from_str(slug)
+            );
+            assert!(arena.scenario_hud.objective_count > 0);
+            let meta = ActiveScenarioMetadata::from_definition(&def);
+            assert_eq!(meta.scenario_id, *slug);
+            assert!(!meta.objectives_by_hash.is_empty());
+        }
+        assert!(
+            IronHorizonSimBridge::resolve_scenario_definition("missing_scenario_xyz").is_none()
+        );
     }
 }

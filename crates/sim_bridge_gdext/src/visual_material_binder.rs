@@ -67,6 +67,17 @@ impl DynamicFowMaterialBinder {
         }
     }
 
+    pub fn teardown(&mut self) {
+        self.sprite_materials.clear();
+        self.terrain_material = None;
+        self.water_material = None;
+        self.overlay_material = None;
+        self.fow_prev_tex = None;
+        self.fow_curr_tex = None;
+        self.fow_prev_bytes.clear();
+        self.fow_curr_bytes.clear();
+    }
+
     /// Allocates dynamic `(map_w, map_h)` `R8` `fow_prev` / `fow_curr` textures, synthesizes/loads
     /// Match-Scoped & Map-Scoped pixel atlases (`mipmaps=false`), and binds all `4` `GDShader`s.
     pub fn initialize_for_match(

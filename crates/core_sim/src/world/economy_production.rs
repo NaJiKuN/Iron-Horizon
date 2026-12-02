@@ -31,6 +31,8 @@ pub const MAX_UNIT_QUEUE_DEPTH: u32 = 8;
 pub const MAX_ACTIVE_UPGRADE_JOBS: u32 = 64;
 pub const MAX_SUB_COMMANDER_DISABLED_UNITS: u32 = 8;
 pub const MAX_TRACKED_EXCLUSIVE_PROTOTYPES: u32 = 32;
+pub const MAX_SCENARIO_LOCKED_PROTOTYPES: u32 = 128;
+pub const MAX_PRODUCED_UNITS_PER_TICK: u32 = 16;
 pub const SUB_COMMANDER_CAT_INFANTRY: u32 = 0;
 pub const SUB_COMMANDER_CAT_VEHICLES: u32 = 1;
 pub const SUB_COMMANDER_CAT_AIR: u32 = 2;
@@ -471,6 +473,11 @@ pub struct EconomyProductionSystem {
     hq_harvester_pair_count: u32,
     exclusive_prototypes: [(u32, u32); 32],
     exclusive_prototype_count: u32,
+    pub disable_auto_elimination: bool,
+    pub scenario_locked_prototypes: [(u8, u32); 128],
+    pub scenario_locked_count: u32,
+    pub produced_units_this_tick: [(u8, u32); 16],
+    pub produced_units_this_tick_count: u8,
     consumer_scratch: [DrainConsumerRef; 40],
 }
 
@@ -500,8 +507,68 @@ impl EconomyProductionSystem {
             hq_harvester_pair_count: 0,
             exclusive_prototypes: [(0, 0); 32],
             exclusive_prototype_count: 0,
+            disable_auto_elimination: false,
+            scenario_locked_prototypes: [(0, 0); 128],
+            scenario_locked_count: 0,
+            produced_units_this_tick: [(0, 0); 16],
+            produced_units_this_tick_count: 0,
             consumer_scratch: [DrainConsumerRef::default(); 40],
         }
+    }
+
+    pub fn clear_scenario_locks(&mut self) {
+        self.scenario_locked_prototypes = [(0, 0); 128];
+        self.scenario_locked_count = 0;
+    }
+
+    pub fn lock_prototype_for_slot(&mut self, slot: u8, proto_hash: u32) {
+        if (slot as u32) >= MAX_PLAYERS || proto_hash == 0 {
+            return;
+        }
+        let mut i: u32 = 0;
+        while i < self.scenario_locked_count {
+            let (s, h) = self.scenario_locked_prototypes[i as usize];
+            if s == slot && h == proto_hash {
+                return;
+            }
+            i += 1;
+        }
+        if self.scenario_locked_count < MAX_SCENARIO_LOCKED_PROTOTYPES {
+            self.scenario_locked_prototypes[self.scenario_locked_count as usize] =
+                (slot, proto_hash);
+            self.scenario_locked_count += 1;
+        }
+    }
+
+    pub fn unlock_prototype_for_slot(&mut self, slot: u8, proto_hash: u32) {
+        let mut i: u32 = 0;
+        while i < self.scenario_locked_count {
+            let (s, h) = self.scenario_locked_prototypes[i as usize];
+            if s == slot && h == proto_hash {
+                let last = self.scenario_locked_count - 1;
+                self.scenario_locked_prototypes[i as usize] =
+                    self.scenario_locked_prototypes[last as usize];
+                self.scenario_locked_prototypes[last as usize] = (0, 0);
+                self.scenario_locked_count = last;
+                return;
+            }
+            i += 1;
+        }
+    }
+
+    pub fn is_prototype_locked_for_slot(&self, slot: u8, proto_hash: u32) -> bool {
+        if (slot as u32) >= MAX_PLAYERS || proto_hash == 0 {
+            return false;
+        }
+        let mut i: u32 = 0;
+        while i < self.scenario_locked_count {
+            let (s, h) = self.scenario_locked_prototypes[i as usize];
+            if s == slot && h == proto_hash {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     pub fn register_exclusive_prototype(
@@ -546,6 +613,9 @@ impl EconomyProductionSystem {
 
     pub fn can_player_produce_unit(&self, slot: u8, unit_proto_hash: u32) -> bool {
         if (slot as u32) >= MAX_PLAYERS {
+            return false;
+        }
+        if self.is_prototype_locked_for_slot(slot, unit_proto_hash) {
             return false;
         }
         let sc = &self.players[slot as usize].sub_commander;
@@ -1142,6 +1212,12 @@ impl EconomyProductionSystem {
         let spec = self
             .find_structure_spec(hdr.primary_id)
             .ok_or(EconomyCommandError::UnknownPrototypeHash(hdr.primary_id))?;
+
+        if self.is_prototype_locked_for_slot(slot, spec.prototype_hash_id) {
+            return Err(EconomyCommandError::PrototypeRestrictedBySubCommander(
+                spec.prototype_hash_id,
+            ));
+        }
 
         let line_idx = spec.build_line as u32;
         if self.players[slot as usize].scaffolds[line_idx as usize].active {
@@ -1936,6 +2012,7 @@ impl EconomyProductionSystem {
         terrain: &mut TerrainGrid,
         sockets: &SocketTables,
     ) {
+        self.produced_units_this_tick_count = 0;
         if self.match_end_reason != MatchEndReason::None {
             return;
         }
@@ -2432,6 +2509,13 @@ impl EconomyProductionSystem {
                             INVALID_ENTITY_ID,
                             entities,
                         );
+                        if (self.produced_units_this_tick_count as u32)
+                            < MAX_PRODUCED_UNITS_PER_TICK
+                        {
+                            self.produced_units_this_tick
+                                [self.produced_units_this_tick_count as usize] = (slot, unit_proto);
+                            self.produced_units_this_tick_count += 1;
+                        }
                         self.stalemate.reset_on_qualifying_activity();
                     }
                 }
@@ -2507,7 +2591,7 @@ impl EconomyProductionSystem {
     }
 
     pub fn evaluate_elimination_and_victory(&mut self, entities: &SparseSet<EntityState>) {
-        if self.match_end_reason != MatchEndReason::None {
+        if self.match_end_reason != MatchEndReason::None || self.disable_auto_elimination {
             return;
         }
 
@@ -2769,6 +2853,14 @@ impl EconomyProductionSystem {
         }
 
         self.logistics.write_snapshot(w)?;
+        w.write_bool(self.disable_auto_elimination)?;
+        w.write_u32_le(self.scenario_locked_count)?;
+        let mut sl: u32 = 0;
+        while sl < self.scenario_locked_count {
+            w.write_u8(self.scenario_locked_prototypes[sl as usize].0)?;
+            w.write_u32_le(self.scenario_locked_prototypes[sl as usize].1)?;
+            sl += 1;
+        }
         Ok(())
     }
 
@@ -2992,6 +3084,20 @@ impl EconomyProductionSystem {
         }
 
         self.logistics.read_snapshot(r)?;
+        self.disable_auto_elimination = r.read_bool()?;
+        let locked_cnt = r.read_u32_le()?;
+        if locked_cnt > MAX_SCENARIO_LOCKED_PROTOTYPES {
+            return Err(SnapshotError::InvalidData);
+        }
+        self.scenario_locked_prototypes = [(0, 0); 128];
+        self.scenario_locked_count = locked_cnt;
+        let mut sl: u32 = 0;
+        while sl < locked_cnt {
+            let slot = r.read_u8()?;
+            let hash = r.read_u32_le()?;
+            self.scenario_locked_prototypes[sl as usize] = (slot, hash);
+            sl += 1;
+        }
         Ok(())
     }
 
@@ -3087,5 +3193,15 @@ impl EconomyProductionSystem {
         }
 
         self.logistics.hash_into(h);
+        if self.disable_auto_elimination || self.scenario_locked_count > 0 {
+            h.write_u8(u8::from(self.disable_auto_elimination));
+            h.write_u32_le(self.scenario_locked_count);
+            let mut sl: u32 = 0;
+            while sl < self.scenario_locked_count {
+                h.write_u8(self.scenario_locked_prototypes[sl as usize].0);
+                h.write_u32_le(self.scenario_locked_prototypes[sl as usize].1);
+                sl += 1;
+            }
+        }
     }
 }

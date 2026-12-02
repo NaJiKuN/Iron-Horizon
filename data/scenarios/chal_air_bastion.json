@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "scenario_id": "chal_air_bastion",
+  "category": "challenge",
+  "sort_order": 1,
+  "title_key": "SCEN_CHAL_AIR_BASTION_TITLE",
+  "briefing_key": "SCEN_CHAL_AIR_BASTION_BRIEFING",
+  "faction_id": "atc",
+  "map_id": "official_metro_crossing",
+  "spawn_preset": "1v1",
+  "seed": 5001,
+  "enable_stalemate_detector": false,
+  "auto_elimination": false,
+  "initial_camera_focus_cm": [7200, 7200],
+  "players": [
+    {
+      "slot": 0,
+      "team_id": 0,
+      "faction_id": "atc",
+      "starting_credits": 8000,
+      "is_ai": false,
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "atc_fusion_plant", "tile_x": 16, "tile_y": 28, "facing_cdeg": 9000 },
+        { "building_id": "atc_war_factory", "tile_x": 28, "tile_y": 22, "facing_cdeg": 9000 },
+        { "building_id": "atc_sam_emcon_site", "tile_x": 30, "tile_y": 32, "facing_cdeg": 9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_phalanx_aa_carrier", "tile_x": 32, "tile_y": 36, "count": 2, "facing_cdeg": 9000 }
+      ]
+    },
+    {
+      "slot": 1,
+      "team_id": 1,
+      "faction_id": "atc",
+      "sub_commander_id": "atc_vance_air_drone",
+      "starting_credits": 10000,
+      "is_ai": true,
+      "ai_difficulty": "Veteran",
+      "ai_personality": "AirDrone",
+      "spawn_hq": true,
+      "starting_structures": [
+        { "building_id": "atc_fusion_plant", "tile_x": 160, "tile_y": 170, "facing_cdeg": -9000 },
+        { "building_id": "atc_tactical_airfield", "tile_x": 156, "tile_y": 164, "facing_cdeg": -9000 },
+        { "building_id": "atc_drone_ew_hub", "tile_x": 172, "tile_y": 162, "facing_cdeg": -9000 }
+      ],
+      "starting_units": [
+        { "unit_id": "atc_talon_strike_jet", "tile_x": 156, "tile_y": 158, "count": 2, "facing_cdeg": -9000 }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "id": "obj_defeat_vance_hq",
+      "title_key": "SCEN_CHAL_AIR_BASTION_OBJ_HQ",
+      "is_bonus": false,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    },
+    {
+      "id": "obj_maintain_power_grid",
+      "title_key": "SCEN_CHAL_AIR_BASTION_OBJ_POWER",
+      "is_bonus": true,
+      "initial_state": "Active",
+      "progress_current": 0,
+      "progress_target": 1
+    }
+  ],
+  "triggers": [
+    {
+      "id": "trig_chal_air_intro",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 10 }
+      ],
+      "actions": [
+        { "kind": "HighlightHudControl", "control_id": "btn_tur" },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_AIR_BASTION_WARN",
+          "cue_id": 501,
+          "bus_id": 4,
+          "x_cm": 7200,
+          "y_cm": 7200
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_air_wave_1",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 400 }
+      ],
+      "actions": [
+        {
+          "kind": "SpawnUnits",
+          "player_slot": 1,
+          "unit_id": "atc_falcon_gunship",
+          "tile_x": 152,
+          "tile_y": 156,
+          "count": 2,
+          "spread_cm": 450,
+          "facing_cdeg": -13500
+        },
+        {
+          "kind": "PlayTacComCue",
+          "player_slot": 0,
+          "cue_key": "TACCOM_CHAL_AIR_WAVE",
+          "cue_id": 502,
+          "bus_id": 4,
+          "x_cm": 45600,
+          "y_cm": 46800
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_air_escalate",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 1200 },
+        { "kind": "PowerStateEquals", "player_slot": 0, "power_state": "Normal" }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_maintain_power_grid",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "SetAiProfile",
+          "player_slot": 1,
+          "ai_difficulty": "Brutal",
+          "ai_personality": "AirDrone",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_air_victory",
+      "once": true,
+      "conditions": [
+        {
+          "kind": "BuildingDestroyedOrCaptured",
+          "original_owner_slot": 1,
+          "building_id": "atc_command_hq"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "SetObjectiveState",
+          "objective_id": "obj_defeat_vance_hq",
+          "state": "Completed",
+          "progress_current": 1,
+          "progress_target": 1
+        },
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Victory",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    },
+    {
+      "id": "trig_chal_air_defeat",
+      "once": true,
+      "conditions": [
+        { "kind": "TickReached", "tick": 60 },
+        {
+          "kind": "EntityCountBelow",
+          "player_slot": 0,
+          "entity_kind": "Structure",
+          "include_scaffolds": true,
+          "threshold": 1
+        }
+      ],
+      "actions": [
+        {
+          "kind": "EndMatch",
+          "player_slot": 0,
+          "outcome": "Defeat",
+          "reason": "ScenarioObjective"
+        }
+      ]
+    }
+  ]
+}
