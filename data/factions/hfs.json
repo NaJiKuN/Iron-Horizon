@@ -363,7 +363,7 @@
           "altitude_band": "Surface",
           "production_category": "Infantry",
           "armor_class": "Infantry_Unarmored",
-          "max_hp": 280,
+          "max_hp": 295,
           "cost_credits": 230,
           "build_ticks": 95,
           "speed_cm_per_sec": 480,
@@ -397,7 +397,7 @@
           "altitude_band": "Surface",
           "production_category": "Infantry",
           "armor_class": "Infantry_Unarmored",
-          "max_hp": 230,
+          "max_hp": 245,
           "cost_credits": 380,
           "build_ticks": 135,
           "speed_cm_per_sec": 440,
@@ -554,7 +554,7 @@
           "altitude_band": "Surface",
           "production_category": "Vehicles",
           "armor_class": "Light_Vehicle_Drone",
-          "max_hp": 330,
+          "max_hp": 350,
           "cost_credits": 520,
           "build_ticks": 150,
           "speed_cm_per_sec": 1440,
@@ -622,7 +622,7 @@
           "altitude_band": "Surface",
           "production_category": "Vehicles",
           "armor_class": "Heavy_Armor",
-          "max_hp": 700,
+          "max_hp": 740,
           "cost_credits": 1020,
           "build_ticks": 210,
           "speed_cm_per_sec": 960,
@@ -1261,8 +1261,8 @@
           "altitude_band": "Surface",
           "production_category": "Vehicles",
           "armor_class": "Heavy_Armor",
-          "max_hp": 1650,
-          "cost_credits": 2450,
+          "max_hp": 1750,
+          "cost_credits": 2300,
           "build_ticks": 420,
           "speed_cm_per_sec": 580,
           "sight_radius_cm": 3300,
@@ -1394,13 +1394,14 @@
         {
           "id": "hfs_rook_tunnel_swarm",
           "cost_bps": 9500,
-          "hp_bps": 9500,
-          "damage_bps": 10000,
+          "hp_bps": 10200,
+          "damage_bps": 10400,
           "speed_bps": 10500,
           "build_time_bps": 9200,
+          "exclusive_prototype": "hfs_termite_assault_borer",
           "category_modifiers_bps": {
             "Infantry": 9000,
-            "Vehicles": 11200
+            "Vehicles": 10400
           },
           "specialty_modifiers_bps": {
             "tunnel_drill_speed_bps": 11500,
@@ -1411,13 +1412,14 @@
         },
         {
           "id": "hfs_nyx_ew_chameleon",
-          "cost_bps": 9000,
-          "hp_bps": 9000,
-          "damage_bps": 10500,
-          "speed_bps": 10800,
+          "cost_bps": 9700,
+          "hp_bps": 9300,
+          "damage_bps": 10150,
+          "speed_bps": 10600,
           "build_time_bps": 10000,
+          "exclusive_prototype": "hfs_eclipse_holo_tank",
           "category_modifiers_bps": {
-            "Vehicles": 9500
+            "Vehicles": 9800
           },
           "specialty_modifiers_bps": {
             "ew_stealth_cost_bps": 9000,
@@ -1428,13 +1430,14 @@
         },
         {
           "id": "hfs_kestrel_breach_hazmat",
-          "cost_bps": 10000,
-          "hp_bps": 10000,
-          "damage_bps": 11500,
-          "speed_bps": 10200,
+          "cost_bps": 9900,
+          "hp_bps": 10300,
+          "damage_bps": 11200,
+          "speed_bps": 10400,
           "build_time_bps": 10000,
+          "exclusive_prototype": "hfs_scourge_rocket_crawler",
           "category_modifiers_bps": {
-            "Air": 11500
+            "Air": 10350
           },
           "specialty_modifiers_bps": {
             "self_detonate_hazmat_dps_bps": 11500,

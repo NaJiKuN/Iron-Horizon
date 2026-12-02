@@ -140,7 +140,7 @@ pub use wire_protocol::{
 pub use world::economy_production::{
     EconomyCommandError, EconomyProductionSystem, MatchEndReason, MatchOutcome, PlayerEconomyState,
     PowerGridTier, STALEMATE_QUIET_THRESHOLD_TICKS, STALEMATE_WARNING_COUNTDOWN_TICKS,
-    StalemateDetector, StructureRuntimeSpec, UnitRuntimeSpec,
+    StalemateDetector, StructureRuntimeSpec, SubCommanderRuntimeProfile, UnitRuntimeSpec,
 };
 pub use world::entity::{
     BuildingUpgradeFlags, CloakMode, EntityKind, EntityState, EntityStatusFlags,

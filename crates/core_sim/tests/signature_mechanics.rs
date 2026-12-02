@@ -9,13 +9,13 @@ use counting_alloc::CountingAllocator;
 use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::serialization::render_state_view::RadarBlipType;
 use core_sim::world::economy_production::{
-    TunnelPlacementError, validate_hfs_tunnel_bore_placement,
+    EconomyCommandError, TunnelPlacementError, validate_hfs_tunnel_bore_placement,
 };
 use core_sim::{
-    AircraftFlightState, BalanceMatrix, CommandHeader, CommandOpcode, EntityStatusFlags,
-    FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain, RenderFrameArena, SimWorld,
-    SimulationWorld, SocketTables, TileCoord, TileCoverKind, TilePacked4B, UnitStance,
-    WeaponDamageType, prototype_hash_id_from_str, unpack_radar_blip_u32,
+    AiDifficulty, AiPlayerConfig, AircraftFlightState, BalanceMatrix, CommandHeader, CommandOpcode,
+    EntityStatusFlags, FactionRegistry, INVALID_ENTITY_ID, LockstepCommandView, NavDomain,
+    RenderFrameArena, SimWorld, SimulationWorld, SocketTables, TileCoord, TileCoverKind,
+    TilePacked4B, UnitStance, WeaponDamageType, prototype_hash_id_from_str, unpack_radar_blip_u32,
 };
 
 #[global_allocator]
@@ -3311,4 +3311,666 @@ fn audit_full_149_roster_ip_schema_and_five_pillars() {
         .register_neutral_and_sub_entities_json(&neutral_src)
         .expect("14 neutral/sub-entities register cleanly");
     assert_eq!(sub_cnt, 14);
+}
+
+#[test]
+fn m07b_sub_commander_runtime_modifiers_exclusives_zero_alloc_and_lz4_snapshot() {
+    let _guard = SIG_ALLOC_GATE.lock_test_window();
+
+    let atc_src = include_str!("../../../data/factions/atc.json");
+    let vid_src = include_str!("../../../data/factions/vid.json");
+    let hfs_src = include_str!("../../../data/factions/hfs.json");
+    let neutral_src = include_str!("../../../data/neutral_and_sub_entities.json");
+    let powers_src = include_str!("../../../data/general_powers.json");
+
+    let mut reg = FactionRegistry::new();
+    reg.load_full_canonical_bundle(atc_src, vid_src, hfs_src, neutral_src, powers_src)
+        .expect("full 149-entity bundle loads cleanly");
+
+    let expected_exclusives: [(&str, &str, &str); 9] = [
+        ("atc", "atc_vance_air_drone", "atc_pegasus_drone_carrier"),
+        ("atc", "atc_sterling_helion_def", "atc_helios_citadel_tank"),
+        ("atc", "atc_kael_specops", "atc_vortex_stealth_gunship"),
+        ("vid", "vid_kozlov_heavy_air", "vid_korsar_air_cruiser"),
+        (
+            "vid",
+            "vid_morozova_thermo_siege",
+            "vid_volcano_siege_howitzer",
+        ),
+        ("vid", "vid_chen_arc_emp", "vid_magnetar_arc_colossus"),
+        ("hfs", "hfs_rook_tunnel_swarm", "hfs_termite_assault_borer"),
+        ("hfs", "hfs_nyx_ew_chameleon", "hfs_eclipse_holo_tank"),
+        (
+            "hfs",
+            "hfs_kestrel_breach_hazmat",
+            "hfs_scourge_rocket_crawler",
+        ),
+    ];
+
+    for (fid, sc_id, excl_id) in expected_exclusives {
+        let fb = &reg.factions[fid];
+        let sc = fb
+            .find_sub_commander(sc_id)
+            .unwrap_or_else(|| panic!("missing sub_commander {sc_id}"));
+        assert_eq!(
+            sc.exclusive_prototype.as_deref(),
+            Some(excl_id),
+            "SubCommanderBlueprint '{sc_id}' must expose exclusive_prototype '{excl_id}'"
+        );
+        assert_eq!(
+            fb.units[excl_id].required_sub_commander.as_deref(),
+            Some(sc_id),
+            "UnitBlueprint '{excl_id}' must cross-link required_sub_commander '{sc_id}'"
+        );
+    }
+
+    let sockets = load_canonical_sockets();
+    let balance = BalanceMatrix::canonical_v42();
+
+    // 1. Verify all 9 Sub-Commanders apply exact cost_bps, hp_bps, damage_bps, speed_bps,
+    //    build_time_bps, category_modifiers_bps, and exclusive_prototype ownership.
+    for (fid, sc_id, excl_id) in expected_exclusives {
+        let fb = &reg.factions[fid];
+        let sc = fb.find_sub_commander(sc_id).unwrap();
+        let hq_id = format!("{fid}_command_hq");
+        let mcr_id = format!("{fid}_command_mcr");
+        let pp_id = match fid {
+            "atc" => "atc_fusion_plant",
+            "vid" => "vid_reactor_core",
+            "hfs" => "hfs_modular_generator",
+            _ => unreachable!(),
+        };
+        let wf_id = format!("{fid}_war_factory");
+        let af_id = format!("{fid}_tactical_airfield");
+        let sc_struct_id = format!("{fid}_strategy_center");
+        let mbt_id = match fid {
+            "atc" => "atc_vanguard_mbt",
+            "vid" => "vid_ursus_mbt",
+            "hfs" => "hfs_hyena_salvage_tank",
+            _ => unreachable!(),
+        };
+        let base_inf_id = match fid {
+            "atc" => "atc_sentinel_squad",
+            "vid" => "vid_shock_guards",
+            "hfs" => "hfs_raider_cell",
+            _ => unreachable!(),
+        };
+
+        let mut world = SimWorld::new(64, 64, 42, false, balance.clone(), sockets.clone());
+        world
+            .register_faction_registry(&reg)
+            .expect("register full registry");
+        world.economy.configure_player(
+            0,
+            0,
+            50_000,
+            prototype_hash_id_from_str(&hq_id),
+            prototype_hash_id_from_str(&mcr_id),
+        );
+        world.economy.configure_player(
+            1,
+            1,
+            50_000,
+            prototype_hash_id_from_str("vid_command_hq"),
+            prototype_hash_id_from_str("vid_command_mcr"),
+        );
+
+        assert!(world.configure_player_sub_commander(0, &reg, fid, Some(sc_id)));
+        assert!(world.configure_ai_player_from_registry(
+            0,
+            &reg,
+            Some(fid),
+            AiPlayerConfig {
+                difficulty: AiDifficulty::Standard,
+                ..AiPlayerConfig::default()
+            }
+        ));
+        assert!(world.configure_player_sub_commander(1, &reg, "vid", None));
+
+        // Verify AiCatalog inherited slot 0's sub-commander and strictly filters exclusive prototypes
+        let ai0 = world.ai_slot(0).unwrap();
+        assert_eq!(
+            ai0.config.sub_commander_hash,
+            prototype_hash_id_from_str(sc_id)
+        );
+        for (_, other_sc_id, other_excl_id) in expected_exclusives {
+            if let Some(u_entry) = ai0
+                .catalog
+                .find_unit(prototype_hash_id_from_str(other_excl_id))
+            {
+                if other_sc_id == sc_id {
+                    assert!(
+                        !u_entry.is_disabled_by_subcmd,
+                        "Owning Sub-Commander '{sc_id}' AI catalog must allow '{other_excl_id}'"
+                    );
+                } else {
+                    assert!(
+                        u_entry.is_disabled_by_subcmd,
+                        "Sub-Commander '{sc_id}' AI catalog must exclude '{other_excl_id}'"
+                    );
+                }
+            }
+        }
+        // Disable AI after verifying AiCatalog so manual command assertions are isolated from AI production
+        world.disable_ai_player(0);
+
+        world
+            .spawn_starting_structure(0, prototype_hash_id_from_str(&hq_id), 4, 4)
+            .unwrap();
+        world
+            .spawn_starting_structure(0, prototype_hash_id_from_str(&wf_id), 10, 4)
+            .unwrap();
+        world
+            .spawn_starting_structure(0, prototype_hash_id_from_str(&af_id), 16, 4)
+            .unwrap();
+        world
+            .spawn_starting_structure(0, prototype_hash_id_from_str(&sc_struct_id), 22, 4)
+            .unwrap();
+        let target_bp = &reg.factions["vid"].structures["vid_command_hq"];
+        let target_hq = world
+            .spawn_starting_structure(1, prototype_hash_id_from_str("vid_command_hq"), 40, 40)
+            .unwrap();
+
+        // Check cost_bps & build_time_bps & hp_bps on PlaceScaffold
+        let pp_hash = prototype_hash_id_from_str(pp_id);
+        let pp_bp = &fb.structures[pp_id];
+        let expected_pp_cost =
+            (((pp_bp.cost_credits as i64) * (sc.cost_bps as i64)) / 10_000).max(1) as i32;
+        let expected_pp_ticks =
+            (((pp_bp.build_ticks as i64) * (sc.build_time_bps as i64)) / 10_000).max(1) as u32;
+        let expected_pp_hp = (((pp_bp.max_hp as i64) * (sc.hp_bps as i64)) / 10_000).max(1) as i32;
+
+        exec_cmd(
+            &mut world,
+            CommandHeader {
+                opcode: CommandOpcode::PlaceScaffold,
+                player_slot: 0,
+                primary_id: pp_hash,
+                target_x_cm: 6 * 300,
+                target_y_cm: 10 * 300,
+                ..CommandHeader::default()
+            },
+            &[],
+        );
+        let sc0 = world.economy.players[0].scaffolds[0];
+        assert!(sc0.active, "{sc_id} scaffold must place");
+        assert_eq!(
+            sc0.total_cost_credits, expected_pp_cost,
+            "{sc_id} scaffold cost_bps mismatch"
+        );
+        assert_eq!(
+            sc0.total_work_bps_ticks,
+            expected_pp_ticks * 10_000,
+            "{sc_id} scaffold build_time_bps mismatch"
+        );
+        let sc_ent = world.entities.get(sc0.entity_id).unwrap();
+        assert_eq!(
+            sc_ent.hp_max_effective, expected_pp_hp,
+            "{sc_id} structure hp_bps mismatch"
+        );
+
+        // Check cost_bps + category_modifiers_bps + build_time_bps + exclusive_prototype on EnqueueOrCancelUnit
+        let excl_hash = prototype_hash_id_from_str(excl_id);
+        let excl_bp = &fb.units[excl_id];
+        let cat_key = match excl_bp.production_category {
+            core_sim::ProductionCategory::Infantry => "Infantry",
+            core_sim::ProductionCategory::Vehicles => "Vehicles",
+            core_sim::ProductionCategory::Air => "Air",
+            core_sim::ProductionCategory::Naval => "Naval",
+        };
+        let cat_mod = sc
+            .category_modifiers_bps
+            .get(cat_key)
+            .copied()
+            .unwrap_or(10_000);
+        let expected_excl_cost = ((((excl_bp.cost_credits as i64) * (cat_mod as i64)) / 10_000)
+            * (sc.cost_bps as i64)
+            / 10_000)
+            .max(1) as i32;
+        let expected_excl_ticks =
+            (((excl_bp.build_ticks as i64) * (sc.build_time_bps as i64)) / 10_000).max(1) as u32;
+
+        exec_cmd(
+            &mut world,
+            CommandHeader {
+                opcode: CommandOpcode::EnqueueOrCancelUnit,
+                player_slot: 0,
+                primary_id: excl_hash,
+                ..CommandHeader::default()
+            },
+            &[],
+        );
+        let mut found_q = None;
+        let mut qi: u32 = 0;
+        while qi < world.economy.producer_queue_count {
+            let pq = &world.economy.producer_queues[qi as usize];
+            if pq.active && pq.owner_slot == 0 {
+                let mut k: u32 = 0;
+                while k < (pq.queue_len as u32) {
+                    if pq.items[k as usize].unit_proto_hash == excl_hash {
+                        found_q = Some(pq.items[k as usize]);
+                        break;
+                    }
+                    k += 1;
+                }
+            }
+            if found_q.is_some() {
+                break;
+            }
+            qi += 1;
+        }
+        let queued = found_q.unwrap_or_else(|| {
+            panic!("Owning Sub-Commander '{sc_id}' must be able to enqueue '{excl_id}'")
+        });
+        assert_eq!(queued.unit_proto_hash, excl_hash);
+        assert_eq!(
+            queued.total_cost_credits, expected_excl_cost,
+            "{sc_id} unit cost_bps + category_modifiers_bps mismatch"
+        );
+        assert_eq!(
+            queued.total_work_bps_ticks,
+            expected_excl_ticks * 10_000,
+            "{sc_id} unit build_time_bps mismatch"
+        );
+
+        // Verify OTHER Sub-Commanders of the SAME faction AND Base Faction (None) are REJECTED for `excl_id`
+        for (_, other_sc_id, _) in expected_exclusives {
+            if other_sc_id != sc_id && fb.find_sub_commander(other_sc_id).is_some() {
+                assert!(world.configure_player_sub_commander(0, &reg, fid, Some(other_sc_id)));
+                let err = world
+                    .economy
+                    .apply_command(
+                        &CommandHeader {
+                            opcode: CommandOpcode::EnqueueOrCancelUnit,
+                            player_slot: 0,
+                            primary_id: excl_hash,
+                            ..CommandHeader::default()
+                        },
+                        world.tick,
+                        &mut world.entities,
+                        &mut world.terrain,
+                        &world.sockets,
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    err,
+                    EconomyCommandError::PrototypeRestrictedBySubCommander(excl_hash),
+                    "Sub-Commander '{other_sc_id}' must NOT be able to produce '{excl_id}'"
+                );
+            }
+        }
+        assert!(world.configure_player_sub_commander(0, &reg, fid, None));
+        let base_err = world
+            .economy
+            .apply_command(
+                &CommandHeader {
+                    opcode: CommandOpcode::EnqueueOrCancelUnit,
+                    player_slot: 0,
+                    primary_id: excl_hash,
+                    ..CommandHeader::default()
+                },
+                world.tick,
+                &mut world.entities,
+                &mut world.terrain,
+                &world.sockets,
+            )
+            .unwrap_err();
+        assert_eq!(
+            base_err,
+            EconomyCommandError::PrototypeRestrictedBySubCommander(excl_hash),
+            "Base faction '{fid}' must NOT be able to produce exclusive '{excl_id}'"
+        );
+
+        // Re-apply sc_id and verify hp_bps, speed_bps, and damage_bps on spawned units
+        assert!(world.configure_player_sub_commander(0, &reg, fid, Some(sc_id)));
+        let mbt_hash = prototype_hash_id_from_str(mbt_id);
+        let mbt_bp = &fb.units[mbt_id];
+        let expected_mbt_hp =
+            (((mbt_bp.max_hp as i64) * (sc.hp_bps as i64)) / 10_000).max(1) as i32;
+        let expected_mbt_spd =
+            (((mbt_bp.speed_cm_per_sec as i64) * (sc.speed_bps as i64)) / 10_000).max(1) as i32;
+
+        let u0 = world
+            .spawn_unit(0, mbt_hash, 6_000, 6_000, INVALID_ENTITY_ID)
+            .unwrap();
+        let u0_snap = world.entities.get(u0).unwrap();
+        assert_eq!(
+            u0_snap.hp_max_effective, expected_mbt_hp,
+            "{sc_id} unit hp_bps mismatch"
+        );
+        assert_eq!(u0_snap.hp_current, expected_mbt_hp);
+        assert_eq!(
+            u0_snap.base_speed_cm_per_sec, expected_mbt_spd,
+            "{sc_id} unit speed_bps mismatch"
+        );
+        assert_eq!(u0_snap.effective_speed_cm_per_sec(), expected_mbt_spd);
+        assert_eq!(
+            world.rvo.agent_by_id(u0).unwrap().max_speed_cm_ps,
+            expected_mbt_spd.max(100)
+        );
+
+        // Verify damage_bps in live combat vs an un-buffed Slot 1 target
+        let target_pos = world
+            .entities
+            .get(target_hq)
+            .map(|e| (e.pos_x_cm, e.pos_y_cm))
+            .unwrap();
+        let shooter_inf = world
+            .spawn_unit(
+                0,
+                prototype_hash_id_from_str(base_inf_id),
+                target_pos.0 - 900,
+                target_pos.1,
+                INVALID_ENTITY_ID,
+            )
+            .unwrap();
+        let inf_bp = &fb.units[base_inf_id];
+        let w0 = &inf_bp.weapons[0];
+        let scaled_raw_dmg =
+            (((w0.damage_hp as i64) * (sc.damage_bps as i64)) / 10_000).max(1) as i32;
+        let expected_single_hit_dmg = BalanceMatrix::apply_multiplier_damage(
+            scaled_raw_dmg,
+            balance.base_multiplier_bps(w0.damage_type, target_bp.armor_class),
+        );
+
+        // Disable AI on slot 0 for deterministic single-shot measurement
+        world.disable_ai_player(0);
+        world.refresh_sensors_now();
+        exec_cmd(
+            &mut world,
+            CommandHeader {
+                opcode: CommandOpcode::AttackEntity,
+                player_slot: 0,
+                target_entity_id: target_hq,
+                ..CommandHeader::default()
+            },
+            &[shooter_inf],
+        );
+        let hp_before = world.entities.get(target_hq).unwrap().hp_current;
+        let mut dmg_dealt = 0;
+        for _ in 0..25 {
+            world.step_tick(&[]);
+            let hp_now = world.entities.get(target_hq).unwrap().hp_current;
+            if hp_now < hp_before {
+                dmg_dealt = hp_before - hp_now;
+                break;
+            }
+        }
+        assert!(
+            dmg_dealt >= expected_single_hit_dmg,
+            "{sc_id} damage_bps={} must scale weapon impact damage (expected >= {expected_single_hit_dmg}, got {dmg_dealt})",
+            sc.damage_bps
+        );
+    }
+
+    // 2. Zero-Allocation step_tick + Bit-Exact Lz4Snapshot Save/Reload with active Sub-Commanders
+    let mut world = SimWorld::new(64, 64, 98765, false, balance, sockets);
+    world.register_faction_registry(&reg).unwrap();
+    world.economy.configure_player(
+        0,
+        0,
+        15_000,
+        prototype_hash_id_from_str("vid_command_hq"),
+        prototype_hash_id_from_str("vid_command_mcr"),
+    );
+    world.economy.configure_player(
+        1,
+        1,
+        15_000,
+        prototype_hash_id_from_str("hfs_command_hq"),
+        prototype_hash_id_from_str("hfs_command_mcr"),
+    );
+    assert!(world.configure_ai_player_with_sub_commander(
+        0,
+        &reg,
+        Some("vid"),
+        Some("vid_morozova_thermo_siege"),
+        AiPlayerConfig {
+            difficulty: AiDifficulty::Adaptive,
+            ..AiPlayerConfig::default()
+        }
+    ));
+    assert!(world.configure_ai_player_with_sub_commander(
+        1,
+        &reg,
+        Some("hfs"),
+        Some("hfs_nyx_ew_chameleon"),
+        AiPlayerConfig {
+            difficulty: AiDifficulty::Adaptive,
+            ..AiPlayerConfig::default()
+        }
+    ));
+    world
+        .spawn_starting_structure(0, prototype_hash_id_from_str("vid_command_hq"), 6, 6)
+        .unwrap();
+    world
+        .spawn_starting_structure(1, prototype_hash_id_from_str("hfs_command_hq"), 52, 52)
+        .unwrap();
+    world.spawn_supply_node(4, 10, 36_000, false).unwrap();
+    world.spawn_supply_node(54, 48, 36_000, false).unwrap();
+    world.refresh_sensors_now();
+
+    step_world(&mut world, 20);
+
+    SIG_ALLOC_GATE.reset();
+    step_world(&mut world, 30);
+    assert_eq!(
+        SIG_ALLOC_GATE.total_alloc_ops(),
+        0,
+        "SimWorld::step_tick with active Sub-Commanders & AI must perform 0 heap allocations"
+    );
+
+    let mut snap_buf = vec![0_u8; 2_097_152];
+    let snap_len = world.write_lz4_snapshot(&mut snap_buf);
+    assert!(snap_len > 0);
+
+    let mut reloaded = SimWorld::new(
+        64,
+        64,
+        0,
+        false,
+        BalanceMatrix::canonical_v42(),
+        load_canonical_sockets(),
+    );
+    reloaded.register_faction_registry(&reg).unwrap();
+    assert!(reloaded.read_lz4_snapshot(&snap_buf[..snap_len as usize]));
+    assert_eq!(world.compute_hashes(), reloaded.compute_hashes());
+    assert_eq!(
+        reloaded.economy.players[0].sub_commander,
+        world.economy.players[0].sub_commander
+    );
+    assert_eq!(
+        reloaded.economy.players[1].sub_commander,
+        world.economy.players[1].sub_commander
+    );
+
+    // Confirm exclusive prototype enforcement survives Lz4Snapshot reload!
+    let other_excl = prototype_hash_id_from_str("vid_korsar_air_cruiser");
+    assert_eq!(
+        reloaded.economy.apply_command(
+            &CommandHeader {
+                opcode: CommandOpcode::EnqueueOrCancelUnit,
+                player_slot: 0,
+                primary_id: other_excl,
+                ..CommandHeader::default()
+            },
+            reloaded.tick,
+            &mut reloaded.entities,
+            &mut reloaded.terrain,
+            &reloaded.sockets,
+        ),
+        Err(EconomyCommandError::PrototypeRestrictedBySubCommander(
+            other_excl
+        ))
+    );
+
+    step_world(&mut world, 40);
+    step_world(&mut reloaded, 40);
+    assert_eq!(
+        world.compute_hashes(),
+        reloaded.compute_hashes(),
+        "Lz4Snapshot save/reload with active Sub-Commanders must remain bit-identical across 40 ticks"
+    );
+}
+
+#[test]
+fn m07b_sub_commander_disabled_units_and_ai_catalog_filtering() {
+    let _guard = SIG_ALLOC_GATE.lock_test_window();
+
+    let json_with_disabled = r#"{
+      "faction_id": "atc",
+      "structures": [
+        { "id": "atc_command_hq", "armor_class": "Structure_Reinforced", "is_hq": true, "stealth_detect_radius_cm": 3000 },
+        { "id": "atc_war_factory", "armor_class": "Structure_Reinforced", "is_war_factory": true }
+      ],
+      "units": [
+        {
+          "id": "atc_sentinel_squad",
+          "armor_class": "Infantry_Unarmored",
+          "cost_credits": 250,
+          "build_ticks": 20,
+          "speed_cm_per_sec": 420,
+          "stealth_detect_radius_cm": 2400,
+          "produced_by": ["atc_command_hq"],
+          "weapons": [{ "damage_type": "SmallArms_MG", "damage_hp": 25, "can_target_ground": true }]
+        },
+        {
+          "id": "atc_vanguard_mbt",
+          "armor_class": "Heavy_Armor",
+          "cost_credits": 1000,
+          "build_ticks": 100,
+          "speed_cm_per_sec": 550,
+          "produced_by": ["atc_war_factory"],
+          "weapons": [
+            { "damage_type": "AT_Kinetic_AP", "damage_hp": 120, "clears_cover": true, "can_target_ground": true },
+            { "damage_type": "Flak_SAM_AA", "damage_hp": 60, "can_target_ground": false, "can_target_low_alt": true, "can_target_high_alt": true }
+          ]
+        },
+        {
+          "id": "atc_disabled_tank",
+          "armor_class": "Heavy_Armor",
+          "cost_credits": 900,
+          "build_ticks": 80,
+          "speed_cm_per_sec": 600,
+          "produced_by": ["atc_war_factory"],
+          "weapons": [{ "damage_type": "AT_Kinetic_AP", "damage_hp": 100, "can_target_ground": true }]
+        },
+        {
+          "id": "atc_exclusive_tank",
+          "armor_class": "Heavy_Armor",
+          "cost_credits": 1500,
+          "build_ticks": 120,
+          "speed_cm_per_sec": 500,
+          "produced_by": ["atc_war_factory"],
+          "required_sub_commander": "atc_test_cmdr",
+          "weapons": [{ "damage_type": "Helion_Arc_Energy", "damage_hp": 180, "can_target_ground": true }]
+        }
+      ],
+      "sub_commanders": [
+        {
+          "id": "atc_test_cmdr",
+          "cost_bps": 9000,
+          "hp_bps": 11000,
+          "damage_bps": 11500,
+          "speed_bps": 10500,
+          "build_time_bps": 8500,
+          "disabled_units": ["atc_disabled_tank"]
+        }
+      ]
+    }"#;
+
+    let mut reg = FactionRegistry::new();
+    reg.load_json_str(json_with_disabled, true)
+        .expect("synthetic faction with disabled_units & required_sub_commander must pass");
+    assert_eq!(
+        reg.factions["atc"].sub_commanders[0]
+            .exclusive_prototype
+            .as_deref(),
+        Some("atc_exclusive_tank")
+    );
+
+    let mut world = SimWorld::new(
+        64,
+        64,
+        77,
+        false,
+        BalanceMatrix::canonical_v42(),
+        load_canonical_sockets(),
+    );
+    world.register_faction_registry(&reg).unwrap();
+    world.economy.configure_player(
+        0,
+        0,
+        10_000,
+        prototype_hash_id_from_str("atc_command_hq"),
+        prototype_hash_id_from_str("atc_command_hq"),
+    );
+    world
+        .spawn_starting_structure(0, prototype_hash_id_from_str("atc_command_hq"), 4, 4)
+        .unwrap();
+    world
+        .spawn_starting_structure(0, prototype_hash_id_from_str("atc_war_factory"), 10, 4)
+        .unwrap();
+
+    assert!(world.configure_ai_player_with_sub_commander(
+        0,
+        &reg,
+        Some("atc"),
+        Some("atc_test_cmdr"),
+        AiPlayerConfig::default()
+    ));
+
+    let disabled_hash = prototype_hash_id_from_str("atc_disabled_tank");
+    let excl_hash = prototype_hash_id_from_str("atc_exclusive_tank");
+
+    // Disabled unit rejected at runtime & excluded from AiCatalog
+    assert_eq!(
+        world.economy.apply_command(
+            &CommandHeader {
+                opcode: CommandOpcode::EnqueueOrCancelUnit,
+                player_slot: 0,
+                primary_id: disabled_hash,
+                ..CommandHeader::default()
+            },
+            world.tick,
+            &mut world.entities,
+            &mut world.terrain,
+            &world.sockets,
+        ),
+        Err(EconomyCommandError::PrototypeRestrictedBySubCommander(
+            disabled_hash
+        ))
+    );
+    let ai0 = world.ai_slot(0).unwrap();
+    assert!(
+        ai0.catalog
+            .find_unit(disabled_hash)
+            .unwrap()
+            .is_disabled_by_subcmd
+    );
+    assert!(
+        !ai0.catalog
+            .find_unit(excl_hash)
+            .unwrap()
+            .is_disabled_by_subcmd
+    );
+
+    // Owning Sub-Commander can queue its exclusive prototype
+    assert!(
+        world
+            .economy
+            .apply_command(
+                &CommandHeader {
+                    opcode: CommandOpcode::EnqueueOrCancelUnit,
+                    player_slot: 0,
+                    primary_id: excl_hash,
+                    ..CommandHeader::default()
+                },
+                world.tick,
+                &mut world.entities,
+                &mut world.terrain,
+                &world.sockets,
+            )
+            .is_ok()
+    );
 }

@@ -29,6 +29,14 @@ pub const MAX_REGISTERED_PROTOTYPES: u32 = 192;
 pub const MAX_PRODUCER_QUEUES: u32 = 128;
 pub const MAX_UNIT_QUEUE_DEPTH: u32 = 8;
 pub const MAX_ACTIVE_UPGRADE_JOBS: u32 = 64;
+pub const MAX_SUB_COMMANDER_DISABLED_UNITS: u32 = 8;
+pub const MAX_TRACKED_EXCLUSIVE_PROTOTYPES: u32 = 32;
+pub const SUB_COMMANDER_CAT_INFANTRY: u32 = 0;
+pub const SUB_COMMANDER_CAT_VEHICLES: u32 = 1;
+pub const SUB_COMMANDER_CAT_AIR: u32 = 2;
+pub const SUB_COMMANDER_CAT_NAVAL: u32 = 3;
+pub const SUB_COMMANDER_CAT_STRUCTURE: u32 = 4;
+pub const SUB_COMMANDER_CAT_SUPERWEAPON: u32 = 5;
 
 pub const MCR_RECOVERY_CREDIT_THRESHOLD: i32 = 2_500;
 pub const ZERO_STRUCTURES_REVEAL_TICKS: u16 = 1_800; // 90s at 20 Hz
@@ -186,10 +194,43 @@ pub struct UnitRuntimeSpec {
     pub is_harvester: bool,
     pub is_engineer: bool,
     pub is_commando: bool,
+    pub required_sub_commander_hash: u32,
     pub producer_hashes: [u32; 2],
     pub fireport_capacity: u8,
     pub native_weapon_count: u8,
     pub native_weapons: [NativeWeaponSlot; 2],
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct SubCommanderRuntimeProfile {
+    pub sub_commander_hash: u32,
+    pub cost_bps: i32,
+    pub hp_bps: i32,
+    pub damage_bps: i32,
+    pub speed_bps: i32,
+    pub build_time_bps: i32,
+    /// `[0]=Infantry, [1]=Vehicles, [2]=Air, [3]=Naval, [4]=Structure, [5]=Superweapon`
+    pub category_modifiers_bps: [i32; 6],
+    pub disabled_unit_hashes: [u32; 8],
+    pub disabled_unit_count: u8,
+    pub exclusive_prototype_hash: u32,
+}
+
+impl Default for SubCommanderRuntimeProfile {
+    fn default() -> Self {
+        Self {
+            sub_commander_hash: 0,
+            cost_bps: BPS_SCALE,
+            hp_bps: BPS_SCALE,
+            damage_bps: BPS_SCALE,
+            speed_bps: BPS_SCALE,
+            build_time_bps: BPS_SCALE,
+            category_modifiers_bps: [BPS_SCALE; 6],
+            disabled_unit_hashes: [0; 8],
+            disabled_unit_count: 0,
+            exclusive_prototype_hash: 0,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -289,6 +330,7 @@ pub struct PlayerEconomyState {
     pub global_revealed: bool,
     pub hq_proto_hash: u32,
     pub mcr_proto_hash: u32,
+    pub sub_commander: SubCommanderRuntimeProfile,
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -397,6 +439,7 @@ pub enum EconomyCommandError {
     DoctrineAlreadyLocked,
     InsufficientXpOrAlreadyUnlocked,
     InvalidBridgeTarget,
+    PrototypeRestrictedBySubCommander(u32),
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -426,6 +469,8 @@ pub struct EconomyProductionSystem {
     pub vid_grid_overclock_doctrine_id: u32,
     hq_harvester_pairs: [(u32, u32); 16],
     hq_harvester_pair_count: u32,
+    exclusive_prototypes: [(u32, u32); 32],
+    exclusive_prototype_count: u32,
     consumer_scratch: [DrainConsumerRef; 40],
 }
 
@@ -453,8 +498,164 @@ impl EconomyProductionSystem {
             vid_grid_overclock_doctrine_id: prototype_hash_id_from_str("Grid_Overclock"),
             hq_harvester_pairs: [(0, 0); 16],
             hq_harvester_pair_count: 0,
+            exclusive_prototypes: [(0, 0); 32],
+            exclusive_prototype_count: 0,
             consumer_scratch: [DrainConsumerRef::default(); 40],
         }
+    }
+
+    pub fn register_exclusive_prototype(
+        &mut self,
+        unit_proto_hash: u32,
+        owning_sub_commander_hash: u32,
+    ) {
+        if unit_proto_hash == 0 || owning_sub_commander_hash == 0 {
+            return;
+        }
+        let mut i: u32 = 0;
+        while i < self.exclusive_prototype_count {
+            if self.exclusive_prototypes[i as usize].0 == unit_proto_hash {
+                self.exclusive_prototypes[i as usize].1 = owning_sub_commander_hash;
+                return;
+            }
+            i += 1;
+        }
+        if self.exclusive_prototype_count < MAX_TRACKED_EXCLUSIVE_PROTOTYPES {
+            self.exclusive_prototypes[self.exclusive_prototype_count as usize] =
+                (unit_proto_hash, owning_sub_commander_hash);
+            self.exclusive_prototype_count += 1;
+        }
+    }
+
+    pub fn configure_player_sub_commander_profile(
+        &mut self,
+        slot: u8,
+        profile: SubCommanderRuntimeProfile,
+    ) {
+        if (slot as u32) >= MAX_PLAYERS {
+            return;
+        }
+        if profile.exclusive_prototype_hash != 0 && profile.sub_commander_hash != 0 {
+            self.register_exclusive_prototype(
+                profile.exclusive_prototype_hash,
+                profile.sub_commander_hash,
+            );
+        }
+        self.players[slot as usize].sub_commander = profile;
+    }
+
+    pub fn can_player_produce_unit(&self, slot: u8, unit_proto_hash: u32) -> bool {
+        if (slot as u32) >= MAX_PLAYERS {
+            return false;
+        }
+        let sc = &self.players[slot as usize].sub_commander;
+        if let Some(uspec) = self.find_unit_spec(unit_proto_hash)
+            && uspec.required_sub_commander_hash != 0
+            && uspec.required_sub_commander_hash != sc.sub_commander_hash
+        {
+            return false;
+        }
+        let mut e_i: u32 = 0;
+        while e_i < self.exclusive_prototype_count {
+            let (u_hash, req_sc_hash) = self.exclusive_prototypes[e_i as usize];
+            if u_hash == unit_proto_hash && req_sc_hash != sc.sub_commander_hash {
+                return false;
+            }
+            e_i += 1;
+        }
+        let disabled_len = (sc.disabled_unit_count as u32).min(MAX_SUB_COMMANDER_DISABLED_UNITS);
+        let mut d_i: u32 = 0;
+        while d_i < disabled_len {
+            if sc.disabled_unit_hashes[d_i as usize] == unit_proto_hash {
+                return false;
+            }
+            d_i += 1;
+        }
+        true
+    }
+
+    pub fn effective_unit_cost(&self, slot: u8, spec: &UnitRuntimeSpec) -> i32 {
+        if spec.cost_credits <= 0 {
+            return 0;
+        }
+        if (slot as u32) >= MAX_PLAYERS {
+            return spec.cost_credits;
+        }
+        let sc = &self.players[slot as usize].sub_commander;
+        let cat_idx = (spec.production_category as u32).min(3);
+        let cat_bps = sc.category_modifiers_bps[cat_idx as usize] as i64;
+        let glob_bps = sc.cost_bps as i64;
+        ((((spec.cost_credits as i64) * cat_bps) / (BPS_SCALE as i64)) * glob_bps
+            / (BPS_SCALE as i64))
+            .max(1) as i32
+    }
+
+    pub fn effective_unit_build_ticks(&self, slot: u8, spec: &UnitRuntimeSpec) -> u32 {
+        let base_ticks = spec.build_ticks.max(1) as i64;
+        if (slot as u32) >= MAX_PLAYERS {
+            return base_ticks as u32;
+        }
+        let bt_bps = self.players[slot as usize].sub_commander.build_time_bps as i64;
+        ((base_ticks * bt_bps) / (BPS_SCALE as i64)).max(1) as u32
+    }
+
+    pub fn effective_unit_max_hp(&self, slot: u8, spec: &UnitRuntimeSpec) -> i32 {
+        let base_hp = spec.max_hp.max(1) as i64;
+        if (slot as u32) >= MAX_PLAYERS {
+            return base_hp as i32;
+        }
+        let hp_bps = self.players[slot as usize].sub_commander.hp_bps as i64;
+        ((base_hp * hp_bps) / (BPS_SCALE as i64)).max(1) as i32
+    }
+
+    pub fn effective_unit_speed(&self, slot: u8, spec: &UnitRuntimeSpec) -> i32 {
+        if spec.speed_cm_per_sec <= 0 {
+            return 0;
+        }
+        if (slot as u32) >= MAX_PLAYERS {
+            return spec.speed_cm_per_sec;
+        }
+        let spd_bps = self.players[slot as usize].sub_commander.speed_bps as i64;
+        (((spec.speed_cm_per_sec as i64) * spd_bps) / (BPS_SCALE as i64)).max(1) as i32
+    }
+
+    pub fn effective_structure_cost(&self, slot: u8, spec: &StructureRuntimeSpec) -> i32 {
+        if spec.cost_credits <= 0 {
+            return 0;
+        }
+        if (slot as u32) >= MAX_PLAYERS {
+            return spec.cost_credits;
+        }
+        let sc = &self.players[slot as usize].sub_commander;
+        let cat_bps = if spec.is_superweapon
+            && sc.category_modifiers_bps[SUB_COMMANDER_CAT_SUPERWEAPON as usize] != BPS_SCALE
+        {
+            sc.category_modifiers_bps[SUB_COMMANDER_CAT_SUPERWEAPON as usize]
+        } else {
+            sc.category_modifiers_bps[SUB_COMMANDER_CAT_STRUCTURE as usize]
+        } as i64;
+        let glob_bps = sc.cost_bps as i64;
+        ((((spec.cost_credits as i64) * cat_bps) / (BPS_SCALE as i64)) * glob_bps
+            / (BPS_SCALE as i64))
+            .max(1) as i32
+    }
+
+    pub fn effective_structure_build_ticks(&self, slot: u8, base_ticks: u16) -> u32 {
+        let base = base_ticks.max(1) as i64;
+        if (slot as u32) >= MAX_PLAYERS {
+            return base as u32;
+        }
+        let bt_bps = self.players[slot as usize].sub_commander.build_time_bps as i64;
+        ((base * bt_bps) / (BPS_SCALE as i64)).max(1) as u32
+    }
+
+    pub fn effective_structure_max_hp(&self, slot: u8, spec: &StructureRuntimeSpec) -> i32 {
+        let base_hp = spec.max_hp.max(1) as i64;
+        if (slot as u32) >= MAX_PLAYERS {
+            return base_hp as i32;
+        }
+        let hp_bps = self.players[slot as usize].sub_commander.hp_bps as i64;
+        ((base_hp * hp_bps) / (BPS_SCALE as i64)).max(1) as i32
     }
 
     pub fn register_hq_harvester_pair(&mut self, hq_proto_hash: u32, harvester_proto_hash: u32) {
@@ -533,6 +734,7 @@ impl EconomyProductionSystem {
             global_revealed: false,
             hq_proto_hash,
             mcr_proto_hash,
+            sub_commander: SubCommanderRuntimeProfile::default(),
         };
     }
 
@@ -614,6 +816,8 @@ impl EconomyProductionSystem {
         let pos_z_cm =
             (terrain.tile_at(tile_x0, tile_y0).base_elevation() as i32) * ELEVATION_STEP_CM;
 
+        let effective_max_hp = self.effective_structure_max_hp(owner_slot, &spec);
+        let effective_cost = self.effective_structure_cost(owner_slot, &spec);
         let ent = EntityState {
             entity_id: eid,
             prototype_hash_id: spec.prototype_hash_id,
@@ -634,9 +838,9 @@ impl EconomyProductionSystem {
             footprint_h: spec.footprint_h,
             hull_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
             turret_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
-            hp_current: spec.max_hp,
-            hp_max_base: spec.max_hp,
-            hp_max_effective: spec.max_hp,
+            hp_current: effective_max_hp,
+            hp_max_base: effective_max_hp,
+            hp_max_effective: effective_max_hp,
             shield_current: spec.max_shield,
             shield_max: spec.max_shield,
             build_progress_bps: 10_000,
@@ -644,7 +848,7 @@ impl EconomyProductionSystem {
             squad_alive: 1,
             squad_max: 1,
             veterancy_rank: VeterancyRank::Rookie,
-            base_cost_credits: spec.cost_credits,
+            base_cost_credits: effective_cost,
             sight_radius_cm: spec.sight_radius_cm,
             stealth_detect_radius_cm: spec.stealth_detect_radius_cm,
             power_output_base: spec.power_output,
@@ -756,6 +960,9 @@ impl EconomyProductionSystem {
             AltitudeBand::LowAlt => 450,
             AltitudeBand::HighAlt => 900,
         };
+        let effective_max_hp = self.effective_unit_max_hp(owner_slot, &spec);
+        let effective_cost = self.effective_unit_cost(owner_slot, &spec);
+        let effective_speed = self.effective_unit_speed(owner_slot, &spec);
         let ent = EntityState {
             entity_id: eid,
             prototype_hash_id: spec.prototype_hash_id,
@@ -772,17 +979,17 @@ impl EconomyProductionSystem {
             pos_z_cm: z_cm,
             hull_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
             turret_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
-            hp_current: spec.max_hp,
-            hp_max_base: spec.max_hp,
-            hp_max_effective: spec.max_hp,
+            hp_current: effective_max_hp,
+            hp_max_base: effective_max_hp,
+            hp_max_effective: effective_max_hp,
             shield_current: spec.max_shield,
             shield_max: spec.max_shield,
             build_progress_bps: 10_000,
             squad_alive: spec.squad_max.max(1),
             squad_max: spec.squad_max.max(1),
             veterancy_rank: VeterancyRank::Rookie,
-            base_cost_credits: spec.cost_credits,
-            base_speed_cm_per_sec: spec.speed_cm_per_sec,
+            base_cost_credits: effective_cost,
+            base_speed_cm_per_sec: effective_speed,
             sight_radius_cm: spec.sight_radius_cm,
             stealth_detect_radius_cm: spec.stealth_detect_radius_cm,
             rvo_mass: spec.rvo_mass.max(1),
@@ -1020,8 +1227,9 @@ impl EconomyProductionSystem {
             return Err(EconomyCommandError::OutsideBuildRadius);
         }
 
-        let down_payment = if spec.cost_credits > 0 {
-            (((spec.cost_credits as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32
+        let effective_cost = self.effective_structure_cost(slot, &spec);
+        let down_payment = if effective_cost > 0 {
+            (((effective_cost as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32
         } else {
             0
         };
@@ -1034,12 +1242,14 @@ impl EconomyProductionSystem {
         }
 
         self.players[slot as usize].credits -= down_payment;
-        let initial_hp = (((spec.max_hp as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
-        let build_ticks = if spec.is_hfs_tunnel_hub && !within_build_radius {
+        let effective_max_hp = self.effective_structure_max_hp(slot, &spec);
+        let initial_hp = (((effective_max_hp as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
+        let base_build_ticks = if spec.is_hfs_tunnel_hub && !within_build_radius {
             sockets.tunnel_node.forward_drill_ticks
         } else {
             spec.build_ticks.max(1)
         };
+        let build_ticks = self.effective_structure_build_ticks(slot, base_build_ticks);
 
         let pos_z_cm = (terrain.tile_at(tx0, ty0).base_elevation() as i32) * ELEVATION_STEP_CM;
         let eid = self.allocate_entity_id();
@@ -1064,8 +1274,8 @@ impl EconomyProductionSystem {
             hull_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
             turret_yaw_cdeg: CANONICAL_SOUTH_FACING_CDEG,
             hp_current: initial_hp,
-            hp_max_base: spec.max_hp,
-            hp_max_effective: spec.max_hp,
+            hp_max_base: effective_max_hp,
+            hp_max_effective: effective_max_hp,
             shield_current: 0,
             shield_max: spec.max_shield,
             build_progress_bps: 1_500,
@@ -1073,7 +1283,7 @@ impl EconomyProductionSystem {
             squad_alive: 1,
             squad_max: 1,
             veterancy_rank: VeterancyRank::Rookie,
-            base_cost_credits: spec.cost_credits,
+            base_cost_credits: effective_cost,
             sight_radius_cm: spec.sight_radius_cm,
             stealth_detect_radius_cm: spec.stealth_detect_radius_cm,
             power_output_base: spec.power_output,
@@ -1111,11 +1321,11 @@ impl EconomyProductionSystem {
             paused: false,
             entity_id: eid,
             prototype_hash_id: spec.prototype_hash_id,
-            total_cost_credits: spec.cost_credits,
+            total_cost_credits: effective_cost,
             down_payment_credits: down_payment,
             paid_credits: down_payment,
             work_done_bps_ticks: 0,
-            total_work_bps_ticks: (build_ticks as u32) * 10_000,
+            total_work_bps_ticks: build_ticks * 10_000,
         };
         Ok(())
     }
@@ -1292,6 +1502,12 @@ impl EconomyProductionSystem {
             .find_unit_spec(unit_proto)
             .ok_or(EconomyCommandError::UnknownPrototypeHash(unit_proto))?;
 
+        if !self.can_player_produce_unit(slot, uspec.prototype_hash_id) {
+            return Err(EconomyCommandError::PrototypeRestrictedBySubCommander(
+                uspec.prototype_hash_id,
+            ));
+        }
+
         // Enforce Commando Hero Limit 1
         if uspec.is_commando {
             let slice = entities.as_slice();
@@ -1344,14 +1560,16 @@ impl EconomyProductionSystem {
         }
 
         let chosen = best_q_idx.ok_or(EconomyCommandError::QueueFullOrEmpty)?;
+        let effective_cost = self.effective_unit_cost(slot, &uspec);
+        let effective_build_ticks = self.effective_unit_build_ticks(slot, &uspec);
         let pq = &mut self.producer_queues[chosen as usize];
         let pos = pq.queue_len as u32;
         pq.items[pos as usize] = UnitQueueItem {
             unit_proto_hash: uspec.prototype_hash_id,
-            total_cost_credits: uspec.cost_credits,
+            total_cost_credits: effective_cost,
             paid_credits: 0,
             work_done_bps_ticks: 0,
-            total_work_bps_ticks: (uspec.build_ticks.max(1) as u32) * 10_000,
+            total_work_bps_ticks: effective_build_ticks * 10_000,
             is_mcr: uspec.is_mcr,
         };
         pq.queue_len += 1;
@@ -2478,7 +2696,33 @@ impl EconomyProductionSystem {
             w.write_bool(ps.global_revealed)?;
             w.write_u32_le(ps.hq_proto_hash)?;
             w.write_u32_le(ps.mcr_proto_hash)?;
+            w.write_u32_le(ps.sub_commander.sub_commander_hash)?;
+            w.write_i32_le(ps.sub_commander.cost_bps)?;
+            w.write_i32_le(ps.sub_commander.hp_bps)?;
+            w.write_i32_le(ps.sub_commander.damage_bps)?;
+            w.write_i32_le(ps.sub_commander.speed_bps)?;
+            w.write_i32_le(ps.sub_commander.build_time_bps)?;
+            let mut cm: u32 = 0;
+            while cm < 6 {
+                w.write_i32_le(ps.sub_commander.category_modifiers_bps[cm as usize])?;
+                cm += 1;
+            }
+            w.write_u8(ps.sub_commander.disabled_unit_count)?;
+            let mut du: u32 = 0;
+            while du < MAX_SUB_COMMANDER_DISABLED_UNITS {
+                w.write_u32_le(ps.sub_commander.disabled_unit_hashes[du as usize])?;
+                du += 1;
+            }
+            w.write_u32_le(ps.sub_commander.exclusive_prototype_hash)?;
             p += 1;
+        }
+
+        w.write_u32_le(self.exclusive_prototype_count)?;
+        let mut ex_i: u32 = 0;
+        while ex_i < self.exclusive_prototype_count {
+            w.write_u32_le(self.exclusive_prototypes[ex_i as usize].0)?;
+            w.write_u32_le(self.exclusive_prototypes[ex_i as usize].1)?;
+            ex_i += 1;
         }
 
         w.write_u32_le(self.producer_queue_count)?;
@@ -2596,6 +2840,41 @@ impl EconomyProductionSystem {
             let global_revealed = r.read_bool()?;
             let hq_proto_hash = r.read_u32_le()?;
             let mcr_proto_hash = r.read_u32_le()?;
+            let sub_commander_hash = r.read_u32_le()?;
+            let cost_bps = r.read_i32_le()?;
+            let hp_bps = r.read_i32_le()?;
+            let damage_bps = r.read_i32_le()?;
+            let speed_bps = r.read_i32_le()?;
+            let build_time_bps = r.read_i32_le()?;
+            let mut category_modifiers_bps = [BPS_SCALE; 6];
+            let mut cm: u32 = 0;
+            while cm < 6 {
+                category_modifiers_bps[cm as usize] = r.read_i32_le()?;
+                cm += 1;
+            }
+            let disabled_unit_count = r.read_u8()?;
+            if (disabled_unit_count as u32) > MAX_SUB_COMMANDER_DISABLED_UNITS {
+                return Err(SnapshotError::InvalidData);
+            }
+            let mut disabled_unit_hashes = [0_u32; 8];
+            let mut du: u32 = 0;
+            while du < MAX_SUB_COMMANDER_DISABLED_UNITS {
+                disabled_unit_hashes[du as usize] = r.read_u32_le()?;
+                du += 1;
+            }
+            let exclusive_prototype_hash = r.read_u32_le()?;
+            let sub_commander = SubCommanderRuntimeProfile {
+                sub_commander_hash,
+                cost_bps,
+                hp_bps,
+                damage_bps,
+                speed_bps,
+                build_time_bps,
+                category_modifiers_bps,
+                disabled_unit_hashes,
+                disabled_unit_count,
+                exclusive_prototype_hash,
+            };
 
             self.players[p as usize] = PlayerEconomyState {
                 active,
@@ -2626,8 +2905,24 @@ impl EconomyProductionSystem {
                 global_revealed,
                 hq_proto_hash,
                 mcr_proto_hash,
+                sub_commander,
             };
             p += 1;
+        }
+
+        let excl_count = r.read_u32_le()?;
+        if excl_count > MAX_TRACKED_EXCLUSIVE_PROTOTYPES {
+            return Err(SnapshotError::InvalidData);
+        }
+        self.exclusive_prototype_count = excl_count;
+        let mut ex_i: u32 = 0;
+        while ex_i < excl_count {
+            self.exclusive_prototypes[ex_i as usize] = (r.read_u32_le()?, r.read_u32_le()?);
+            ex_i += 1;
+        }
+        while ex_i < MAX_TRACKED_EXCLUSIVE_PROTOTYPES {
+            self.exclusive_prototypes[ex_i as usize] = (0, 0);
+            ex_i += 1;
         }
 
         let pq_count = r.read_u32_le()?;
@@ -2731,6 +3026,27 @@ impl EconomyProductionSystem {
             h.write_u32_le(ps.doctrine_work_done_bps_ticks);
             h.write_u16_le(ps.zero_structures_ticks);
             h.write_u8(u8::from(ps.global_revealed));
+            h.write_u32_le(ps.sub_commander.sub_commander_hash);
+            h.write_i32_le(ps.sub_commander.cost_bps);
+            h.write_i32_le(ps.sub_commander.hp_bps);
+            h.write_i32_le(ps.sub_commander.damage_bps);
+            h.write_i32_le(ps.sub_commander.speed_bps);
+            h.write_i32_le(ps.sub_commander.build_time_bps);
+            let mut cm: u32 = 0;
+            while cm < 6 {
+                h.write_i32_le(ps.sub_commander.category_modifiers_bps[cm as usize]);
+                cm += 1;
+            }
+            h.write_u8(ps.sub_commander.disabled_unit_count);
+            let mut du: u32 = 0;
+            while du
+                < (ps.sub_commander.disabled_unit_count as u32)
+                    .min(MAX_SUB_COMMANDER_DISABLED_UNITS)
+            {
+                h.write_u32_le(ps.sub_commander.disabled_unit_hashes[du as usize]);
+                du += 1;
+            }
+            h.write_u32_le(ps.sub_commander.exclusive_prototype_hash);
             let mut l: u32 = 0;
             while l < 2 {
                 let sc = &ps.scaffolds[l as usize];
@@ -2742,6 +3058,14 @@ impl EconomyProductionSystem {
                 l += 1;
             }
             p += 1;
+        }
+
+        h.write_u32_le(self.exclusive_prototype_count);
+        let mut ex_i: u32 = 0;
+        while ex_i < self.exclusive_prototype_count {
+            h.write_u32_le(self.exclusive_prototypes[ex_i as usize].0);
+            h.write_u32_le(self.exclusive_prototypes[ex_i as usize].1);
+            ex_i += 1;
         }
 
         h.write_u32_le(self.producer_queue_count);

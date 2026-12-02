@@ -54,8 +54,10 @@ use crate::traits::trait_registry::{
     TraitValidationError, apply_production_veterancy_boost_if_active,
 };
 use crate::world::economy_production::{
-    EconomyProductionSystem, MAX_PLAYERS, MatchEndReason, PowerGridTier, StructureRuntimeSpec,
-    UnitRuntimeSpec,
+    EconomyProductionSystem, MAX_PLAYERS, MAX_SUB_COMMANDER_DISABLED_UNITS, MatchEndReason,
+    PowerGridTier, SUB_COMMANDER_CAT_AIR, SUB_COMMANDER_CAT_INFANTRY, SUB_COMMANDER_CAT_NAVAL,
+    SUB_COMMANDER_CAT_STRUCTURE, SUB_COMMANDER_CAT_SUPERWEAPON, SUB_COMMANDER_CAT_VEHICLES,
+    StructureRuntimeSpec, SubCommanderRuntimeProfile, UnitRuntimeSpec,
 };
 use crate::world::entity::{
     CloakMode, EntityKind, EntityState, EntityStatusFlags, NEUTRAL_OWNER_SLOT, NativeWeaponSlot,
@@ -173,14 +175,143 @@ impl SimWorld {
         }
     }
 
+    /// Configures `slot`'s runtime Sub-Commander modifiers (`cost_bps`, `hp_bps`, `damage_bps`,
+    /// `speed_bps`, `build_time_bps`, `category_modifiers_bps`, `disabled_units`, `exclusive_prototype`)
+    /// from `FactionRegistry`. Pass `None` (or `Some("")`) to reset to the base faction identity (`10_000` bps).
+    pub fn configure_player_sub_commander(
+        &mut self,
+        slot: u8,
+        registry: &FactionRegistry,
+        faction_id: &str,
+        sub_commander_id: Option<&str>,
+    ) -> bool {
+        if (slot as u32) >= MAX_PLAYERS {
+            return false;
+        }
+        let Some(fb) = registry.factions.get(faction_id) else {
+            return false;
+        };
+
+        let sc_len = fb.sub_commanders.len() as u32;
+        let mut s_i: u32 = 0;
+        while s_i < sc_len {
+            let sc = &fb.sub_commanders[s_i as usize];
+            if let Some(ref excl_id) = sc.exclusive_prototype {
+                self.economy.register_exclusive_prototype(
+                    prototype_hash_id_from_str(excl_id),
+                    prototype_hash_id_from_str(&sc.id),
+                );
+            }
+            s_i += 1;
+        }
+
+        let clean_id = sub_commander_id.map(str::trim).filter(|s| !s.is_empty());
+        let profile = if let Some(sc_id) = clean_id {
+            let Some(sc) = fb.find_sub_commander(sc_id) else {
+                return false;
+            };
+            let mut cat_mods = [BPS_SCALE; 6];
+            for (ckey, cval) in &sc.category_modifiers_bps {
+                match ckey.as_str() {
+                    "Infantry" => cat_mods[SUB_COMMANDER_CAT_INFANTRY as usize] = *cval,
+                    "Vehicles" | "Vehicle" => cat_mods[SUB_COMMANDER_CAT_VEHICLES as usize] = *cval,
+                    "Air" => cat_mods[SUB_COMMANDER_CAT_AIR as usize] = *cval,
+                    "Naval" => cat_mods[SUB_COMMANDER_CAT_NAVAL as usize] = *cval,
+                    "Structure" | "Structures" => {
+                        cat_mods[SUB_COMMANDER_CAT_STRUCTURE as usize] = *cval
+                    }
+                    "Superweapon" | "Superweapons" => {
+                        cat_mods[SUB_COMMANDER_CAT_SUPERWEAPON as usize] = *cval
+                    }
+                    _ => {}
+                }
+            }
+            let mut disabled_hashes = [0_u32; 8];
+            let mut disabled_count: u8 = 0;
+            for du in &sc.disabled_units {
+                if (disabled_count as u32) >= MAX_SUB_COMMANDER_DISABLED_UNITS {
+                    break;
+                }
+                disabled_hashes[disabled_count as usize] = prototype_hash_id_from_str(du);
+                disabled_count += 1;
+            }
+            SubCommanderRuntimeProfile {
+                sub_commander_hash: prototype_hash_id_from_str(&sc.id),
+                cost_bps: sc.cost_bps,
+                hp_bps: sc.hp_bps,
+                damage_bps: sc.damage_bps,
+                speed_bps: sc.speed_bps,
+                build_time_bps: sc.build_time_bps,
+                category_modifiers_bps: cat_mods,
+                disabled_unit_hashes: disabled_hashes,
+                disabled_unit_count: disabled_count,
+                exclusive_prototype_hash: sc
+                    .exclusive_prototype
+                    .as_deref()
+                    .map_or(0, prototype_hash_id_from_str),
+            }
+        } else {
+            SubCommanderRuntimeProfile::default()
+        };
+
+        self.economy
+            .configure_player_sub_commander_profile(slot, profile);
+
+        if self.tick == 0 {
+            let ids_len = self.entities.len();
+            let mut idx: u32 = 0;
+            while idx < ids_len {
+                let eid = self.entities.ids_slice()[idx as usize];
+                let Some(e_snap) = self.entities.get(eid).copied() else {
+                    idx += 1;
+                    continue;
+                };
+                if e_snap.owner_slot == slot && e_snap.hp_current > 0 && !e_snap.is_scaffold {
+                    if e_snap.kind == EntityKind::Structure
+                        && let Some(spec) =
+                            self.economy.find_structure_spec(e_snap.prototype_hash_id)
+                    {
+                        let eff_hp = self.economy.effective_structure_max_hp(slot, &spec);
+                        let eff_cost = self.economy.effective_structure_cost(slot, &spec);
+                        if let Some(e_mut) = self.entities.get_mut(eid) {
+                            e_mut.hp_max_base = eff_hp;
+                            e_mut.base_cost_credits = eff_cost;
+                            e_mut.recompute_effective_max_hp(false);
+                            e_mut.hp_current = e_mut.hp_max_effective;
+                        }
+                    } else if e_snap.kind == EntityKind::Unit
+                        && let Some(spec) = self.economy.find_unit_spec(e_snap.prototype_hash_id)
+                    {
+                        let eff_hp = self.economy.effective_unit_max_hp(slot, &spec);
+                        let eff_cost = self.economy.effective_unit_cost(slot, &spec);
+                        let eff_speed = self.economy.effective_unit_speed(slot, &spec);
+                        if let Some(e_mut) = self.entities.get_mut(eid) {
+                            e_mut.hp_max_base = eff_hp;
+                            e_mut.base_cost_credits = eff_cost;
+                            e_mut.base_speed_cm_per_sec = eff_speed;
+                            e_mut.recompute_effective_max_hp(false);
+                            e_mut.hp_current = e_mut.hp_max_effective;
+                        }
+                        if let Some(ag_mut) = self.rvo.agent_by_id_mut(eid) {
+                            ag_mut.max_speed_cm_ps = eff_speed.max(100);
+                        }
+                    }
+                }
+                idx += 1;
+            }
+        }
+        true
+    }
+
     /// Configures `slot` as a faction-agnostic `4`-Layer Adaptive AI player (`0` hardcoded faction IDs).
-    /// Discovers all structures, units, weapons, traits, doctrines, and powers from `FactionRegistry`.
+    /// Discovers all structures, units, weapons, traits, doctrines, and powers from `FactionRegistry`,
+    /// honoring any Sub-Commander specified in `config.sub_commander_hash` (or already configured on `slot`).
     pub fn configure_ai_player_from_registry(
         &mut self,
         slot: u8,
         registry: &FactionRegistry,
         faction_id_opt: Option<&str>,
-        config: AiPlayerConfig,
+        mut config: AiPlayerConfig,
     ) -> bool {
         if (slot as u32) >= MAX_PLAYERS {
             return false;
@@ -197,6 +328,24 @@ impl SimWorld {
         let Some(fb) = registry.factions.get(resolved_fid) else {
             return false;
         };
+        if config.sub_commander_hash != 0 {
+            let Some(sc) = fb.find_sub_commander_by_hash(config.sub_commander_hash) else {
+                return false;
+            };
+            let sc_id = sc.id.as_str();
+            if !self.configure_player_sub_commander(slot, registry, resolved_fid, Some(sc_id)) {
+                return false;
+            }
+        } else {
+            let existing_sc_hash = self.economy.players[slot as usize]
+                .sub_commander
+                .sub_commander_hash;
+            if existing_sc_hash != 0 {
+                config.sub_commander_hash = existing_sc_hash;
+            } else {
+                let _ = self.configure_player_sub_commander(slot, registry, resolved_fid, None);
+            }
+        }
         let catalog = AiCatalog::from_faction_blueprint(
             fb,
             &self.traits,
@@ -211,6 +360,36 @@ impl SimWorld {
         }
         self.ai.slots[slot as usize].configure(slot, config, catalog, &self.terrain);
         true
+    }
+
+    pub fn configure_ai_player_with_sub_commander(
+        &mut self,
+        slot: u8,
+        registry: &FactionRegistry,
+        faction_id_opt: Option<&str>,
+        sub_commander_id: Option<&str>,
+        mut config: AiPlayerConfig,
+    ) -> bool {
+        if (slot as u32) >= MAX_PLAYERS {
+            return false;
+        }
+        let resolved_fid = if let Some(fid) = faction_id_opt {
+            fid
+        } else {
+            let hq_hash = self.economy.players[slot as usize].hq_proto_hash;
+            let Some((fid, _)) = registry.structures_by_hash.get(&hq_hash) else {
+                return false;
+            };
+            fid.as_str()
+        };
+        if !self.configure_player_sub_commander(slot, registry, resolved_fid, sub_commander_id) {
+            return false;
+        }
+        config.sub_commander_hash = sub_commander_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or(0, prototype_hash_id_from_str);
+        self.configure_ai_player_from_registry(slot, registry, Some(resolved_fid), config)
     }
 
     pub fn disable_ai_player(&mut self, slot: u8) {
@@ -373,11 +552,23 @@ impl SimWorld {
                     is_harvester: u.is_harvester,
                     is_engineer: u.is_engineer,
                     is_commando: u.is_commando,
+                    required_sub_commander_hash: u
+                        .required_sub_commander
+                        .as_deref()
+                        .map_or(0, prototype_hash_id_from_str),
                     producer_hashes: prod_hashes,
                     fireport_capacity: trait_spec.fireport_capacity,
                     native_weapon_count: w_count,
                     native_weapons,
                 });
+            }
+            for sc in &fb.sub_commanders {
+                if let Some(ref excl_id) = sc.exclusive_prototype {
+                    self.economy.register_exclusive_prototype(
+                        prototype_hash_id_from_str(excl_id),
+                        prototype_hash_id_from_str(&sc.id),
+                    );
+                }
             }
             if faction_hq_hash != 0 && faction_harv_hash != 0 {
                 self.economy
@@ -429,6 +620,7 @@ impl SimWorld {
                 is_harvester: false,
                 is_engineer: false,
                 is_commando: false,
+                required_sub_commander_hash: 0,
                 producer_hashes: [0; 2],
                 fireport_capacity: 0,
                 native_weapon_count: 1,
@@ -460,6 +652,7 @@ impl SimWorld {
                 is_harvester: false,
                 is_engineer: false,
                 is_commando: false,
+                required_sub_commander_hash: 0,
                 producer_hashes: [0; 2],
                 fireport_capacity: 0,
                 native_weapon_count: 0,
@@ -491,6 +684,7 @@ impl SimWorld {
                 is_harvester: false,
                 is_engineer: false,
                 is_commando: false,
+                required_sub_commander_hash: 0,
                 producer_hashes: [0; 2],
                 fireport_capacity: 0,
                 native_weapon_count: 0,
@@ -580,6 +774,7 @@ impl SimWorld {
                         is_harvester: false,
                         is_engineer: false,
                         is_commando: false,
+                        required_sub_commander_hash: 0,
                         producer_hashes: [0; 2],
                         fireport_capacity: 0,
                         native_weapon_count: 0,
@@ -1726,6 +1921,8 @@ impl SimWorld {
             }
             2 | 3 => {
                 // Tier 2: Precision Glide Strike / Tactical Strike
+                let dmg_bps = self.economy.players[slot as usize].sub_commander.damage_bps;
+                let raw_dmg = (((480_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
                 self.traits.apply_radial_area_damage(
                     slot,
                     team_id,
@@ -1733,7 +1930,7 @@ impl SimWorld {
                     hdr.target_y_cm,
                     600,
                     WeaponDamageType::ArtilleryHeSiege,
-                    480,
+                    raw_dmg,
                     0,
                     2_500,
                     &self.terrain,
@@ -1918,9 +2115,11 @@ impl SimWorld {
 
     fn step_weapons_and_ballistics(&mut self) {
         let mut power_tiers = [PowerGridTier::Normal; 8];
+        let mut sub_cmd_dmg_bps = [BPS_SCALE; 8];
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
             power_tiers[p as usize] = self.economy.players[p as usize].power_tier;
+            sub_cmd_dmg_bps[p as usize] = self.economy.players[p as usize].sub_commander.damage_bps;
             p += 1;
         }
         let docs = self.researched_doctrine_array();
@@ -1966,7 +2165,7 @@ impl SimWorld {
                 }
 
                 if shooter.attack_ground_active {
-                    let fired = self.ballistics.fire_weapon_with_context(
+                    let fired = self.ballistics.fire_weapon_with_sub_commanders(
                         FireWeaponParams {
                             shooter_id,
                             weapon_slot_index: w_i as u8,
@@ -1983,6 +2182,7 @@ impl SimWorld {
                         &self.balance,
                         Some(&mut self.traits),
                         Some(&docs),
+                        Some(&sub_cmd_dmg_bps),
                         &mut self.entities,
                         &mut report,
                     );
@@ -2020,7 +2220,7 @@ impl SimWorld {
                         && let Some(t_snap) = self.entities.get(tid).copied()
                         && t_snap.hp_current > 0
                     {
-                        let fired = self.ballistics.fire_weapon_with_context(
+                        let fired = self.ballistics.fire_weapon_with_sub_commanders(
                             FireWeaponParams {
                                 shooter_id,
                                 weapon_slot_index: w_i as u8,
@@ -2037,6 +2237,7 @@ impl SimWorld {
                             &self.balance,
                             Some(&mut self.traits),
                             Some(&docs),
+                            Some(&sub_cmd_dmg_bps),
                             &mut self.entities,
                             &mut report,
                         );

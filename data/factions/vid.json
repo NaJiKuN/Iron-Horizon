@@ -364,7 +364,7 @@
           "altitude_band": "Surface",
           "production_category": "Infantry",
           "armor_class": "Infantry_Unarmored",
-          "max_hp": 330,
+          "max_hp": 320,
           "cost_credits": 250,
           "build_ticks": 100,
           "speed_cm_per_sec": 430,
@@ -849,7 +849,7 @@
           "production_category": "Air",
           "armor_class": "Aircraft_Light_Air",
           "max_hp": 200,
-          "cost_credits": 540,
+          "cost_credits": 560,
           "build_ticks": 140,
           "speed_cm_per_sec": 1580,
           "sight_radius_cm": 2700,
@@ -862,7 +862,7 @@
           "weapons": [
             {
               "damage_type": "ATGM_TopAttack",
-              "damage_hp": 145,
+              "damage_hp": 140,
               "cooldown_ticks": 40,
               "range_cm": 600,
               "splash_radius_cm": 180,
@@ -1137,13 +1137,13 @@
         {
           "id": "vid_pyro_assault_guards",
           "extends": "vid_shock_guards",
-          "cost_credits": 340,
+          "cost_credits": 390,
           "build_ticks": 120,
           "squad_max": 4,
           "weapons": [
             {
               "damage_type": "Thermobaric_Hazmat",
-              "damage_hp": 48,
+              "damage_hp": 42,
               "cooldown_ticks": 26,
               "range_cm": 1500,
               "splash_radius_cm": 210,
@@ -1450,14 +1450,15 @@
       "sub_commanders": [
         {
           "id": "vid_kozlov_heavy_air",
-          "cost_bps": 10500,
-          "hp_bps": 11200,
+          "cost_bps": 10300,
+          "hp_bps": 10800,
           "damage_bps": 10000,
           "speed_bps": 9500,
           "build_time_bps": 10000,
+          "exclusive_prototype": "vid_korsar_air_cruiser",
           "category_modifiers_bps": {
             "Air": 9200,
-            "Infantry": 11000
+            "Infantry": 10800
           },
           "specialty_modifiers_bps": {
             "heavy_armor_air_cruiser_hp_bps": 11200,
@@ -1470,9 +1471,10 @@
           "id": "vid_morozova_thermo_siege",
           "cost_bps": 10000,
           "hp_bps": 10000,
-          "damage_bps": 11500,
+          "damage_bps": 11200,
           "speed_bps": 9600,
           "build_time_bps": 10000,
+          "exclusive_prototype": "vid_volcano_siege_howitzer",
           "category_modifiers_bps": {
             "Air": 11200
           },
@@ -1490,6 +1492,7 @@
           "damage_bps": 11200,
           "speed_bps": 10000,
           "build_time_bps": 9500,
+          "exclusive_prototype": "vid_magnetar_arc_colossus",
           "category_modifiers_bps": {
             "Vehicles": 10000
           },

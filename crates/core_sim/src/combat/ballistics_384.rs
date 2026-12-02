@@ -714,6 +714,34 @@ impl BallisticsArena384 {
         entities: &mut SparseSet<EntityState>,
         out_report: &mut BallisticsTickReport,
     ) -> bool {
+        self.fire_weapon_with_sub_commanders(
+            params,
+            power_tiers,
+            terrain,
+            sensors,
+            balance,
+            traits_opt,
+            researched_doctrines_opt,
+            None,
+            entities,
+            out_report,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fire_weapon_with_sub_commanders(
+        &mut self,
+        params: FireWeaponParams,
+        power_tiers: &[PowerGridTier; 8],
+        terrain: &TerrainGrid,
+        sensors: &SensorGrid4Hz,
+        balance: &BalanceMatrix,
+        traits_opt: Option<&mut TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
+        sub_commander_damage_bps_opt: Option<&[i32; 8]>,
+        entities: &mut SparseSet<EntityState>,
+        out_report: &mut BallisticsTickReport,
+    ) -> bool {
         let Some(shooter_snap) = entities.get(params.shooter_id).copied() else {
             return false;
         };
@@ -858,6 +886,12 @@ impl BallisticsArena384 {
         }
 
         let mut dps_bps = shooter_snap.effective_dps_multiplier_bps() as i64;
+        if (shooter_snap.owner_slot as u32) < MAX_PLAYERS
+            && let Some(sub_dmg) = sub_commander_damage_bps_opt
+        {
+            let mod_bps = sub_dmg[shooter_snap.owner_slot as usize].max(1) as i64;
+            dps_bps = (dps_bps * mod_bps) / (BPS_SCALE as i64);
+        }
         if weapon.damage_type == WeaponDamageType::HelionArcEnergy
             && shooter_doc_id == prototype_hash_id_from_str("Optic_Overdrive")
         {

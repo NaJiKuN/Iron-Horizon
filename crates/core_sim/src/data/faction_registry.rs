@@ -205,6 +205,7 @@ pub struct UnitBlueprint {
     pub weapons: Vec<WeaponBlueprint>,
     pub traits: Vec<String>,
     pub active_ability: Option<ActiveAbilityBlueprint>,
+    pub required_sub_commander: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,6 +216,7 @@ pub struct SubCommanderBlueprint {
     pub damage_bps: i32,
     pub speed_bps: i32,
     pub build_time_bps: i32,
+    pub exclusive_prototype: Option<String>,
     pub category_modifiers_bps: BTreeMap<String, i32>,
     pub specialty_modifiers_bps: BTreeMap<String, i32>,
     pub disabled_units: BTreeSet<String>,
@@ -1503,6 +1505,11 @@ impl FactionRegistry {
                         .unwrap_or_default()
                         .into_iter()
                         .collect();
+                let exclusive_prototype = sv
+                    .get_field("exclusive_prototype")
+                    .and_then(PureIntJsonValue::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
 
                 sub_commanders.push(SubCommanderBlueprint {
                     id: String::from(cid),
@@ -1511,11 +1518,68 @@ impl FactionRegistry {
                     damage_bps,
                     speed_bps,
                     build_time_bps,
+                    exclusive_prototype,
                     category_modifiers_bps,
                     specialty_modifiers_bps,
                     disabled_units,
                 });
                 sc_i += 1;
+            }
+        }
+
+        // Cross-validate and cross-link `exclusive_prototype` <-> `UnitBlueprint::required_sub_commander`
+        let sc_total = sub_commanders.len() as u32;
+        let mut sc_idx: u32 = 0;
+        while sc_idx < sc_total {
+            let sc_id = sub_commanders[sc_idx as usize].id.clone();
+            if let Some(excl_id) = sub_commanders[sc_idx as usize].exclusive_prototype.clone() {
+                let Some(u_mut) = units.get_mut(&excl_id) else {
+                    return Err(FactionRegistryError::InvalidField {
+                        entity_id: sc_id,
+                        field: "exclusive_prototype",
+                    });
+                };
+                if let Some(ref existing_req) = u_mut.required_sub_commander {
+                    if existing_req != &sc_id {
+                        return Err(FactionRegistryError::InvalidField {
+                            entity_id: sc_id,
+                            field: "exclusive_prototype",
+                        });
+                    }
+                } else {
+                    u_mut.required_sub_commander = Some(sc_id);
+                }
+            }
+            sc_idx += 1;
+        }
+        for u in units.values() {
+            if let Some(ref req_sc) = u.required_sub_commander {
+                let mut matched = false;
+                let mut si: u32 = 0;
+                while si < sc_total {
+                    let sc = &mut sub_commanders[si as usize];
+                    if &sc.id == req_sc {
+                        matched = true;
+                        if let Some(ref existing_excl) = sc.exclusive_prototype {
+                            if existing_excl != &u.id {
+                                return Err(FactionRegistryError::InvalidField {
+                                    entity_id: u.id.clone(),
+                                    field: "required_sub_commander",
+                                });
+                            }
+                        } else {
+                            sc.exclusive_prototype = Some(u.id.clone());
+                        }
+                        break;
+                    }
+                    si += 1;
+                }
+                if !matched {
+                    return Err(FactionRegistryError::InvalidField {
+                        entity_id: u.id.clone(),
+                        field: "required_sub_commander",
+                    });
+                }
             }
         }
 
@@ -1857,6 +1921,12 @@ impl FactionRegistry {
             } else {
                 parent_opt.as_ref().and_then(|p| p.active_ability.clone())
             };
+        let required_sub_commander = uv
+            .get_field("required_sub_commander")
+            .or_else(|| uv.get_field("sub_commander_exclusive"))
+            .and_then(PureIntJsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
 
         let bp = UnitBlueprint {
             id: String::from(unit_id),
@@ -1886,6 +1956,7 @@ impl FactionRegistry {
             weapons,
             traits,
             active_ability,
+            required_sub_commander,
         };
 
         visiting.remove(unit_id);
@@ -1946,6 +2017,19 @@ impl FactionRegistry {
                     entity_id: String::from(fid),
                     field: "sub_commanders",
                 });
+            }
+            let mut sc_i: u32 = 0;
+            while sc_i < 3 {
+                if fb.sub_commanders[sc_i as usize]
+                    .exclusive_prototype
+                    .is_none()
+                {
+                    return Err(FactionRegistryError::InvalidField {
+                        entity_id: fb.sub_commanders[sc_i as usize].id.clone(),
+                        field: "exclusive_prototype",
+                    });
+                }
+                sc_i += 1;
             }
             if (fb.building_upgrades.len() as u32) != 3 {
                 return Err(FactionRegistryError::InvalidField {
@@ -2019,6 +2103,33 @@ impl FactionRegistry {
 }
 
 impl FactionBlueprint {
+    pub fn find_sub_commander(&self, id: &str) -> Option<&SubCommanderBlueprint> {
+        let len = self.sub_commanders.len() as u32;
+        let mut i: u32 = 0;
+        while i < len {
+            if self.sub_commanders[i as usize].id == id {
+                return Some(&self.sub_commanders[i as usize]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn find_sub_commander_by_hash(&self, hash: u32) -> Option<&SubCommanderBlueprint> {
+        if hash == 0 {
+            return None;
+        }
+        let len = self.sub_commanders.len() as u32;
+        let mut i: u32 = 0;
+        while i < len {
+            if prototype_hash_id_from_str(&self.sub_commanders[i as usize].id) == hash {
+                return Some(&self.sub_commanders[i as usize]);
+            }
+            i += 1;
+        }
+        None
+    }
+
     /// Verifies all `5` Mandatory Baseline Counter Floor pillars (`docs/SPEC.md` §5.2)
     /// for the base faction AND every Sub-Commander's effective roster.
     pub fn validate_five_counter_pillars(&self) -> Result<(), FactionRegistryError> {
@@ -2085,6 +2196,11 @@ impl FactionBlueprint {
 
         for u in self.units.values() {
             if disabled_units.contains(&u.id) {
+                continue;
+            }
+            if let Some(ref req_sc) = u.required_sub_commander
+                && sub_commander_id.as_deref() != Some(req_sc.as_str())
+            {
                 continue;
             }
             if u.speed_cm_per_sec > 0 && u.stealth_detect_radius_cm >= MIN_MOBILE_DETECTOR_RADIUS_CM

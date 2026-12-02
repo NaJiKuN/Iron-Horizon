@@ -405,6 +405,8 @@ pub struct AiCatalog {
     pub power_count: u8,
     pub powers: [AiPowerEntry; 6],
     pub category_cost_bps: [i32; 4],
+    pub structure_cost_bps: i32,
+    pub superweapon_cost_bps: i32,
     pub global_cost_bps: i32,
 }
 
@@ -503,6 +505,8 @@ impl AiCatalog {
                 credit_cost: 0,
             }; 6],
             category_cost_bps: [BPS_SCALE; 4],
+            structure_cost_bps: BPS_SCALE,
+            superweapon_cost_bps: BPS_SCALE,
             global_cost_bps: BPS_SCALE,
         }
     }
@@ -516,19 +520,35 @@ impl AiCatalog {
         let mut cat = Self::new();
         cat.populated = true;
 
-        // Apply sub-commander modifiers if matching ID is present
+        // Collect all exclusive prototypes in this faction and apply matching sub-commander modifiers
+        let mut exclusive_pairs = [(0_u32, 0_u32); 16];
+        let mut exclusive_count: u32 = 0;
         let mut disabled_hashes = [0_u32; 16];
         let mut disabled_count: u32 = 0;
-        if sub_commander_hash != 0 {
+        {
             let sc_len = fb.sub_commanders.len() as u32;
             let mut si: u32 = 0;
             while si < sc_len {
                 let sc = &fb.sub_commanders[si as usize];
-                if prototype_hash_id_from_str(&sc.id) == sub_commander_hash {
+                let sc_hash = prototype_hash_id_from_str(&sc.id);
+                if let Some(ref excl_id) = sc.exclusive_prototype
+                    && exclusive_count < 16
+                {
+                    exclusive_pairs[exclusive_count as usize] =
+                        (prototype_hash_id_from_str(excl_id), sc_hash);
+                    exclusive_count += 1;
+                }
+                if sub_commander_hash != 0 && sc_hash == sub_commander_hash {
                     cat.global_cost_bps = sc.cost_bps;
                     for (ckey, cval) in &sc.category_modifiers_bps {
                         if let Some(pcat) = ProductionCategory::from_canonical_str(ckey) {
                             cat.category_cost_bps[pcat as usize] = *cval;
+                        } else if matches!(ckey.as_str(), "Vehicle" | "Vehicles") {
+                            cat.category_cost_bps[ProductionCategory::Vehicles as usize] = *cval;
+                        } else if matches!(ckey.as_str(), "Structure" | "Structures") {
+                            cat.structure_cost_bps = *cval;
+                        } else if matches!(ckey.as_str(), "Superweapon" | "Superweapons") {
+                            cat.superweapon_cost_bps = *cval;
                         }
                     }
                     for du in &sc.disabled_units {
@@ -538,7 +558,6 @@ impl AiCatalog {
                             disabled_count += 1;
                         }
                     }
-                    break;
                 }
                 si += 1;
             }
@@ -687,11 +706,23 @@ impl AiCatalog {
             }
             let trait_mask = traits.trait_mask_for(u.prototype_hash_id);
             let mut is_disabled = false;
+            if let Some(ref req_sc) = u.required_sub_commander
+                && prototype_hash_id_from_str(req_sc) != sub_commander_hash
+            {
+                is_disabled = true;
+            }
+            let mut ex_i: u32 = 0;
+            while ex_i < exclusive_count && !is_disabled {
+                let (ex_u, ex_sc) = exclusive_pairs[ex_i as usize];
+                if ex_u == u.prototype_hash_id && ex_sc != sub_commander_hash {
+                    is_disabled = true;
+                }
+                ex_i += 1;
+            }
             let mut di: u32 = 0;
-            while di < disabled_count {
+            while di < disabled_count && !is_disabled {
                 if disabled_hashes[di as usize] == u.prototype_hash_id {
                     is_disabled = true;
-                    break;
                 }
                 di += 1;
             }
@@ -846,9 +877,27 @@ impl AiCatalog {
     }
 
     pub fn effective_unit_cost(&self, u: &AiUnitEntry) -> i32 {
+        if u.cost_credits <= 0 {
+            return 0;
+        }
         let cat_bps = self.category_cost_bps[u.production_category as usize] as i64;
         let glob_bps = self.global_cost_bps as i64;
         ((((u.cost_credits as i64) * cat_bps) / (BPS_SCALE as i64)) * glob_bps / (BPS_SCALE as i64))
+            .max(1) as i32
+    }
+
+    pub fn effective_structure_cost(&self, st: &AiStructureEntry) -> i32 {
+        if st.cost_credits <= 0 {
+            return 0;
+        }
+        let cat_bps = if st.is_superweapon && self.superweapon_cost_bps != BPS_SCALE {
+            self.superweapon_cost_bps
+        } else {
+            self.structure_cost_bps
+        } as i64;
+        let glob_bps = self.global_cost_bps as i64;
+        ((((st.cost_credits as i64) * cat_bps) / (BPS_SCALE as i64)) * glob_bps
+            / (BPS_SCALE as i64))
             .max(1) as i32
     }
 
@@ -901,6 +950,13 @@ impl AiCatalog {
         }
         h.write_u8(self.doctrine_count);
         h.write_u8(self.power_count);
+        h.write_i32_le(self.category_cost_bps[0]);
+        h.write_i32_le(self.category_cost_bps[1]);
+        h.write_i32_le(self.category_cost_bps[2]);
+        h.write_i32_le(self.category_cost_bps[3]);
+        h.write_i32_le(self.structure_cost_bps);
+        h.write_i32_le(self.superweapon_cost_bps);
+        h.write_i32_le(self.global_cost_bps);
     }
 }
 
@@ -1016,6 +1072,8 @@ impl SnapshotSerialize for AiCatalog {
             w.write_i32_le(self.category_cost_bps[ci as usize])?;
             ci += 1;
         }
+        w.write_i32_le(self.structure_cost_bps)?;
+        w.write_i32_le(self.superweapon_cost_bps)?;
         w.write_i32_le(self.global_cost_bps)?;
         Ok(())
     }
@@ -1191,6 +1249,8 @@ impl SnapshotSerialize for AiCatalog {
             cat.category_cost_bps[ci as usize] = r.read_i32_le()?;
             ci += 1;
         }
+        cat.structure_cost_bps = r.read_i32_le()?;
+        cat.superweapon_cost_bps = r.read_i32_le()?;
         cat.global_cost_bps = r.read_i32_le()?;
         Ok(cat)
     }
@@ -1758,8 +1818,8 @@ impl AiCommander4Layer {
         if !ps.scaffolds[0].active
             && let Some(st) = self.pick_next_base_structure(summary, ps, current_tick, entities)
         {
-            let down_payment =
-                (((st.cost_credits as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
+            let eff_cost = self.catalog.effective_structure_cost(&st);
+            let down_payment = (((eff_cost as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
             if ps.credits >= down_payment
                 && let Some((tx0, ty0)) =
                     self.find_structure_build_tile(st, summary, terrain, economy, entities, false)
@@ -1784,8 +1844,8 @@ impl AiCommander4Layer {
             && summary.refinery_count >= 1
             && let Some(st) = self.pick_next_defense_structure(summary, ps)
         {
-            let down_payment =
-                (((st.cost_credits as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
+            let eff_cost = self.catalog.effective_structure_cost(&st);
+            let down_payment = (((eff_cost as i64) * 1_500) / (BPS_SCALE as i64)).max(1) as i32;
             if ps.credits >= down_payment + 300
                 && let Some((tx0, ty0)) =
                     self.find_structure_build_tile(st, summary, terrain, economy, entities, true)
@@ -1827,12 +1887,12 @@ impl AiCommander4Layer {
             );
         }
 
-        // 6. Doctrine research when T2/T3 tech is ready and credits are healthy
+        // 6. Doctrine research when T3 Strategy Center is ready and credits are healthy
         if ps.researched_doctrine_id == 0
             && ps.doctrine_in_progress_id == 0
             && self.catalog.doctrine_count > 0
-            && ps.credits >= 1_600
-            && (summary.strategy_center_count > 0 || summary.radar_count > 0)
+            && ps.credits >= 600
+            && summary.strategy_center_count > 0
         {
             let doc_idx = (self.config.personality as u32) % (self.catalog.doctrine_count as u32);
             let doc = self.catalog.doctrines[doc_idx as usize];
@@ -2441,6 +2501,23 @@ impl AiCommander4Layer {
 
         let tel = self.telemetry.sum_counts();
         let counter_w = self.config.difficulty.counter_weight_bps();
+        let mut wf_idle = false;
+        let mut wq: u32 = 0;
+        while wq < economy.producer_queue_count {
+            let wpq = &economy.producer_queues[wq as usize];
+            if wpq.active
+                && wpq.owner_slot == self.player_slot
+                && wpq.queue_len == 0
+                && self
+                    .catalog
+                    .find_structure(wpq.producer_proto_hash)
+                    .is_some_and(|st| st.is_war_factory)
+            {
+                wf_idle = true;
+                break;
+            }
+            wq += 1;
+        }
 
         let mut q: u32 = 0;
         while q < economy.producer_queue_count {
@@ -2453,6 +2530,30 @@ impl AiCommander4Layer {
                 .get(pq.producer_entity_id)
                 .is_none_or(|e| !e.is_completed_structure() || e.hp_current <= 0)
             {
+                q += 1;
+                continue;
+            }
+
+            let is_heavy_producer = self
+                .catalog
+                .find_structure(pq.producer_proto_hash)
+                .is_some_and(|st| st.is_war_factory || st.is_airfield || st.is_naval_yard);
+            if !is_heavy_producer && pq.queue_len >= 1 {
+                q += 1;
+                continue;
+            }
+            let local_reserve = if is_heavy_producer {
+                reserve
+            } else if summary.war_factory_count == 0 && summary.combat_unit_count >= 4 {
+                600
+            } else if wf_idle && summary.combat_unit_count >= 6 {
+                550
+            } else if summary.combat_unit_count >= 12 {
+                450
+            } else {
+                reserve
+            };
+            if ps.credits <= local_reserve {
                 q += 1;
                 continue;
             }
@@ -2487,7 +2588,8 @@ impl AiCommander4Layer {
                     continue;
                 }
                 let eff_cost = self.catalog.effective_unit_cost(u);
-                if eff_cost > ps.credits - reserve && pq.queue_len > 0 {
+                if eff_cost > ps.credits - local_reserve && (!is_heavy_producer || pq.queue_len > 0)
+                {
                     ui += 1;
                     continue;
                 }
@@ -2497,6 +2599,18 @@ impl AiCommander4Layer {
                 }
                 // Limit engineers to 1
                 if u.is_engineer && summary.unit_proto_counts[ui as usize] >= 1 {
+                    ui += 1;
+                    continue;
+                }
+                // Cap unarmed recon/support UAVs to 2 per prototype so DroneHub does not starve economy
+                if u.max_range_cm == 0 && summary.unit_proto_counts[ui as usize] >= 2 {
+                    ui += 1;
+                    continue;
+                }
+                // Cap suicide FPV/SelfDetonate swarms so armies retain durable frontline tanks/air
+                if (u.trait_mask & TraitBits::SELF_DETONATE) != 0
+                    && summary.unit_proto_counts[ui as usize] >= 6
+                {
                     ui += 1;
                     continue;
                 }
@@ -2551,10 +2665,15 @@ impl AiCommander4Layer {
         match self.config.personality {
             AiPersonality::Balanced => {
                 if u.armor_class == ArmorClass::HeavyArmor {
-                    score += 90;
-                } else if u.armor_class == ArmorClass::InfantryUnarmored {
+                    score += 110;
+                } else if u.is_artillery_or_siege {
+                    score += 85;
+                } else if u.domain == NavDomain::Air && u.max_range_cm > 0 {
                     score += 65;
+                } else if u.armor_class == ArmorClass::InfantryUnarmored {
+                    score += 45;
                 }
+                score += (u.anti_structure_score / 4).min(60);
             }
             AiPersonality::ArmorSpearhead => {
                 if u.armor_class == ArmorClass::HeavyArmor {
@@ -2781,22 +2900,12 @@ impl AiCommander4Layer {
         }
 
         // 5. Base Defense priority if enemy threatens home base
+        let wave_thresh = self.config.difficulty.attack_wave_threshold();
+        let total_surface = main_len + flank_len;
+        let mut base_defense_consumed_main = false;
         if summary.nearest_enemy_near_base_id != INVALID_ENTITY_ID
             && (main_len > 0 || flank_len > 0)
         {
-            if main_len > 0 {
-                let _ = cmd_buf.push_command(
-                    CommandHeader {
-                        turn_id,
-                        player_slot: self.player_slot,
-                        opcode: CommandOpcode::AttackMove,
-                        target_x_cm: summary.nearest_enemy_near_base_x,
-                        target_y_cm: summary.nearest_enemy_near_base_y,
-                        ..CommandHeader::default()
-                    },
-                    &main_ids[0..main_len as usize],
-                );
-            }
             if flank_len > 0 {
                 let _ = cmd_buf.push_command(
                     CommandHeader {
@@ -2810,12 +2919,23 @@ impl AiCommander4Layer {
                     &flank_ids[0..flank_len as usize],
                 );
             }
-            return;
+            if main_len > 0 && (flank_len == 0 || total_surface < wave_thresh * 2) {
+                let _ = cmd_buf.push_command(
+                    CommandHeader {
+                        turn_id,
+                        player_slot: self.player_slot,
+                        opcode: CommandOpcode::AttackMove,
+                        target_x_cm: summary.nearest_enemy_near_base_x,
+                        target_y_cm: summary.nearest_enemy_near_base_y,
+                        ..CommandHeader::default()
+                    },
+                    &main_ids[0..main_len as usize],
+                );
+                base_defense_consumed_main = true;
+            }
         }
 
         // 6. Determine offensive destination (strictly visible / ghost / committed frontier, ZERO map-hack!)
-        let wave_thresh = self.config.difficulty.attack_wave_threshold();
-        let total_surface = main_len + flank_len;
         if self.committed_frontier_cidx != u16::MAX
             && ((self.committed_frontier_cidx as u32) >= 256
                 || self.influence.fog_frontier[self.committed_frontier_cidx as usize] < 96
@@ -2877,7 +2997,8 @@ impl AiCommander4Layer {
             frontier_target
         };
 
-        if let Some((tx, ty)) = offensive_target
+        if !base_defense_consumed_main
+            && let Some((tx, ty)) = offensive_target
             && total_surface >= wave_thresh
             && current_tick.saturating_sub(self.last_attack_wave_tick) >= 40
         {

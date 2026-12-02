@@ -1208,8 +1208,8 @@
           "altitude_band": "Low_Alt",
           "production_category": "Air",
           "armor_class": "Aircraft_Light_Air",
-          "max_hp": 1150,
-          "cost_credits": 2200,
+          "max_hp": 1080,
+          "cost_credits": 2250,
           "build_ticks": 360,
           "speed_cm_per_sec": 1050,
           "sight_radius_cm": 3600,
@@ -1412,12 +1412,13 @@
         {
           "id": "atc_vance_air_drone",
           "cost_bps": 10000,
-          "hp_bps": 9500,
-          "damage_bps": 10000,
+          "hp_bps": 9700,
+          "damage_bps": 10200,
           "speed_bps": 10500,
           "build_time_bps": 10000,
+          "exclusive_prototype": "atc_pegasus_drone_carrier",
           "category_modifiers_bps": {
-            "Air": 9000
+            "Air": 9100
           },
           "specialty_modifiers_bps": {
             "air_drone_cost_bps": 9000,
@@ -1429,10 +1430,11 @@
         {
           "id": "atc_sterling_helion_def",
           "cost_bps": 10000,
-          "hp_bps": 11000,
-          "damage_bps": 11200,
+          "hp_bps": 10600,
+          "damage_bps": 10600,
           "speed_bps": 9200,
           "build_time_bps": 10000,
+          "exclusive_prototype": "atc_helios_citadel_tank",
           "category_modifiers_bps": {
             "Vehicles": 10000
           },
@@ -1445,11 +1447,12 @@
         },
         {
           "id": "atc_kael_specops",
-          "cost_bps": 9500,
+          "cost_bps": 9750,
           "hp_bps": 9000,
-          "damage_bps": 10500,
-          "speed_bps": 11200,
+          "damage_bps": 10300,
+          "speed_bps": 11000,
           "build_time_bps": 10000,
+          "exclusive_prototype": "atc_vortex_stealth_gunship",
           "category_modifiers_bps": {
             "Infantry": 9000
           },

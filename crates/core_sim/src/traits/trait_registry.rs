@@ -1169,7 +1169,16 @@ impl TraitRegistry {
             } else {
                 0
             };
-            let raw_dmg = if is_hazmat { 720 } else { 900 };
+            let base_dmg = if is_hazmat { 720 } else { 900 };
+            let dmg_bps = if (actor_snap.owner_slot as u32) < MAX_PLAYERS {
+                economy.players[actor_snap.owner_slot as usize]
+                    .sub_commander
+                    .damage_bps
+            } else {
+                BPS_SCALE
+            };
+            let raw_dmg =
+                (((base_dmg as i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
             self.apply_radial_area_damage_ex(
                 actor_snap.owner_slot,
                 actor_snap.team_id,
@@ -1255,6 +1264,14 @@ impl TraitRegistry {
             let dx = (strike_x - actor_snap.pos_x_cm) as i64;
             let dy = (strike_y - actor_snap.pos_y_cm) as i64;
             if dx * dx + dy * dy <= 3_000_i64 * 3_000_i64 {
+                let dmg_bps = if (actor_snap.owner_slot as u32) < MAX_PLAYERS {
+                    economy.players[actor_snap.owner_slot as usize]
+                        .sub_commander
+                        .damage_bps
+                } else {
+                    BPS_SCALE
+                };
+                let raw_dmg = (((450_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
                 self.apply_radial_area_damage_ex(
                     actor_snap.owner_slot,
                     actor_snap.team_id,
@@ -1262,7 +1279,7 @@ impl TraitRegistry {
                     strike_y,
                     150,
                     WeaponDamageType::HelionArcEnergy,
-                    450,
+                    raw_dmg,
                     50,
                     0,
                     false,
@@ -1304,6 +1321,14 @@ impl TraitRegistry {
         // 5a. `EmpShockwave` (`60t` radial EMP pulse around unit, `240t` CD)
         if (mask & TraitBits::EMP_SHOCKWAVE) != 0 {
             let emp_ticks = spec.emp_pulse_ticks.max(60).clamp(50, 80);
+            let dmg_bps = if (actor_snap.owner_slot as u32) < MAX_PLAYERS {
+                economy.players[actor_snap.owner_slot as usize]
+                    .sub_commander
+                    .damage_bps
+            } else {
+                BPS_SCALE
+            };
+            let raw_dmg = (((180_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
             self.apply_radial_area_damage_ex(
                 actor_snap.owner_slot,
                 actor_snap.team_id,
@@ -1311,7 +1336,7 @@ impl TraitRegistry {
                 actor_snap.pos_y_cm,
                 600,
                 WeaponDamageType::HelionArcEnergy,
-                180,
+                raw_dmg,
                 emp_ticks,
                 0,
                 false,
@@ -1329,6 +1354,14 @@ impl TraitRegistry {
 
         // 5b. `EmpSwarmOverload` (`[50, 80]` tick radial EMP burst)
         if (mask & TraitBits::EMP_SWARM_OVERLOAD) != 0 {
+            let dmg_bps = if (actor_snap.owner_slot as u32) < MAX_PLAYERS {
+                economy.players[actor_snap.owner_slot as usize]
+                    .sub_commander
+                    .damage_bps
+            } else {
+                BPS_SCALE
+            };
+            let raw_dmg = (((180_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
             self.apply_radial_area_damage(
                 actor_snap.owner_slot,
                 actor_snap.team_id,
@@ -1336,7 +1369,7 @@ impl TraitRegistry {
                 target_y_cm,
                 600,
                 WeaponDamageType::HelionArcEnergy,
-                180,
+                raw_dmg,
                 70,
                 0,
                 terrain,
@@ -1915,6 +1948,15 @@ impl TraitRegistry {
                             let sweep_x = strike.center_x_cm + (-750 + (step_idx * 300));
                             let mut hit_count = strike.sweep_hit_count;
                             let mut hit_ids = strike.sweep_hit_ids;
+                            let dmg_bps = if (strike.owner_slot as u32) < MAX_PLAYERS {
+                                economy.players[strike.owner_slot as usize]
+                                    .sub_commander
+                                    .damage_bps
+                            } else {
+                                BPS_SCALE
+                            };
+                            let raw_dmg = (((2_200_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64))
+                                .max(1) as i32;
                             self.apply_radial_area_damage_ex(
                                 strike.owner_slot,
                                 strike.team_id,
@@ -1922,7 +1964,7 @@ impl TraitRegistry {
                                 strike.center_y_cm,
                                 450,
                                 WeaponDamageType::HelionArcEnergy,
-                                2_200,
+                                raw_dmg,
                                 70,
                                 5_000,
                                 false,
@@ -1939,13 +1981,22 @@ impl TraitRegistry {
                         SuperweaponPatternKind::StaggeredSalvo => {
                             if out.salvo_shot_count < (out.salvo_shots.len() as u32) {
                                 let wave_num = 4_u8.saturating_sub(strike.waves_remaining);
+                                let dmg_bps = if (strike.owner_slot as u32) < MAX_PLAYERS {
+                                    economy.players[strike.owner_slot as usize]
+                                        .sub_commander
+                                        .damage_bps
+                                } else {
+                                    BPS_SCALE
+                                };
+                                let raw_dmg = (((550_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64))
+                                    .max(1) as i32;
                                 out.salvo_shots[out.salvo_shot_count as usize] =
                                     PendingSuperweaponSalvoShot {
                                         owner_slot: strike.owner_slot,
                                         team_id: strike.team_id,
                                         target_x_cm: strike.center_x_cm,
                                         target_y_cm: strike.center_y_cm,
-                                        damage_hp: 550,
+                                        damage_hp: raw_dmg,
                                         splash_radius_cm: 1_050,
                                         // Only 1st of 3 cruise missiles is CIWS-interceptable (`-33%` max)!
                                         interceptable: wave_num == 1,
@@ -1955,6 +2006,15 @@ impl TraitRegistry {
                             }
                         }
                         SuperweaponPatternKind::SpawnLoiterers => {
+                            let dmg_bps = if (strike.owner_slot as u32) < MAX_PLAYERS {
+                                economy.players[strike.owner_slot as usize]
+                                    .sub_commander
+                                    .damage_bps
+                            } else {
+                                BPS_SCALE
+                            };
+                            let raw_dmg =
+                                (((175_i64) * (dmg_bps as i64)) / (BPS_SCALE as i64)).max(1) as i32;
                             let mut k: u32 = 0;
                             while k < 12
                                 && out.loiter_spawn_count < (out.loiter_spawns.len() as u32)
@@ -1969,7 +2029,7 @@ impl TraitRegistry {
                                         spawn_y_cm: strike.center_y_cm + dy,
                                         target_x_cm: strike.center_x_cm + dx,
                                         target_y_cm: strike.center_y_cm + dy,
-                                        damage_hp: 175,
+                                        damage_hp: raw_dmg,
                                         emp_ticks: if k == 11 { 80 } else { 0 },
                                     };
                                 out.loiter_spawn_count += 1;
