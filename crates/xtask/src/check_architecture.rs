@@ -1572,6 +1572,75 @@ fn validate_data_cross_references(
             });
         }
     }
+
+    // Validate data/i18n/{en,ar}.json parity & cross-references when present
+    let i18n_en = parsed_docs.get("data/i18n/en.json");
+    let i18n_ar = parsed_docs.get("data/i18n/ar.json");
+    match (i18n_en, i18n_ar) {
+        (Some(en_doc), Some(ar_doc)) => {
+            let mut i18n_errs = Vec::new();
+            if let Err(e) =
+                crate::validate_ruleset::validate_i18n_document("data/i18n/en.json", en_doc)
+            {
+                i18n_errs.push(e);
+            }
+            if let Err(e) =
+                crate::validate_ruleset::validate_i18n_document("data/i18n/ar.json", ar_doc)
+            {
+                i18n_errs.push(e);
+            }
+            if i18n_errs.is_empty() {
+                let mut reg = FactionRegistry::new();
+                for (rel, doc) in &parsed_docs {
+                    if matches!(
+                        rel.as_str(),
+                        "data/factions/atc.json"
+                            | "data/factions/vid.json"
+                            | "data/factions/hfs.json"
+                    ) {
+                        let _ = reg.load_json_value(doc, false);
+                    } else if rel == "data/neutral_and_sub_entities.json" {
+                        let _ = reg.load_neutral_and_sub_entities_value(doc);
+                    } else if rel == "data/general_powers.json" {
+                        let _ = reg.load_general_powers_value(doc);
+                    }
+                }
+                let map_ids: BTreeSet<String> = parsed_docs
+                    .iter()
+                    .filter(|(rel, _)| rel.starts_with("data/maps/"))
+                    .filter_map(|(_, doc)| {
+                        doc.get_field("map_id")
+                            .and_then(PureIntJsonValue::as_str)
+                            .map(String::from)
+                    })
+                    .collect();
+                let scen_refs: Vec<&ScenarioDefinition> =
+                    scenario_entries.iter().map(|(_, s)| s).collect();
+                crate::validate_ruleset::validate_i18n_cross_references(
+                    en_doc,
+                    ar_doc,
+                    &reg,
+                    parsed_docs.contains_key("data/balance_matrix.json"),
+                    &map_ids,
+                    &scen_refs,
+                    &mut i18n_errs,
+                );
+            }
+            for detail in i18n_errs {
+                violations.push(ArchViolation {
+                    kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                    detail,
+                });
+            }
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            violations.push(ArchViolation {
+                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                detail: "data/i18n/ must contain both en.json and ar.json".to_string(),
+            });
+        }
+        (None, None) => {}
+    }
 }
 
 fn clean_baseline_snapshot() -> ArchitectureSnapshot {
@@ -2045,6 +2114,19 @@ fn run_self_tests() -> Result<String, String> {
                     "vfx_clips": {"bad":{"category":"arcane","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
                 }"#
                 .to_string(),
+            );
+        },
+    )?;
+    probes_passed += 1;
+
+    // 20. Incomplete i18n pair (en.json without ar.json)
+    assert_probe_rejected(
+        "i18n_missing_ar_pair",
+        ArchViolationKind::DataJsonParseOrIdMismatch,
+        |s| {
+            s.data_json_files.insert(
+                "data/i18n/en.json".to_string(),
+                r#"{"schema_version": 1, "locale": "en", "direction": "ltr"}"#.to_string(),
             );
         },
     )?;

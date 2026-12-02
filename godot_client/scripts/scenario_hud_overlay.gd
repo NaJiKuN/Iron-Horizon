@@ -242,17 +242,21 @@ var _last_scenario_id: String = ""
 var _last_match_outcome: int = 0
 var _last_objectives_sig: String = ""
 var _last_outcome_sig: String = ""
+var _i18n_en: Dictionary = {}
+var _i18n_ar: Dictionary = {}
 
 var latest_scenario_hud: Dictionary = {}
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ensure_i18n_loaded()
 	_build_ui()
 
 func bind_owner(owner: IronHorizonHudController, bridge: Node) -> void:
 	hud_owner = owner
 	sim_bridge = bridge
+	_ensure_i18n_loaded()
 	_refresh_mission_catalog()
 
 func sync_layout_metrics(
@@ -681,14 +685,16 @@ func _update_mission_briefing_panel() -> void:
 	var title_k := str(selected_entry.get("title_key", ""))
 	var brief_k := str(selected_entry.get("briefing_key", ""))
 	var map_id := str(selected_entry.get("map_id", ""))
-	var faction := str(selected_entry.get("player_faction", "atc")).to_upper()
+	var faction_code := str(selected_entry.get("player_faction", "atc")).to_lower()
+	var faction_disp := _loc_faction_name(faction_code)
+	var map_disp := _loc_map_name(map_id)
 	var obj_cnt := int(selected_entry.get("objective_count", 0))
 	_mission_briefing_title.text = _loc(title_k)
 	_mission_briefing_meta.text = "%s: %s  |  %s: %s  |  %s: %d" % [
 		_loc("faction_label"),
-		faction,
+		faction_disp,
 		_loc("map_label"),
-		map_id.replace("official_", "").to_upper(),
+		map_disp,
 		_loc("obj_count_label"),
 		obj_cnt,
 	]
@@ -912,7 +918,66 @@ func _apply_modal_rects() -> void:
 		var oh := clampf(vp_sz.y * 0.48, 300.0, 440.0)
 		_outcome_panel.custom_minimum_size = Vector2(ow, oh)
 
+func _ensure_i18n_loaded() -> void:
+	if hud_owner != null and hud_owner.has_method("get_i18n_dict"):
+		var en_d: Variant = hud_owner.call("get_i18n_dict", false)
+		var ar_d: Variant = hud_owner.call("get_i18n_dict", true)
+		if typeof(en_d) == TYPE_DICTIONARY and not (en_d as Dictionary).is_empty():
+			_i18n_en = en_d as Dictionary
+		if typeof(ar_d) == TYPE_DICTIONARY and not (ar_d as Dictionary).is_empty():
+			_i18n_ar = ar_d as Dictionary
+	if _i18n_en.is_empty():
+		_i18n_en = _load_i18n_file("data/i18n/en.json")
+	if _i18n_ar.is_empty():
+		_i18n_ar = _load_i18n_file("data/i18n/ar.json")
+
+func _load_i18n_file(rel_path: String) -> Dictionary:
+	var raw := ""
+	if sim_bridge != null and sim_bridge.has_method("get_embedded_data_json"):
+		raw = str(sim_bridge.call("get_embedded_data_json", rel_path))
+	if raw.is_empty():
+		var res_root := ProjectSettings.globalize_path("res://")
+		var disk_path := res_root.path_join("../" + rel_path).simplify_path()
+		if FileAccess.file_exists(disk_path):
+			raw = FileAccess.get_file_as_string(disk_path)
+	if raw.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(raw)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		return parsed as Dictionary
+	return {}
+
+func _loc_faction_name(faction_code: String) -> String:
+	var loc: Dictionary = _i18n_ar if _arabic_rtl else _i18n_en
+	var facs: Variant = loc.get("factions", null)
+	if typeof(facs) == TYPE_DICTIONARY and (facs as Dictionary).has(faction_code):
+		var rec: Variant = (facs as Dictionary)[faction_code]
+		if typeof(rec) == TYPE_DICTIONARY:
+			var short_name := str((rec as Dictionary).get("short", ""))
+			var full_name := str((rec as Dictionary).get("name", ""))
+			if not short_name.is_empty() and not full_name.is_empty():
+				return "%s (%s)" % [short_name, full_name]
+	return faction_code.to_upper()
+
+func _loc_map_name(map_id: String) -> String:
+	var loc: Dictionary = _i18n_ar if _arabic_rtl else _i18n_en
+	var maps_tbl: Variant = loc.get("maps", null)
+	if typeof(maps_tbl) == TYPE_DICTIONARY and (maps_tbl as Dictionary).has(map_id):
+		var rec: Variant = (maps_tbl as Dictionary)[map_id]
+		if typeof(rec) == TYPE_DICTIONARY:
+			var n := str((rec as Dictionary).get("name", ""))
+			if not n.is_empty():
+				return n
+	return map_id.replace("official_", "").to_upper()
+
 func _loc(key: String) -> String:
+	var loc: Dictionary = _i18n_ar if _arabic_rtl else _i18n_en
+	var scen_tbl: Variant = loc.get("scenarios", null)
+	if typeof(scen_tbl) == TYPE_DICTIONARY and (scen_tbl as Dictionary).has(key):
+		return str((scen_tbl as Dictionary)[key])
+	var ui_tbl: Variant = loc.get("ui", null)
+	if typeof(ui_tbl) == TYPE_DICTIONARY and (ui_tbl as Dictionary).has(key):
+		return str((ui_tbl as Dictionary)[key])
 	var table: Dictionary = LOC_AR if _arabic_rtl else LOC_EN
 	if table.has(key):
 		return str(table[key])

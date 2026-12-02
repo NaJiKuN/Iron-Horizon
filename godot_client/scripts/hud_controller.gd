@@ -180,6 +180,7 @@ var _lbl_sw: Label = null
 var _lbl_fps: Label = null
 var _lbl_banner: Label = null
 var _btn_missions: Button = null
+var _btn_codex: Button = null
 var _btn_map: Button = null
 var _btn_compass: Button = null
 var _btn_clarity: Button = null
@@ -191,6 +192,10 @@ var _btn_form: Button = null
 var _btn_deselect: Button = null
 var _controls_by_id: Dictionary = {}
 var _scenario_overlay: IronHorizonScenarioHudOverlay = null
+var _codex_ctrl: IronHorizonCodexController = null
+var _i18n_en: Dictionary = {}
+var _i18n_ar: Dictionary = {}
+var _i18n_loaded_from_bridge: bool = false
 var _lbl_selected: Label = null
 var _lbl_queues: Label = null
 var _lbl_pings: Label = null
@@ -224,6 +229,7 @@ var governor_fps_cap: int = 60
 func _ready() -> void:
 	layer = 10
 	_frame_times_ms.resize(P95_WINDOW_FRAMES)
+	_ensure_i18n_loaded(false)
 	_build_hud_tree()
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_on_viewport_size_changed):
@@ -265,9 +271,13 @@ func bind_systems(
 		if not camera_controller.snap_quarter_turn_changed.is_connected(_on_camera_snap_changed):
 			camera_controller.snap_quarter_turn_changed.connect(_on_camera_snap_changed)
 
+	_ensure_i18n_loaded(true)
 	_apply_language_and_handedness()
 	if _scenario_overlay != null:
 		_scenario_overlay.bind_owner(self, sim_bridge)
+	if _codex_ctrl != null:
+		_codex_ctrl.bind_owner(self, sim_bridge)
+		_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, _ui_scale, _safe_insets_canvas)
 	_refresh_telemetry_and_ui(true)
 
 func _process(delta: float) -> void:
@@ -298,7 +308,6 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	if sim_bridge == null:
 		return
 	latest_telemetry = sim_bridge.call("get_hud_telemetry")
-	var tr: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
 
 	var cash := int(latest_telemetry.get("cash", 0))
 	var pwr_prod := int(latest_telemetry.get("power_produced", 0))
@@ -312,8 +321,8 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	var stalemate_ticks := int(latest_telemetry.get("stalemate_warning_ticks", 0))
 	var outcome := int(latest_telemetry.get("match_outcome", 0))
 
-	_lbl_cash.text = "%s: %d" % [tr["cash"], cash]
-	_lbl_power.text = "%s: %d/%d" % [tr["power"], pwr_prod, pwr_cons]
+	_lbl_cash.text = "%s: %d" % [_tr_ui("cash"), cash]
+	_lbl_power.text = "%s: %d/%d" % [_tr_ui("power"), pwr_prod, pwr_cons]
 	if pwr_state == 0:
 		_lbl_power.modulate = Color(0.32, 0.96, 0.56, 1.0)
 	elif pwr_state == 1:
@@ -321,8 +330,8 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	else:
 		_lbl_power.modulate = Color(1.0, 0.28, 0.24, 1.0)
 
-	_lbl_cap.text = "%s: %d/%d" % [tr["cap"], ent_cnt, ent_cap]
-	_lbl_xp.text = "%s: %d" % [tr["xp"], xp_pts]
+	_lbl_cap.text = "%s: %d/%d" % [_tr_ui("cap"), ent_cnt, ent_cap]
+	_lbl_xp.text = "%s: %d" % [_tr_ui("xp"), xp_pts]
 	if sw_count > 0:
 		_lbl_sw.text = "SW:%d (%ds)" % [sw_count, int(sw_ticks / 20)]
 		_lbl_sw.visible = true
@@ -333,43 +342,44 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	# Banner: Match Outcome > Stalemate Warning > 2-tier Power Alert
 	if outcome == 1:
 		_banner_panel.visible = true
-		_lbl_banner.text = tr["victory"]
+		_lbl_banner.text = _tr_ui("victory")
 	elif outcome == 2:
 		_banner_panel.visible = true
-		_lbl_banner.text = tr["defeat"]
+		_lbl_banner.text = _tr_ui("defeat")
 	elif outcome == 3:
 		_banner_panel.visible = true
-		_lbl_banner.text = tr["draw"]
+		_lbl_banner.text = _tr_ui("draw")
 	elif stalemate_ticks > 0:
 		_banner_panel.visible = true
-		_lbl_banner.text = "%s %ds" % [tr["stalemate"], int(stalemate_ticks / 20)]
+		_lbl_banner.text = "%s %ds" % [_tr_ui("stalemate"), int(stalemate_ticks / 20)]
 	elif pwr_state == 2:
 		_banner_panel.visible = true
-		_lbl_banner.text = tr["blackout"]
+		_lbl_banner.text = _tr_ui("blackout")
 	elif pwr_state == 1:
 		_banner_panel.visible = true
-		_lbl_banner.text = tr["low_power"]
+		_lbl_banner.text = _tr_ui("low_power")
 	else:
 		_banner_panel.visible = false
 
-	# Selected Entity Inspector
+	# Selected Entity Inspector (localized via data/i18n/{en,ar}.json)
 	var sel: Dictionary = latest_telemetry.get("selected_entity", {})
 	var sel_id := int(sel.get("entity_id", 0))
 	if sel_id > 0:
 		var proto := str(sel.get("prototype_id", "unit"))
+		var disp_name := _tr_entity_name(proto)
 		var hp_c := int(sel.get("hp_current", 0))
 		var hp_m := maxi(1, int(sel.get("hp_max", 1)))
 		var vet := int(sel.get("veterancy_rank", 0))
 		var sq_a := int(sel.get("squad_alive", 0))
 		var sq_m := int(sel.get("squad_max", 0))
-		_lbl_selected.text = "#%d %s | HP %d/%d | V%d | SQ %d/%d" % [sel_id, proto, hp_c, hp_m, vet, sq_a, sq_m]
+		_lbl_selected.text = "#%d %s | HP %d/%d | V%d | SQ %d/%d" % [sel_id, disp_name, hp_c, hp_m, vet, sq_a, sq_m]
 	else:
 		var map_lbl := _resolve_current_map_badge()
 		_lbl_selected.text = "%s | %s:%d | %s:%d" % [
 			map_lbl,
-			tr["tick"],
+			_tr_ui("tick"),
 			int(latest_telemetry.get("tick", 0)),
-			tr["vis"],
+			_tr_ui("vis"),
 			int(latest_telemetry.get("visible_entity_count", 0))
 		]
 
@@ -378,17 +388,17 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	if queues.size() > 0:
 		var q0: Dictionary = queues[0]
 		var pct := int(int(q0.get("progress_bps", 0)) / 100)
-		var paused_str := (" [%s]" % tr["paused"]) if bool(q0.get("is_paused", false)) else ""
-		_lbl_queues.text = "%s:%d | x%d %d%%%s" % [tr["queue"], queues.size(), int(q0.get("queued_count", 0)), pct, paused_str]
+		var paused_str := (" [%s]" % _tr_ui("paused")) if bool(q0.get("is_paused", false)) else ""
+		_lbl_queues.text = "%s:%d | x%d %d%%%s" % [_tr_ui("queue"), queues.size(), int(q0.get("queued_count", 0)), pct, paused_str]
 	else:
-		_lbl_queues.text = "%s:0" % tr["queue"]
+		_lbl_queues.text = "%s:0" % _tr_ui("queue")
 
 	# Tactical Pings (`tactical_pings[16]`)
 	var pings: Array = latest_telemetry.get("tactical_pings", [])
 	_lbl_pings.text = "%s:%d | %s:%d" % [
-		tr["pings"],
+		_tr_ui("pings"),
 		pings.size(),
-		tr["blips"],
+		_tr_ui("blips"),
 		(latest_telemetry.get("radar_blips", PackedInt32Array()) as PackedInt32Array).size()
 	]
 
@@ -475,6 +485,85 @@ func close_mission_select() -> void:
 
 func get_scenario_overlay() -> IronHorizonScenarioHudOverlay:
 	return _scenario_overlay
+
+func open_codex(initial_tab: String = "units") -> void:
+	if _codex_ctrl != null:
+		_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, _ui_scale, _safe_insets_canvas)
+		_codex_ctrl.open_codex(initial_tab)
+
+func close_codex() -> void:
+	if _codex_ctrl != null:
+		_codex_ctrl.close_codex()
+
+func is_codex_open() -> bool:
+	return _codex_ctrl != null and _codex_ctrl.is_codex_open()
+
+func get_codex_controller() -> IronHorizonCodexController:
+	return _codex_ctrl
+
+func get_i18n_dict(arabic_rtl: bool) -> Dictionary:
+	_ensure_i18n_loaded(false)
+	return _i18n_ar if arabic_rtl else _i18n_en
+
+func _ensure_i18n_loaded(prefer_bridge: bool) -> void:
+	if _i18n_loaded_from_bridge and not _i18n_en.is_empty() and not _i18n_ar.is_empty():
+		return
+	if not prefer_bridge and not _i18n_en.is_empty() and not _i18n_ar.is_empty():
+		return
+	var en_doc := _load_i18n_json("data/i18n/en.json")
+	if not en_doc.is_empty():
+		_i18n_en = en_doc
+	var ar_doc := _load_i18n_json("data/i18n/ar.json")
+	if not ar_doc.is_empty():
+		_i18n_ar = ar_doc
+	if sim_bridge != null and sim_bridge.has_method("get_embedded_data_json") and not _i18n_en.is_empty() and not _i18n_ar.is_empty():
+		_i18n_loaded_from_bridge = true
+
+func _load_i18n_json(rel_path: String) -> Dictionary:
+	var raw := ""
+	if sim_bridge != null and sim_bridge.has_method("get_embedded_data_json"):
+		raw = str(sim_bridge.call("get_embedded_data_json", rel_path))
+	if raw.is_empty():
+		var res_root := ProjectSettings.globalize_path("res://")
+		var disk_path := res_root.path_join("../" + rel_path).simplify_path()
+		if FileAccess.file_exists(disk_path):
+			raw = FileAccess.get_file_as_string(disk_path)
+	if raw.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(raw)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		return parsed as Dictionary
+	return {}
+
+func _tr_ui(key: String) -> String:
+	var loc: Dictionary = _i18n_ar if is_arabic_rtl else _i18n_en
+	var ui_tbl: Variant = loc.get("ui", null)
+	if typeof(ui_tbl) == TYPE_DICTIONARY and (ui_tbl as Dictionary).has(key):
+		return str((ui_tbl as Dictionary)[key])
+	var fb: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
+	return str(fb.get(key, key))
+
+func _tr_entity_name(proto_id: String) -> String:
+	var loc: Dictionary = _i18n_ar if is_arabic_rtl else _i18n_en
+	var ents: Variant = loc.get("entities", null)
+	if typeof(ents) == TYPE_DICTIONARY and (ents as Dictionary).has(proto_id):
+		var rec: Variant = (ents as Dictionary)[proto_id]
+		if typeof(rec) == TYPE_DICTIONARY:
+			var n := str((rec as Dictionary).get("name", ""))
+			if not n.is_empty():
+				return n
+	return proto_id
+
+func _tr_map_name(map_id: String) -> String:
+	var loc: Dictionary = _i18n_ar if is_arabic_rtl else _i18n_en
+	var maps_tbl: Variant = loc.get("maps", null)
+	if typeof(maps_tbl) == TYPE_DICTIONARY and (maps_tbl as Dictionary).has(map_id):
+		var rec: Variant = (maps_tbl as Dictionary)[map_id]
+		if typeof(rec) == TYPE_DICTIONARY:
+			var n := str((rec as Dictionary).get("name", ""))
+			if not n.is_empty():
+				return n
+	return ""
 
 func get_hud_control_for_highlight(control_id: String) -> Control:
 	if _controls_by_id.has(control_id):
@@ -592,6 +681,12 @@ func _build_hud_tree() -> void:
 	_btn_missions = _make_touch_button("MSN", func():
 		open_mission_select()
 	)
+	_btn_codex = _make_touch_button("CDX", func():
+		if is_codex_open():
+			close_codex()
+		else:
+			open_codex()
+	)
 	_btn_map = _make_touch_button("MAP:SLICE", func():
 		var p := get_parent()
 		if p != null and p.has_method("cycle_next_map"):
@@ -613,10 +708,11 @@ func _build_hud_tree() -> void:
 	_btn_drawer_toggle = _make_touch_button("HIDE", func():
 		set_drawer_expanded(!drawer_expanded)
 	)
-	for b in [_btn_missions, _btn_map, _btn_compass, _btn_clarity, _btn_lang, _btn_hand, _btn_drawer_toggle]:
+	for b in [_btn_missions, _btn_codex, _btn_map, _btn_compass, _btn_clarity, _btn_lang, _btn_hand, _btn_drawer_toggle]:
 		_top_row.add_child(b)
 		_top_buttons.append(b)
 	_controls_by_id["btn_clarity"] = _btn_clarity
+	_controls_by_id["btn_codex"] = _btn_codex
 
 	# 2. Alert / Stalemate / Outcome Banner (collapsed by default)
 	_banner_panel = PanelContainer.new()
@@ -818,6 +914,15 @@ func _build_hud_tree() -> void:
 	_scenario_overlay.name = "ScenarioHudOverlay"
 	_root_ctrl.add_child(_scenario_overlay)
 
+	# 8. M09c Data-Driven 2D Tactical Codex (hidden by default so gameplay HUD <= 0.28)
+	var codex_scene := load("res://scenes/codex_2d.tscn") as PackedScene
+	if codex_scene != null:
+		_codex_ctrl = codex_scene.instantiate() as IronHorizonCodexController
+		if _codex_ctrl != null:
+			_codex_ctrl.name = "Codex2D"
+			_codex_ctrl.visible = false
+			_root_ctrl.add_child(_codex_ctrl)
+
 func _on_viewport_size_changed() -> void:
 	_apply_language_and_handedness()
 
@@ -1014,25 +1119,25 @@ func _apply_language_and_handedness() -> void:
 
 	_btn_lang.text = "AR" if is_arabic_rtl else "EN"
 	_btn_hand.text = "LH" if is_left_handed else "RH"
-	var tr: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
-	_btn_drawer_toggle.text = tr["drawer_close"] if drawer_expanded else tr["drawer_open"]
+	_btn_drawer_toggle.text = _tr_ui("drawer_close") if drawer_expanded else _tr_ui("drawer_open")
 	if _btn_missions != null:
-		_btn_missions.text = tr["missions"]
+		_btn_missions.text = _tr_ui("missions")
+	if _btn_codex != null:
+		_btn_codex.text = _tr_ui("codex")
 	if _btn_map != null:
-		_btn_map.text = "%s:%s" % [tr["map"], _resolve_current_map_badge()]
+		_btn_map.text = "%s:%s" % [_tr_ui("map"), _resolve_current_map_badge()]
 	if _btn_clarity != null:
-		_btn_clarity.text = tr["clarity"]
+		_btn_clarity.text = _tr_ui("clarity")
 		_update_clarity_button_visual()
 	if _btn_lasso != null:
-		_btn_lasso.text = tr["lasso"]
+		_btn_lasso.text = _tr_ui("lasso")
 	if _btn_form != null:
-		_btn_form.text = tr["form"]
+		_btn_form.text = _tr_ui("form")
 	if _btn_deselect != null:
-		_btn_deselect.text = tr["deselect"]
+		_btn_deselect.text = _tr_ui("deselect")
 	for i in range(mini(_drawer_buttons.size(), _drawer_btn_keys.size())):
 		var k: String = _drawer_btn_keys[i]
-		if tr.has(k):
-			_drawer_buttons[i].text = str(tr[k])
+		_drawer_buttons[i].text = _tr_ui(k)
 
 	_apply_scaled_theme_metrics(ui_s)
 	var available_top_w := maxf(320.0, vp_sz.x - inset_l - inset_r)
@@ -1141,6 +1246,10 @@ func _apply_language_and_handedness() -> void:
 		_minimap_frustum_overlay.queue_redraw()
 	if _scenario_overlay != null:
 		_scenario_overlay.sync_layout_metrics(is_arabic_rtl, is_left_handed, ui_s, _safe_insets_canvas, top_bar_h)
+	if _codex_ctrl != null:
+		_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, ui_s, _safe_insets_canvas)
+	if sim_bridge != null:
+		_refresh_telemetry_and_ui(false)
 
 func _enqueue_from_owned_producer(producer_proto: String, unit_proto: String) -> void:
 	if sim_bridge == null:

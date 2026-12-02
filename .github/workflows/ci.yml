@@ -152,7 +152,7 @@ jobs:
           cargo xtask pack-pad
           cargo build --workspace --release
           cp target/release/libsim_bridge_gdext.so godot_client/bin/libsim_bridge_gdext.so
-          rm -rf target/smoke_reports /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log /tmp/smoke_m09b_vulkan.log /tmp/smoke_m09b_gles3.log
+          rm -rf target/smoke_reports /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log /tmp/smoke_m09b_vulkan.log /tmp/smoke_m09b_gles3.log /tmp/smoke_m09c_vulkan.log /tmp/smoke_m09c_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd 2>&1 | tee /tmp/smoke_vulkan.log
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_smoke_test.gd -- --require-backend-parity 2>&1 | tee /tmp/smoke_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/godot_map_load_smoke.gd 2>&1 | tee /tmp/smoke_map_vulkan.log
@@ -165,8 +165,11 @@ jobs:
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/godot_m09a_pixel_pack_smoke.gd 2>&1 | tee /tmp/smoke_m09a_gles3.log
           xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/godot_m09b_vfx_audio_smoke.gd 2>&1 | tee /tmp/smoke_m09b_vulkan.log
           xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/godot_m09b_vfx_audio_smoke.gd -- --require-backend-parity 2>&1 | tee /tmp/smoke_m09b_gles3.log
-          ! grep -Eq 'SHADER ERROR|SCRIPT ERROR|ERROR:' /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log /tmp/smoke_m09b_vulkan.log /tmp/smoke_m09b_gles3.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_vfx_audio_codex_test.gd 2>&1 | tee /tmp/smoke_m09c_vulkan.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --rendering-method gl_compatibility --path godot_client -s res://tests/run_vfx_audio_codex_test.gd -- --require-backend-parity 2>&1 | tee /tmp/smoke_m09c_gles3.log
+          ! grep -Eq 'SHADER ERROR|SCRIPT ERROR|ERROR:' /tmp/smoke_vulkan.log /tmp/smoke_gles3.log /tmp/smoke_map_vulkan.log /tmp/smoke_map_gles3.log /tmp/smoke_roster_vulkan.log /tmp/smoke_roster_gles3.log /tmp/smoke_m08_vulkan.log /tmp/smoke_m08_gles3.log /tmp/smoke_m09a_vulkan.log /tmp/smoke_m09a_gles3.log /tmp/smoke_m09b_vulkan.log /tmp/smoke_m09b_gles3.log /tmp/smoke_m09c_vulkan.log /tmp/smoke_m09c_gles3.log
           ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_smoke_test.gd
+          ! IRON_HORIZON_SMOKE_FALSIFY=1 xvfb-run -a -s "-screen 0 2400x1080x24" godot --audio-driver Dummy --rendering-method mobile --path godot_client -s res://tests/run_vfx_audio_codex_test.gd
 
   android-arm64-16kb:
     name: Android arm64-v8a 16KB ELF, Kotlin .aar, Native APK & PAD <= 940MB

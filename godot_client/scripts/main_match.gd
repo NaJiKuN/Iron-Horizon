@@ -100,6 +100,27 @@ func boot_full_roster_showcase(
 	)
 	return _bind_post_boot(w, h, spawn_cm)
 
+func boot_600_combat_stress_showcase(
+	map_w: int = 96,
+	map_h: int = 96,
+	seed_val: int = 420903
+) -> bool:
+	if sim_bridge == null:
+		return false
+	var ok: bool = bool(
+		sim_bridge.call("boot_600_combat_stress_showcase", map_w, map_h, seed_val)
+	)
+	if not ok:
+		return false
+	var w: int = int(sim_bridge.call("map_width"))
+	var h: int = int(sim_bridge.call("map_height"))
+	var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+	var spawn_cm := Vector2i(
+		int(meta.get("first_spawn_x_cm", 14400)),
+		int(meta.get("first_spawn_y_cm", 13800))
+	)
+	return _bind_post_boot(w, h, spawn_cm)
+
 func boot_scenario(scenario_id_or_path: String) -> bool:
 	if sim_bridge == null:
 		return false

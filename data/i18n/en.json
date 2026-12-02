@@ -1,0 +1,1149 @@
+{
+  "schema_version": 1,
+  "locale": "en",
+  "direction": "ltr",
+  "ui": {
+    "cash": "CREDITS",
+    "power": "POWER",
+    "cap": "CAP",
+    "xp": "XP",
+    "missions": "MSN",
+    "codex": "CDX",
+    "map": "MAP",
+    "clarity": "CLR",
+    "drawer_open": "CMD",
+    "drawer_close": "HIDE",
+    "lasso": "LASSO",
+    "form": "FORM",
+    "deselect": "X",
+    "train_inf": "INF",
+    "train_tank": "MBT",
+    "build_pwr": "PWR",
+    "build_ref": "REF",
+    "build_bks": "BKS",
+    "build_fac": "FAC",
+    "build_tur": "TUR",
+    "pause_q": "PAUSE",
+    "rally": "RALLY",
+    "ping": "PING",
+    "mcr": "MCR",
+    "atk_move": "A-MV",
+    "queue": "Q",
+    "paused": "PAUSED",
+    "pings": "PINGS",
+    "blips": "BLIPS",
+    "tick": "T",
+    "vis": "VIS",
+    "low_power": "LOW POWER — RADAR OFFLINE",
+    "blackout": "BLACKOUT — SYSTEMS DOWN",
+    "stalemate": "STALEMATE DRAW IN",
+    "victory": "VICTORY",
+    "defeat": "DEFEAT",
+    "draw": "DRAW / NO CONTEST",
+    "missions_title": "CAMPAIGN & TACTICAL CHALLENGES",
+    "cat_tutorial": "TUTORIAL",
+    "cat_campaign": "CAMPAIGN OPERATIONS",
+    "cat_challenge": "TACTICAL CHALLENGES",
+    "launch": "LAUNCH",
+    "close": "CLOSE",
+    "objectives": "OBJECTIVES",
+    "bonus": "BONUS",
+    "active": "ACTIVE",
+    "completed": "DONE",
+    "failed": "FAIL",
+    "taccom": "TAC-COM",
+    "victory_title": "MISSION VICTORY",
+    "defeat_title": "MISSION DEFEAT",
+    "draw_title": "MISSION ENDED",
+    "restart": "RESTART",
+    "mission_select": "MISSIONS",
+    "dismiss": "DISMISS",
+    "radial_hint": "LONG-PRESS SELECTION",
+    "map_label": "MAP",
+    "faction_label": "FACTION",
+    "obj_count_label": "OBJ",
+    "codex_btn": "CDX",
+    "codex_title": "TACTICAL FIELD CODEX",
+    "tab_units": "UNITS",
+    "tab_structures": "STRUCTURES",
+    "tab_matrix": "7x8 MATRIX",
+    "filter_all": "ALL",
+    "search_placeholder": "Search units, structures, traits...",
+    "stats_header": "COMBAT SPECIFICATIONS",
+    "stats_hp": "HP",
+    "stats_cost": "Cost",
+    "stats_build_time": "Build Time",
+    "stats_power": "Power",
+    "stats_speed": "Speed",
+    "stats_sight": "Sight / Detect",
+    "stats_armor": "Armor Class",
+    "stats_domain": "Domain",
+    "stats_tier": "Tech Tier",
+    "stats_weapons": "Armament",
+    "stats_traits": "Tactical Traits",
+    "tech_header": "TECH TREE & LINKS",
+    "tech_produced_by": "Produced By",
+    "tech_prereqs": "Prerequisites",
+    "tech_extends": "Variant Of",
+    "tech_unlocks": "Produces / Unlocks",
+    "counter_header": "COUNTER ANALYSIS",
+    "counter_strong_vs": "Effective Against",
+    "counter_weak_vs": "Vulnerable To",
+    "counter_tip_label": "Field Doctrine",
+    "matrix_title": "7x8 ARMOR & DAMAGE MATRIX",
+    "matrix_subtitle": "Damage multipliers (% of base weapon damage) across all 8 weapon classes and 7 armor classes.",
+    "close_codex": "CLOSE",
+    "domain_ground": "Ground",
+    "domain_amphibious": "Amphibious",
+    "domain_naval": "Naval",
+    "domain_air": "Air",
+    "HQ_badge": "HQ"
+  },
+  "factions": {
+    "atc": {
+      "name": "Aegis Tactical Coalition",
+      "short": "ATC",
+      "summary": "High-precision expeditionary force fielding cascading Helion optics, laser CIWS point defense, high-altitude airlift, and naval UCAV carriers. High unit cost and power dependency require disciplined grid protection."
+    },
+    "vid": {
+      "name": "Vanguard Iron Directorate",
+      "short": "VID",
+      "summary": "Heavy armored juggernaut built around thick frontal glacis plating, twin-cannon Colossus walkers, chained Arc-Rail disruptors, thermobaric siege artillery, and slow Korsar air-cruisers. Vulnerable to flanking and top-attack ATGMs."
+    },
+    "hfs": {
+      "name": "Horizon Frontier Syndicate",
+      "short": "HFS",
+      "summary": "Agile asymmetric PMC exploiting subterranean TBM tunnel networks, autonomous FPV swarms, remote breaching rovers, battlefield salvage plating, and chameleon stealth ambushes. Light hulls avoid prolonged frontal attrition."
+    }
+  },
+  "entities": {
+    "atc_command_hq": {
+      "name": "ATC Command HQ",
+      "role": "Command Center & Base Builder",
+      "counter_tip": "Central vital structure with 12-tile build radius and +50 base power. Breaching it with Artillery_HE_Siege wins elimination matches."
+    },
+    "atc_fusion_plant": {
+      "name": "Fusion Plant",
+      "role": "Tier 1 Power Generator",
+      "counter_tip": "Provides +100 clean power. Sniping Fusion Plants plunges ATC lasers and Shroud Domes into Low Power or Total Blackout."
+    },
+    "atc_supply_refinery": {
+      "name": "ATC Supply Refinery",
+      "role": "Ore Processing & Harvester Dock",
+      "counter_tip": "Processes Harvester ore loads via twin dock bays. Raid exposed Mule Harvesters or infiltrate to steal 25% credits."
+    },
+    "atc_infantry_barracks": {
+      "name": "ATC Infantry Barracks",
+      "role": "Infantry Training Facility",
+      "counter_tip": "Trains Sentinel, Lancer, Sapper, Specter, Pathfinder, and Cmdr. Solis squads. Suppress exits with machine guns or artillery."
+    },
+    "atc_war_factory": {
+      "name": "ATC War Factory",
+      "role": "Armor & Vehicle Assembly",
+      "counter_tip": "Produces ATC ground armor, harvesters, MCRs, and repairs nearby vehicles. High-priority target for siege bombers and ATGMs."
+    },
+    "atc_drone_ew_hub": {
+      "name": "ATC Drone & EW Hub",
+      "role": "Tier 2 Sensor & Drone Control",
+      "counter_tip": "Unlocks Tier-2 tech, Owl UAVs, FPV swarms, and provides 2700 cm stealth detection. Destroy to blind ATC air and drone ops."
+    },
+    "atc_tactical_airfield": {
+      "name": "ATC Tactical Airfield",
+      "role": "Strike Jet Pads & Air Control",
+      "counter_tip": "Hosts 4 Strike Jet landing pads and launches Gunships. Destroying the Airfield leaves Strike Jets circling as vulnerable orphans."
+    },
+    "atc_strategy_center": {
+      "name": "ATC Strategy Center",
+      "role": "Tier 3 Tech & Doctrine Hub",
+      "counter_tip": "Unlocks Tier-3 Colossi, Doctrines, and Solaris Orbital Lance. High-value target for Specter/Saboteur infiltration or long-range siege."
+    },
+    "atc_orbital_uplink": {
+      "name": "Orbital Uplink",
+      "role": "Tier 3 Late-Game Economy (Max 3)",
+      "counter_tip": "Generates $25/sec steady credits; drops -50% on Low Power and -60% on Blackout. Cut enemy power before spending siege ammo."
+    },
+    "atc_naval_shipyard": {
+      "name": "ATC Naval Shipyard",
+      "role": "Coastal Dock & Warship Slipway",
+      "counter_tip": "Constructs Trident Corvettes, Poseidon Carriers, and repairs naval hulls. Bombard from coastal cliffs or strike with torpedo/ATGM gunships."
+    },
+    "atc_garrison_bunker": {
+      "name": "Aegis Garrison Bunker",
+      "role": "Reinforced 2-Squad Bunker",
+      "counter_tip": "Shields 2 infantry squads with 50% cover DR. Flush occupants immediately with ClearsCover Artillery_HE_Siege or Thermobaric_Hazmat."
+    },
+    "atc_rail_pillbox": {
+      "name": "Helion Rail Pillbox",
+      "role": "Cascading Anti-Armor Turret",
+      "counter_tip": "Fires cascading Helion Arc beams that punish tight tank columns. Shut down its power grid or outrange with siege artillery."
+    },
+    "atc_laser_ciws_turret": {
+      "name": "Laser CIWS Turret",
+      "role": "Point-Defense & Anti-Swarm",
+      "counter_tip": "Intercepts incoming ATGMs, artillery shells, and FPV swarms. Overwhelm with armored tanks or artillery outside CIWS reach."
+    },
+    "atc_sam_emcon_site": {
+      "name": "ATC SAM EMCON Site",
+      "role": "Dual-Alt Air Defense Battery",
+      "counter_tip": "Engages Low-Alt and High-Alt aircraft and toggles EMCON stealth against SEAD missiles. Clear with ground armor or siege fire."
+    },
+    "atc_shroud_dome": {
+      "name": "Shroud Projector Dome",
+      "role": "Tactical Shield & Attenuation Dome",
+      "counter_tip": "Projects protective dampening field reducing splash and superweapon damage by 40%. Disables immediately under Low Power or Blackout."
+    },
+    "atc_solaris_orbital_lance": {
+      "name": "Solaris Orbital Lance",
+      "role": "ATC Superweapon Uplink (Limit 1)",
+      "counter_tip": "Fires a sweeping 6-tile orbital Helion beam every 240s. Infiltrate to rewind 90s or level with heavy siege before countdown finishes."
+    },
+    "atc_sentinel_squad": {
+      "name": "Sentinel Squad",
+      "role": "5-Soldier Line Infantry",
+      "counter_tip": "Versatile SmallArms_MG rifle squad strong vs infantry and light cover. Counter with APC autocannons, thermobaric blasts, or crushing tanks."
+    },
+    "atc_lancer_missile_squad": {
+      "name": "Lancer Missile Squad",
+      "role": "4-Soldier ATGM & MANPADS",
+      "counter_tip": "Dual-purpose anti-tank and dual-altitude anti-air squad. Flush out of garrisons using SmallArms_MG or Thermobaric_Hazmat."
+    },
+    "atc_field_sapper": {
+      "name": "Field Sapper",
+      "role": "Combat Engineer & Repairer",
+      "counter_tip": "Captures tech buildings, repairs structures and bridges, and defuses mines. Pick off with snipers, scouts, or light MG fire."
+    },
+    "atc_specter_agent": {
+      "name": "Specter Agent",
+      "role": "Stealthed Infiltrator & Detector",
+      "counter_tip": "Mobile stealth infiltrator with 2400 cm stealth detection capable of sabotaging enemy structures. Screen bases with detectors and CIWS."
+    },
+    "atc_cmdr_solis": {
+      "name": "Commander Solis",
+      "role": "ATC Commando Hero (Limit 1)",
+      "counter_tip": "Crush-immune commando wielding Helion carbine, Micro-SAM pod, and Orbital Laser Designator. Focus down with anti-infantry fire and spread units."
+    },
+    "atc_hound_ew_rover": {
+      "name": "Hound EW Rover",
+      "role": "Fast Recon & EW Jammer",
+      "counter_tip": "Detects stealth at 3000 cm, intercepts ordnance, and marks targets. Fragile Light_Vehicle_Drone hull falls quickly to AP cannons."
+    },
+    "atc_striker_ifv": {
+      "name": "Striker IFV",
+      "role": "Armored Troop & Fireport IFV",
+      "counter_tip": "Carries 2 infantry squads with live fireports and AutoCannon_CIWS. Counter with AT_Kinetic_AP tanks or ATGM teams."
+    },
+    "atc_vanguard_mbt": {
+      "name": "Vanguard MBT",
+      "role": "Main Battle Tank w/ APS",
+      "counter_tip": "Balanced 120mm kinetic tank featuring active missile defense (140t CD). Bait APS with cheap rockets, then flank or strike with Helion beams."
+    },
+    "atc_phalanx_aa_carrier": {
+      "name": "Phalanx AA Carrier",
+      "role": "Mobile Dual-Alt SAM Carrier",
+      "counter_tip": "Shreds Low-Alt and High-Alt aircraft across long ranges. Defenseless against ground armor—engage with MBTs or light vehicles."
+    },
+    "atc_helion_beam_tank": {
+      "name": "Helion Beam Tank",
+      "role": "Cascading Laser Tank Destroyer",
+      "counter_tip": "Melts heavy armor and chains beams between clustered vehicles. Spread armor formations and rush with fast autocannon rovers or ATGMs."
+    },
+    "atc_centurion_rail_tank": {
+      "name": "Centurion Rail Tank",
+      "role": "Tier-3 Dual-Weapon Colossus",
+      "counter_tip": "Crushes tier-1 vehicles and pairs railgun AP fire with CIWS defense. Overwhelm with top-attack ATGMs, flanking armor, or EMP stun."
+    },
+    "atc_mule_harvester": {
+      "name": "Mule Harvester",
+      "role": "Armored Ore Harvester",
+      "counter_tip": "Heavy armor ore carrier docking in 2 refinery bays. Harass with fast AT raiders or FPV swarms to choke ATC economy."
+    },
+    "atc_command_mcr": {
+      "name": "ATC Command MCR",
+      "role": "Mobile Command Rig",
+      "counter_tip": "Deploys into an ATC Command HQ at any flat buildable site. Intercept while unescorted with AT tanks or gunships."
+    },
+    "atc_owl_recon_uav": {
+      "name": "Owl Recon UAV",
+      "role": "Low-Alt Stealth Detector Drone",
+      "counter_tip": "Loitering radar drone providing 3000 cm stealth detection and target marking. Shoot down swiftly with any AA gun or MANPADS."
+    },
+    "atc_dart_fpv_swarm": {
+      "name": "Dart FPV Swarm",
+      "role": "4-Drone Top-Attack Loiterers",
+      "counter_tip": "High-speed suicide drones diving on heavy armor. Counter cleanly with AutoCannon_CIWS turrets, IFVs, or Phalanx SAMs."
+    },
+    "atc_falcon_gunship": {
+      "name": "Falcon Gunship",
+      "role": "Low-Alt Attack VTOL",
+      "counter_tip": "Move-fires twin ATGM and CIWS pods without needing airfield pads. Intercept with Flak_SAM_AA or mobile AA carriers."
+    },
+    "atc_talon_strike_jet": {
+      "name": "Talon Strike Jet",
+      "role": "High-Alt Precision Bomber",
+      "counter_tip": "Fast supersonic bomber delivering 2-pass HE strikes before RTB. Pair SAM EMCON sites with mobile AA to deny airspace."
+    },
+    "atc_riptide_hover_ifv": {
+      "name": "Riptide Hover IFV",
+      "role": "Amphibious Assault Transport",
+      "counter_tip": "Crosses open water and land with 1-squad fireport, AP cannon, and CIWS. Counter with AT_Kinetic_AP tanks or naval escorts."
+    },
+    "atc_trident_laser_corvette": {
+      "name": "Trident Laser Corvette",
+      "role": "Naval Escort & CIWS Ship",
+      "counter_tip": "Pairs Helion naval beam with CIWS point defense. Focus with long-range siege cruisers, torpedo gunships, or anti-ship missiles."
+    },
+    "atc_poseidon_ucav_carrier": {
+      "name": "Poseidon UCAV Carrier",
+      "role": "Tier-3 Naval Capital Carrier",
+      "counter_tip": "Launches autonomous attack drones and long-range SAMs from deep water. Sink with coordinated strike jets, siege artillery, or capital ships."
+    },
+    "atc_talon_sead_jet": {
+      "name": "Talon SEAD Jet",
+      "role": "Vance Variant — Anti-Radar Jet",
+      "counter_tip": "Variant of Talon carrying ARM homing missiles and 60-tick Radar EMP. Toggle SAM EMCON off during approach to deflect SEAD lock."
+    },
+    "atc_emp_fpv_swarm": {
+      "name": "EMP FPV Swarm",
+      "role": "Vance Variant — Disruptor Drones",
+      "counter_tip": "Variant of Dart sacrificing hull damage for a 55-tick EMP stun on impact. Screen tanks with CIWS escorts and spread vehicles."
+    },
+    "atc_vanguard_prism_mbt": {
+      "name": "Vanguard Prism MBT",
+      "role": "Sterling Variant — Helion MBT",
+      "counter_tip": "Variant of Vanguard swapping 120mm cannon for cascading Helion Arc beam. Disperse formations so beams cannot hop across targets."
+    },
+    "atc_striker_ciws_ifv": {
+      "name": "Striker CIWS IFV",
+      "role": "Sterling Variant — Point-Defense IFV",
+      "counter_tip": "Variant of Striker prioritizing missile/drone interception over cargo capacity. Break through with direct kinetic tank shells."
+    },
+    "atc_pathfinder_squad": {
+      "name": "Pathfinder Squad",
+      "role": "Kael Variant — Recon Marksmen",
+      "counter_tip": "4-soldier stationary-cloak recon squad with thermobaric ambush strike and stealth detection. Sweep ridges with detectors and artillery."
+    },
+    "atc_falcon_recon_gunship": {
+      "name": "Falcon Recon Gunship",
+      "role": "Kael Variant — Stealth Spotter VTOL",
+      "counter_tip": "Radar-stealthed gunship painting targets for +15% incoming damage. Bring optical detectors and Flak_SAM_AA forward."
+    },
+    "atc_pegasus_drone_carrier": {
+      "name": "Pegasus Drone Carrier",
+      "role": "Vance Exclusive — Flying Drone Mothership",
+      "counter_tip": "Tier-3 airborne hub spawning autonomous micro-drones under CIWS cover. Target the mothership directly with heavy High/Low-Alt SAMs."
+    },
+    "atc_helios_citadel_tank": {
+      "name": "Helios Citadel Tank",
+      "role": "Sterling Exclusive — Shielded Heavy Tank",
+      "counter_tip": "Tier-3 heavy tank projecting a -25% splash ShieldAura while firing 2-hop Helion beams. Overpower with direct AT_Kinetic_AP and EMP."
+    },
+    "atc_vortex_stealth_gunship": {
+      "name": "Vortex Stealth Gunship",
+      "role": "Kael Exclusive — Cloaked Strike VTOL",
+      "counter_tip": "Mobile-cloaked Tier-3 gunship hunting harvesters and rear lines. Pair mobile stealth detectors with dual-alt SAM batteries."
+    },
+    "vid_command_hq": {
+      "name": "VID Command HQ",
+      "role": "Armored Command Fortress",
+      "counter_tip": "Reinforced 3750 HP command bastion generating +50 power. Crack its heavy plating using Artillery_HE_Siege and concentrated armor."
+    },
+    "vid_reactor_core": {
+      "name": "VID Reactor Core",
+      "role": "Heavy Power Reactor",
+      "counter_tip": "Supplies +100 power (+135 Overcharge). Cutting reactors cripples VID SAMs, Bastion Curtains, and late-game foundries."
+    },
+    "vid_supply_refinery": {
+      "name": "VID Supply Refinery",
+      "role": "Armored Ore Smelter",
+      "counter_tip": "Processes Titan Ore Crawler hauls across twin bays. Ambush slow ore crawlers in transit or sabotage the refinery."
+    },
+    "vid_infantry_barracks": {
+      "name": "VID Infantry Barracks",
+      "role": "Guard & Siege Infantry Hub",
+      "counter_tip": "Trains Shock Guards, Anvil AT, Iron Pioneers, Saboteurs, Pyro Guards, and Marshal Volkov. Bombard with HE shells."
+    },
+    "vid_war_factory": {
+      "name": "VID War Factory",
+      "role": "Heavy Armor Foundry",
+      "counter_tip": "Assembles VID battle tanks, APCs, MLRS, and Colossi while repairing ground armor. Prioritize with SEAD, airstrikes, or siege guns."
+    },
+    "vid_drone_ew_hub": {
+      "name": "VID Drone & EW Hub",
+      "role": "Tier 2 Radar & Recon Center",
+      "counter_tip": "Unlocks Tier-2 tech, Watchman UAVs, Hammer FPVs, and detects stealth at 2700 cm. Knock out to blind VID artillery spotters."
+    },
+    "vid_tactical_airfield": {
+      "name": "VID Tactical Airfield",
+      "role": "Tactical Jet & Gunship Base",
+      "counter_tip": "Houses 4 Condor jet pads and fields Bison/Korsar airships. Strike the pads to ground Condor rearming cycles."
+    },
+    "vid_strategy_center": {
+      "name": "VID Strategy Center",
+      "role": "Tier 3 Armor & Siege Tech",
+      "counter_tip": "Unlocks Goliath Colossi, Doctrines, and Tremor Siege Salvo. Infiltrate with stealth agents to reveal VID deployments."
+    },
+    "vid_industrial_foundry": {
+      "name": "Industrial Foundry",
+      "role": "Tier 3 Late-Game Economy (Max 3)",
+      "counter_tip": "Produces $25/sec income; drops -50% on Low Power and -60% on Blackout. Punish greedy foundries with mid-game armored pushes."
+    },
+    "vid_naval_shipyard": {
+      "name": "VID Naval Shipyard",
+      "role": "Armored Naval Drydock",
+      "counter_tip": "Builds Storm Arc Frigates and Typhoon Siege Cruisers. Pressure early with amphibious hovercraft or long-range air strikes."
+    },
+    "vid_garrison_bunker": {
+      "name": "Iron Garrison Bunker",
+      "role": "Reinforced 2-Squad Bunker",
+      "counter_tip": "Heavily armored bunker protecting Shock Guards and Anvil AT squads. Neutralize immediately with ClearsCover artillery or thermobaric fire."
+    },
+    "vid_cannon_casemate": {
+      "name": "Heavy Cannon Casemate",
+      "role": "Fixed Anti-Armor Bastion",
+      "counter_tip": "Fires high-velocity AT_Kinetic_AP shells against approaching tanks. Outrange with siege artillery or overwhelm with infantry swarms."
+    },
+    "vid_autocannon_bunker": {
+      "name": "Autocannon Bunker",
+      "role": "CIWS & Anti-Infantry Pillbox",
+      "counter_tip": "Shreds infantry, light drones, and intercepts missiles. Smash safely using main battle tanks or long-range HE siege."
+    },
+    "vid_sam_emcon_site": {
+      "name": "VID SAM EMCON Site",
+      "role": "Hardened Air-Defense Battery",
+      "counter_tip": "Toggles EMCON radar stealth and engages both Low-Alt and High-Alt airframes. Clear with ground artillery or tanks."
+    },
+    "vid_bastion_curtain_node": {
+      "name": "Bastion Curtain Node",
+      "role": "Reactive Shield Projector",
+      "counter_tip": "Dampens splash and superweapon damage by 40% across nearby defenses. Goes offline instantly during Low Power or Total Blackout."
+    },
+    "vid_tremor_siege_salvo": {
+      "name": "Tremor Siege Salvo",
+      "role": "VID Superweapon Silo (Limit 1)",
+      "counter_tip": "Launches 3 staggered cruise warheads with lingering Hazmat fire every 240s. Position CIWS/SAMs to shoot down a warhead or destroy before launch."
+    },
+    "vid_shock_guards": {
+      "name": "Shock Guards",
+      "role": "5-Soldier Heavy Line Infantry",
+      "counter_tip": "Durable SmallArms_MG infantry excelling inside bunkers and urban garrisons. Suppress with autocannons, artillery, or tanks."
+    },
+    "vid_anvil_heavy_at": {
+      "name": "Anvil Heavy AT",
+      "role": "4-Soldier Heavy ATGM & SAM",
+      "counter_tip": "Deadly anti-armor and dual-alt AA squad. Eliminate rapidly with anti-infantry machine guns, IFVs, or thermobaric blasts."
+    },
+    "vid_iron_pioneer": {
+      "name": "Iron Pioneer",
+      "role": "Armored Combat Engineer",
+      "counter_tip": "Captures neutral uplinks/derricks, repairs bridges, and restores heavy armor. Intercept before reaching contested tech buildings."
+    },
+    "vid_cipher_saboteur": {
+      "name": "Cipher Saboteur",
+      "role": "Cloaked Infiltrator & Detector",
+      "counter_tip": "Mobile stealth specialist detecting enemy cloak and sabotaging power/production. Guard flanks with stealth detectors."
+    },
+    "vid_marshal_volkov": {
+      "name": "Marshal Volkov",
+      "role": "VID Commando Hero (Limit 1)",
+      "counter_tip": "Crush-immune juggernaut with autocannon, portable ATGM, and Iron Bastion Stim aura. Focus with long-range artillery and sniper/beam fire."
+    },
+    "vid_wolfhound_recon": {
+      "name": "Wolfhound Recon",
+      "role": "Armored Scout & CIWS Rover",
+      "counter_tip": "Detects stealth at 2700 cm and sweeps drones with CIWS autocannon. Easily cracked by kinetic tank guns and ATGM squads."
+    },
+    "vid_bulwark_apc": {
+      "name": "Bulwark APC",
+      "role": "Armored Fireport Carrier",
+      "counter_tip": "Transports 2 infantry squads able to fire from inside armored fireports. Crack open with AT_Kinetic_AP or Helion_Arc_Energy."
+    },
+    "vid_ursus_mbt": {
+      "name": "Ursus MBT",
+      "role": "Heavy Glacis Main Battle Tank",
+      "counter_tip": "Thick frontal armor shrugs off light fire. Exploit its slower speed using flanking AT_Kinetic_AP, Helion beams, or top-attack ATGMs."
+    },
+    "vid_hailstorm_flak_sam": {
+      "name": "Hailstorm Flak/SAM",
+      "role": "Dual-Weapon Mobile AA",
+      "counter_tip": "Combines long-range Flak_SAM_AA with AutoCannon_CIWS point defense. Overrun with main battle tanks or siege artillery."
+    },
+    "vid_inferno_thermo_mlrs": {
+      "name": "Inferno Thermo MLRS",
+      "role": "Area-Denial Siege Rocket Battery",
+      "counter_tip": "Blankets garrisons and infantry in ClearsCover thermobaric Hazmat fire. Rush inside its minimum range with fast armor or gunships."
+    },
+    "vid_goliath_colossus": {
+      "name": "Goliath Colossus",
+      "role": "Tier-3 Twin-Cannon Heavy Tank",
+      "counter_tip": "Massive armored breakthrough tank with AP cannon, CIWS, and Tier-2 crush. Kite with Helion beams, EMP disablers, or air-to-ground ATGMs."
+    },
+    "vid_titan_ore_crawler": {
+      "name": "Titan Ore Crawler",
+      "role": "Heavy Armored Harvester",
+      "counter_tip": "Slow, high-HP ore gatherer resistant to light raids. Ambush with concentrated AT teams, beams, or strike jets."
+    },
+    "vid_command_mcr": {
+      "name": "VID Command MCR",
+      "role": "Armored Mobile Command Rig",
+      "counter_tip": "Deploys a reinforced VID Command HQ in forward sectors. Destroy in transit using fast AT armor or air strikes."
+    },
+    "vid_watchman_uav": {
+      "name": "Watchman UAV",
+      "role": "Low-Alt Recon Spotter Drone",
+      "counter_tip": "Reveals stealth units and guides long-range VID artillery. Shoot down immediately with AA squads or fighters."
+    },
+    "vid_hammer_fpv_swarm": {
+      "name": "Hammer FPV Swarm",
+      "role": "4-Drone Armored Dive Swarm",
+      "counter_tip": "Top-attack loitering munitions punishing slow columns. Screen formations with CIWS turrets, IFVs, or mobile AA."
+    },
+    "vid_bison_heavy_gunship": {
+      "name": "Bison Heavy Gunship",
+      "role": "Armored Low-Alt Gunship",
+      "counter_tip": "Durable VTOL gunship sporting ATGM pods and heavy autocannon. Counter with Flak_SAM_AA sites and mobile SAM carriers."
+    },
+    "vid_condor_tactical_jet": {
+      "name": "Condor Tactical Jet",
+      "role": "High-Alt Heavy Bomber",
+      "counter_tip": "Delivers punishing HE bombing runs on fortified bases. Force RTB early with overlapping SAM EMCON coverage."
+    },
+    "vid_kraken_amphib_apc": {
+      "name": "Kraken Amphib APC",
+      "role": "Amphibious Heavy Carrier",
+      "counter_tip": "Crosses straits and rivers carrying an infantry squad with AP and CIWS weapons. Stop at shorelines with tanks or naval escorts."
+    },
+    "vid_storm_arc_frigate": {
+      "name": "Storm Arc Frigate",
+      "role": "Chain-Lightning Naval Escort",
+      "counter_tip": "Fires chaining Arc energy bolts backed by CIWS defense. Disperse ships and engage with long-range anti-ship missiles or artillery."
+    },
+    "vid_typhoon_siege_cruiser": {
+      "name": "Typhoon Siege Cruiser",
+      "role": "Tier-3 Naval Bombardment Ship",
+      "counter_tip": "Pummels coastal bases with heavy HE siege salvos and long-range SAM cover. Sink with stealth gunships, naval AP fire, or coastal artillery."
+    },
+    "vid_ursus_era_mbt": {
+      "name": "Ursus ERA MBT",
+      "role": "Kozlov Variant — Reactive Armor Tank",
+      "counter_tip": "Variant of Ursus fitted with ReactivePlating APS (100t CD). Bait the reactive shield with light rockets before firing heavy ATGMs."
+    },
+    "vid_bison_armored_gunship": {
+      "name": "Bison Armored Gunship",
+      "role": "Kozlov Variant — Up-Armored VTOL",
+      "counter_tip": "Variant of Bison with +20% HP and CIWS defense at lower speed. Punish with dedicated high-DPS Flak_SAM_AA batteries."
+    },
+    "vid_pyro_assault_guards": {
+      "name": "Pyro Assault Guards",
+      "role": "Morozova Variant — Thermobaric Squad",
+      "counter_tip": "4-soldier guard squad wielding ClearsCover thermobaric projectors. Keep infantry out of range and engage with vehicles or snipers."
+    },
+    "vid_bulwark_mortar_apc": {
+      "name": "Bulwark Mortar APC",
+      "role": "Morozova Variant — Siege Mortar APC",
+      "counter_tip": "Variant of Bulwark mounting a 12-tile thermobaric mortar while retaining 2 fireports. Close distance rapidly with fast AT armor."
+    },
+    "vid_wolfhound_emp_rover": {
+      "name": "Wolfhound EMP Rover",
+      "role": "Chen Variant — Arc-Rail Disruptor",
+      "counter_tip": "Variant of Wolfhound firing chaining Arc-Rail bolts with 50-tick EMP disable. Spread armor and pop its light hull with AP fire."
+    },
+    "vid_hailstorm_arc_sam": {
+      "name": "Hailstorm Arc SAM",
+      "role": "Chen Variant — EMP-Slowing AA",
+      "counter_tip": "Variant of Hailstorm applying 30-tick EmpSlow (-35% speed) to enemy aircraft. Focus down with ground armor before committing air."
+    },
+    "vid_korsar_air_cruiser": {
+      "name": "Korsar Air-Cruiser",
+      "role": "Kozlov Exclusive — Flying Fortress",
+      "counter_tip": "Slow Tier-3 Low-Alt siege airship armed with ClearsCover belly bombs and dorsal SAMs. Focus with massed Flak_SAM_AA and CIWS."
+    },
+    "vid_volcano_siege_howitzer": {
+      "name": "Volcano Siege Howitzer",
+      "role": "Morozova Exclusive — Long-Range SP-Artillery",
+      "counter_tip": "24-tile thermobaric siege howitzer creating persistent Hazmat zones. Hunt down with stealth gunships, flanking tanks, or strike jets."
+    },
+    "vid_magnetar_arc_colossus": {
+      "name": "Magnetar Arc Colossus",
+      "role": "Chen Exclusive — Twin Arc-Rail Tank",
+      "counter_tip": "Tier-3 heavy walker chaining 3-hop Arc bolts plus a 60-tick EMP Shockwave ability. Spread units wide and focus with long-range AP."
+    },
+    "hfs_command_hq": {
+      "name": "HFS Command HQ",
+      "role": "Frontier Operations Hub",
+      "counter_tip": "Expedient 3400 HP command hub with 12-tile build radius. Crush quickly with sustained siege artillery and heavy tanks."
+    },
+    "hfs_modular_generator": {
+      "name": "Modular Generator",
+      "role": "Compact Power Plant",
+      "counter_tip": "Supplies +100 power cleanly. Destroy generators to disable HFS Chameleon Spoof Domes and radar coverage."
+    },
+    "hfs_supply_refinery": {
+      "name": "HFS Supply Refinery",
+      "role": "Salvage & Ore Processing",
+      "counter_tip": "Refines ore from Scavenger Haulers across twin bays. Harass exposed haulers with fast autocannons or gunships."
+    },
+    "hfs_infantry_barracks": {
+      "name": "HFS Infantry Barracks",
+      "role": "Guerrilla & Tunnel Training",
+      "counter_tip": "Trains Raider Cells, Viper AT, Salvage Riggers, Chameleons, and Zero-Trace. Clear exit lanes with MG and thermobaric fire."
+    },
+    "hfs_war_factory": {
+      "name": "HFS War Factory",
+      "role": "Frontier Vehicle Workshop",
+      "counter_tip": "Produces fast buggies, Hyena tanks, Breachers, Basilisks, and repairs vehicles. Strike early before HFS scales salvage armor."
+    },
+    "hfs_drone_ew_hub": {
+      "name": "HFS Drone & EW Hub",
+      "role": "Tier 2 Swarm & Stealth Relay",
+      "counter_tip": "Unlocks Tier-2 tech, Locust UAVs, Hornet FPVs, and 2700 cm stealth detection. Eliminate to blind HFS ambush spotters."
+    },
+    "hfs_tactical_airfield": {
+      "name": "HFS Tactical Airfield",
+      "role": "Raider VTOL & Rocket Jet Strip",
+      "counter_tip": "Supports 4 Shrike jet pads and Vulture gunships. Destroying the strip strands returning Shrike rocket jets."
+    },
+    "hfs_strategy_center": {
+      "name": "HFS Strategy Center",
+      "role": "Tier 3 Frontier Tech Center",
+      "counter_tip": "Unlocks Tier-3 crawlers, Doctrines, and Eclipse Tectonic Swarm. High-priority siege target in late game."
+    },
+    "hfs_smelting_exchange": {
+      "name": "Smelting Exchange",
+      "role": "Tier 3 Late-Game Economy (Max 3)",
+      "counter_tip": "Generates $25/sec credits (-50% Low Power / -60% Blackout). Raid undefended exchanges with stealth or strike jets."
+    },
+    "hfs_naval_shipyard": {
+      "name": "HFS Naval Shipyard",
+      "role": "Raider Dock & Drone Barge Slip",
+      "counter_tip": "Constructs Corsair Rocket Boats and Hydra Drone Barges. Contest sea lanes early before drone barges stack."
+    },
+    "hfs_tbm_tunnel_hub": {
+      "name": "TBM Tunnel Hub",
+      "role": "Subterranean 12-Slot Pocket Network",
+      "counter_tip": "Shares a 12-slot subterranean pocket across all HFS Tunnel Hubs and repairs garrisoned squads. Scout flanks and demolish exit hubs immediately."
+    },
+    "hfs_atgm_pillbox": {
+      "name": "HFS ATGM Pillbox",
+      "role": "Top-Attack Anti-Armor Turret",
+      "counter_tip": "Fires heavy ATGM_TopAttack missiles against tanks. Screen advances with CIWS or clear from range using HE artillery."
+    },
+    "hfs_ciws_flak_turret": {
+      "name": "HFS CIWS Flak Turret",
+      "role": "Rapid Point-Defense Turret",
+      "counter_tip": "Shreds infantry, FPV drones, and incoming missiles. Knock out directly with armored MBTs or siege artillery."
+    },
+    "hfs_sam_emcon_site": {
+      "name": "HFS SAM EMCON Site",
+      "role": "Stealthed Dual-Alt SAM Site",
+      "counter_tip": "Engages Low-Alt and High-Alt air targets with EMCON stealth toggle. Destroy with ground armor or indirect fire."
+    },
+    "hfs_chameleon_spoof_dome": {
+      "name": "Chameleon Spoof Dome",
+      "role": "Radar Spoof & Stealth Projector",
+      "counter_tip": "Generates false radar blips and cloaking cover across friendly defenses. Disables immediately during Low Power or Blackout."
+    },
+    "hfs_eclipse_tectonic_swarm": {
+      "name": "Eclipse Tectonic Swarm",
+      "role": "HFS Superweapon Silo (Limit 1)",
+      "counter_tip": "Unleashes a seismic breach and 12 interceptable loitering warheads every 240s. Deploy layered CIWS/EMP or destroy before firing."
+    },
+    "hfs_raider_cell": {
+      "name": "Raider Cell",
+      "role": "5-Soldier Mobile Guerrilla Squad",
+      "counter_tip": "Agile SmallArms_MG squad thriving in tunnel ambushes and garrisons. Suppress with IFV autocannons and thermobaric fire."
+    },
+    "hfs_viper_ambush_team": {
+      "name": "Viper Ambush Team",
+      "role": "4-Soldier Ambush ATGM & SAM",
+      "counter_tip": "Gains AmbushFirstStrike burst against armor and aircraft. Flush from cover with SmallArms_MG or Thermobaric_Hazmat."
+    },
+    "hfs_salvage_rigger": {
+      "name": "Salvage Rigger",
+      "role": "Combat Engineer & Salvager",
+      "counter_tip": "Captures tech structures, repairs bridges, and collects battlefield salvage crates. Pick off before reaching wrecked armor."
+    },
+    "hfs_chameleon_operative": {
+      "name": "Chameleon Operative",
+      "role": "Cloaked Saboteur & Detector",
+      "counter_tip": "Mobile stealth operative detecting enemy cloak and sabotaging structures. Keep stealth detectors active near power plants."
+    },
+    "hfs_zero_trace": {
+      "name": "Zero-Trace",
+      "role": "HFS Commando Hero (Limit 1)",
+      "counter_tip": "Crush-immune stealth commando with flechette SMG, EMP breach charges, and Phase Cloak Sabotage. Maintain detector coverage around bases."
+    },
+    "hfs_jackal_buggy": {
+      "name": "Jackal Buggy",
+      "role": "High-Speed CIWS Scout",
+      "counter_tip": "Fast light scout intercepting drones and spotting stealth at 2700 cm. Destroy easily with kinetic cannons or ATGM fire."
+    },
+    "hfs_nomad_gun_rig": {
+      "name": "Nomad Gun Rig",
+      "role": "Fast 2-Squad Fireport Technical",
+      "counter_tip": "Light technical carrying 2 firing infantry squads for rapid flanking. Punish light hull with AT_Kinetic_AP or autocannons."
+    },
+    "hfs_hyena_salvage_tank": {
+      "name": "Hyena Salvage Tank",
+      "role": "Agile Salvaging Medium Tank",
+      "counter_tip": "Fast kinetic tank that upgrades armor and cash by collecting vehicle wrecks. Deny salvage crates and engage with heavy MBTs."
+    },
+    "hfs_mantis_aa_truck": {
+      "name": "Mantis AA Truck",
+      "role": "Mobile Dual-Alt SAM Technical",
+      "counter_tip": "High-mobility SAM truck shutting down aircraft across flanks. Vulnerable to all direct ground armor and artillery."
+    },
+    "hfs_breacher_rover": {
+      "name": "Breacher Rover",
+      "role": "Unmanned Remote Demolition Rover",
+      "counter_tip": "Remote-piloted unmanned rover rigged for high-explosive SelfDetonate breach. Focus down with AT/CIWS before it closes distance."
+    },
+    "hfs_basilisk_siege_crawler": {
+      "name": "Basilisk Siege Crawler",
+      "role": "Tier-3 Salvaging Siege Tank",
+      "counter_tip": "Heavy crawler combining ClearsCover siege artillery, CIWS, and salvage scaling. Flank with fast AT armor or strike jets."
+    },
+    "hfs_scavenger_hauler": {
+      "name": "Scavenger Hauler",
+      "role": "Armored Ore & Scrap Hauler",
+      "counter_tip": "Collects ore fields back to HFS refineries. Ambush along desert routes with fast gunships or AP tanks."
+    },
+    "hfs_command_mcr": {
+      "name": "HFS Command MCR",
+      "role": "Mobile Command Rig",
+      "counter_tip": "Unpacks into a full HFS Command HQ at forward expansions. Intercept during transit before it deploys."
+    },
+    "hfs_locust_micro_uav": {
+      "name": "Locust Micro-UAV",
+      "role": "Low-Alt Cheap Scout Drone",
+      "counter_tip": "Low-cost reconnaissance drone extending vision for ambushes. Swat out of the sky with any AA or CIWS unit."
+    },
+    "hfs_hornet_fpv_swarm": {
+      "name": "Hornet FPV Swarm",
+      "role": "4-Drone Loitering ATGM Swarm",
+      "counter_tip": "Agile suicide drone pack diving onto exposed tanks. Counter effortlessly with AutoCannon_CIWS and mobile AA."
+    },
+    "hfs_vulture_twin_raider": {
+      "name": "Vulture Twin-Raider",
+      "role": "Fast Low-Alt Strike VTOL",
+      "counter_tip": "Agile gunship armed with ATGM pods and CIWS guns for raid-and-fade strikes. Intercept with Flak_SAM_AA batteries."
+    },
+    "hfs_shrike_rocket_jet": {
+      "name": "Shrike Rocket Jet",
+      "role": "High-Alt Salvo Rocket Jet",
+      "counter_tip": "High-speed rocket fighter executing 2-pass HE strikes. Overlap SAM EMCON coverage to intercept during climb-out."
+    },
+    "hfs_barracuda_hover_skiff": {
+      "name": "Barracuda Hover Skiff",
+      "role": "Amphibious Assault Hovercraft",
+      "counter_tip": "Speeds across water and beaches carrying 1 infantry squad with AP and CIWS fire. Stop with shore tanks or corvettes."
+    },
+    "hfs_corsair_rocket_boat": {
+      "name": "Corsair Rocket Boat",
+      "role": "Fast Naval Missile Raider",
+      "counter_tip": "Agile warship pairing ATGM salvos with CIWS interception. Outduel with heavy naval frigates, beams, or strike jets."
+    },
+    "hfs_hydra_drone_barge": {
+      "name": "Hydra Drone Barge",
+      "role": "Tier-3 Naval Drone & Siege Barge",
+      "counter_tip": "Launches autonomous attack drones alongside siege bombardment and SAM defense. Focus with anti-ship missiles or coastal artillery."
+    },
+    "hfs_sapper_raider_cell": {
+      "name": "Sapper Raider Cell",
+      "role": "Rook Variant — Demolition Raiders",
+      "counter_tip": "Variant of Raider Cell healing faster in tunnels and carrying an AntiStructure satchel. Screen structures with anti-infantry fire."
+    },
+    "hfs_hornet_hive_swarm": {
+      "name": "Hornet Hive Swarm",
+      "role": "Rook Variant — 5-Drone Extended Swarm",
+      "counter_tip": "Expanded 5-drone FPV pack with longer battery loiter and tighter weave. Deploy CIWS escorts alongside tank columns."
+    },
+    "hfs_hyena_ambush_tank": {
+      "name": "Hyena Ambush Tank",
+      "role": "Nyx Variant — Chameleon Tank",
+      "counter_tip": "Variant of Hyena cloaking at <=50% speed with AmbushFirstStrike burst. Lead armored pushes with mobile stealth detectors."
+    },
+    "hfs_jackal_spoofer_buggy": {
+      "name": "Jackal Spoofer Buggy",
+      "role": "Nyx Variant — Radar Spoof Scout",
+      "counter_tip": "Variant of Jackal projecting 3 false radar blips and EW jamming aura. Confirm real silhouettes inside visual range."
+    },
+    "hfs_hazmat_breacher_rover": {
+      "name": "Hazmat Breacher Rover",
+      "role": "Kestrel Variant — Thermobaric Rover",
+      "counter_tip": "Unmanned rover leaving a 180-tick Thermobaric_Hazmat field on detonation. Destroy at range before it reaches infantry or bunkers."
+    },
+    "hfs_nomad_rocket_rig": {
+      "name": "Nomad Rocket Rig",
+      "role": "Kestrel Variant — Siege Salvo Rig",
+      "counter_tip": "Variant of Nomad mounting a 14-tile ClearsCover rocket rack while keeping 2 fireports. Rush inside its siege envelope with armor."
+    },
+    "hfs_termite_assault_borer": {
+      "name": "Termite Assault Borer",
+      "role": "Rook Exclusive — Subterranean APC",
+      "counter_tip": "Armored 4-squad assault transport that burrows underground with an 80-tick telegraph. Watch seismic warnings and pre-aim AT fire."
+    },
+    "hfs_eclipse_holo_tank": {
+      "name": "Eclipse Holo Tank",
+      "role": "Nyx Exclusive — Chameleon Decoy Tank",
+      "counter_tip": "Cloaked rail-cannon tank spawning 2 zero-damage HoloDecoy illusions. Bring stealth detectors and identify decoys by zero incoming damage."
+    },
+    "hfs_scourge_rocket_crawler": {
+      "name": "Scourge Rocket Crawler",
+      "role": "Kestrel Exclusive — 6-Rocket Hazmat Crawler",
+      "counter_tip": "21-tile thermobaric rocket crawler with SAM self-defense and salvage scaling. Flank with fast armor or strike jets."
+    },
+    "neutral_ore_standard": {
+      "name": "Standard Ore Deposit",
+      "role": "Primary Resource Node ($36k/$30k)",
+      "counter_tip": "Indestructible supply field supporting 3 simultaneous harvester gather slots. Deny enemy income by raiding harvesters at the node."
+    },
+    "neutral_ore_rich": {
+      "name": "Rich Ore Deposit",
+      "role": "Contested High-Yield Node ($45k, +25%)",
+      "counter_tip": "High-value contested ore deposit yielding +25% gather rate. Contest early to starve opponents of late-game credits."
+    },
+    "tech_oil_derrick": {
+      "name": "Tech Oil Derrick",
+      "role": "Capturable Economy Structure ($20/s)",
+      "counter_tip": "Capturable neutral structure generating steady passive credits. Capture with Combat Engineers or destroy to deny enemy revenue."
+    },
+    "tech_data_uplink": {
+      "name": "Tech Data Uplink",
+      "role": "Capturable Sensor & Radar Relay",
+      "counter_tip": "Capturable telemetry tower granting 3600 cm vision and 2400 cm stealth detection. Hold to spot stealth infiltrators and tunnel exits."
+    },
+    "neutral_bridge_span": {
+      "name": "Strategic Bridge Span",
+      "role": "Destructible & Repairable Crossing",
+      "counter_tip": "2500 HP bridge linking land banks over deep water. Destroy to strand enemy armor or repair with Engineers for $500 in 12 seconds."
+    },
+    "neutral_hydro_dam": {
+      "name": "Hydroelectric Dam",
+      "role": "Breachable Flood Barrier",
+      "counter_tip": "4000 HP reinforced dam holding back the highland reservoir. Breaching it triggers a 240-tick flood wave dealing up to 900 HP downstream."
+    },
+    "civ_garrison_2x2": {
+      "name": "Civilian Block (2x2)",
+      "role": "Reinforced 3-Squad Garrison",
+      "counter_tip": "Grants garrisoned infantry 50% damage reduction. Flush entrenched squads cleanly using ClearsCover Artillery_HE_Siege or Thermobaric_Hazmat."
+    },
+    "civ_garrison_3x3": {
+      "name": "Urban Tower (3x3)",
+      "role": "High-Capacity 3-Squad Garrison",
+      "counter_tip": "Large urban strongpoint granting 1.5x fireport range scaling and 50% cover DR. Evict defenders with siege artillery or thermobaric weapons."
+    },
+    "sub_salvage_crate": {
+      "name": "Battlefield Salvage Crate",
+      "role": "Dropped Vehicle Wreckage",
+      "counter_tip": "Spawned when vehicles are destroyed; HFS units collect it for +$150 credits and armor upgrades. Deny crates with area fire or fast cleanup."
+    },
+    "sub_pegasus_micro_drone": {
+      "name": "Pegasus Micro-Drone",
+      "role": "Autonomous CIWS Escort Drone",
+      "counter_tip": "Low-Alt micro-drone spawned by Pegasus Drone Carriers to intercept ordnance and harass infantry. Swat easily with any AA or CIWS."
+    },
+    "sub_eclipse_holo_decoy": {
+      "name": "Eclipse Holo-Decoy",
+      "role": "Targetable Tank Illusion",
+      "counter_tip": "Zero-damage holographic tank spawned by the Eclipse Holo Tank to absorb fire. Ignore decoys and focus the true stealth tank with detectors."
+    },
+    "sub_eclipse_loiter_warhead": {
+      "name": "Eclipse Loiter Warhead",
+      "role": "Interceptable Superweapon Munition",
+      "counter_tip": "Autonomous loitering warhead spawned by the Eclipse Tectonic Swarm. Shoot down with CIWS turrets, SAM sites, or EMP surges."
+    },
+    "sub_cluster_mine": {
+      "name": "Stealthed Cluster Mine",
+      "role": "Cloaked Anti-Armor Mine",
+      "counter_tip": "Stationary cloaked mine deployed by Perimeter Minefields or Cluster Mine Drops. Clear safely with stealth detectors or splash artillery."
+    },
+    "sub_airborne_dropship": {
+      "name": "Airborne Dropship",
+      "role": "High-Alt Reinforcement Transport",
+      "counter_tip": "High-altitude heavy transport carrying airborne Sentinel squads. Intercept before drop using High-Alt Flak_SAM_AA batteries."
+    }
+  },
+  "sub_commanders": {
+    "atc_vance_air_drone": {
+      "name": "Cmdr. Elena Vance (Air & Drone Wing)",
+      "summary": "Reduces air and drone costs (-10%) and boosts airframe speed (+10%) at the expense of heavy ground armor HP (-10%). Unlocks the Pegasus Drone Carrier."
+    },
+    "atc_sterling_helion_def": {
+      "name": "Gen. Marcus Sterling (Helion Defense)",
+      "summary": "Amplifies defense and Helion energy DPS (+12%) and structure durability (+10%) while slowing ground vehicles (-8%). Unlocks the Helios Citadel Tank."
+    },
+    "atc_kael_specops": {
+      "name": "Col. Kael Mercer (Spec-Ops)",
+      "summary": "Boosts infantry and recon speed and sight (+12%) and cuts stealth unit cost (-10%), trading Tier-3 heavy ground HP (-10%). Unlocks the Vortex Stealth Gunship."
+    },
+    "vid_kozlov_heavy_air": {
+      "name": "Marshal Viktor Kozlov (Heavy Assault)",
+      "summary": "Reinforces heavy armor and air-cruiser HP (+12%) and lowers Low-Alt gunship cost (-8%), while light vehicles and infantry cost +10% more. Unlocks the Korsar Air-Cruiser."
+    },
+    "vid_morozova_thermo_siege": {
+      "name": "Gen. Irina Morozova (Thermobaric Siege)",
+      "summary": "Increases siege and thermobaric DPS (+15%) and Hazmat burn duration (+15%) while raising aircraft cost (+12%). Unlocks the Volcano Siege Howitzer."
+    },
+    "vid_chen_arc_emp": {
+      "name": "Chief Eng. Wei Chen (Arc & Grid)",
+      "summary": "Accelerates Arc/EMP weapon rate of fire (+12%) and power plant output (+15%), with -8% kinetic AP shell DPS. Unlocks the Magnetar Arc Colossus."
+    },
+    "hfs_rook_tunnel_swarm": {
+      "name": "Overseer Rook (Tunnel & Swarm)",
+      "summary": "Boosts TBM tunnel drill speed (+15%) and lowers infantry and FPV swarm costs (-10%), raising heavy armor cost (+12%). Unlocks the Termite Assault Borer."
+    },
+    "hfs_nyx_ew_chameleon": {
+      "name": "Director Nyx (EW & Chameleon)",
+      "summary": "Cuts EW and stealth unit costs (-10%) and extends jamming/detection radii (+15%), trading base defense HP (-10%). Unlocks the Eclipse Holo Tank."
+    },
+    "hfs_kestrel_breach_hazmat": {
+      "name": "Commander Kestrel (Breach & Salvage)",
+      "summary": "Boosts remote breacher/thermobaric DPS (+15%) and salvage cash yields (+15%), while High-Alt aircraft cost +15% more. Unlocks the Scourge Rocket Crawler."
+    }
+  },
+  "doctrines": {
+    "Optic_Overdrive": {
+      "name": "Optic Overdrive",
+      "summary": "Extends Helion Arc Energy weapon range (+15%), boosts Helion DPS (+10%), and adds +1 BeamCascade hop."
+    },
+    "Drone_Mesh_Link": {
+      "name": "Drone Mesh Link",
+      "summary": "Increases UAV, FPV swarm, and micro-drone HP (+20%), adds +600 cm sight radius, and speeds Drone/EW Hub construction (-15%)."
+    },
+    "Rapid_Airlift": {
+      "name": "Rapid Airlift",
+      "summary": "Cuts Strike Jet rearm time (-25%), boosts Tactical Airfield repair aura (+30%), and reduces High-Alt Airborne Drop cooldown (-20%)."
+    },
+    "Reactive_Glacis": {
+      "name": "Reactive Glacis",
+      "summary": "Reinforces Heavy Armor frontal arcs, reducing incoming frontal damage by 15%."
+    },
+    "Siege_Calibration": {
+      "name": "Siege Calibration",
+      "summary": "Expands Artillery and Thermobaric splash radius (+15%) and increases siege engagement range (+10%)."
+    },
+    "Grid_Overclock": {
+      "name": "Grid Overclock",
+      "summary": "Adds +1 ChainJump lightning hop, boosts Power Plant output (+20%), and cuts Overcharge self-wear (-25%)."
+    },
+    "Subterranean_Logistics": {
+      "name": "Subterranean Logistics",
+      "summary": "Expands TBM Tunnel pocket capacity to 16 squads, lowers exit throttle to 8 ticks, and adds +30 HP/s tunnel repair."
+    },
+    "Scrap_Metallurgy": {
+      "name": "Scrap Metallurgy",
+      "summary": "Increases salvage crate credit yield (+25%) and grants an extra armor plating upgrade tier (+20% max HP cap)."
+    },
+    "Ghost_Frequency": {
+      "name": "Ghost Frequency",
+      "summary": "Shortens post-firing stealth reveal window to 40 ticks and expands EW jammer and detector radius by +600 cm."
+    }
+  },
+  "upgrades": {
+    "Perimeter_Minefield": {
+      "name": "Perimeter Minefield",
+      "summary": "Deploys 6 stealthed anti-armor mines around Command HQ, Refinery, War Factory, or Superweapon structures; automatically rearms every 30 seconds."
+    },
+    "Fortified_Masonry": {
+      "name": "Fortified Masonry",
+      "summary": "Reinforces Garrison Bunkers, Tunnel Hubs, Anti-Armor Turrets, and Command HQs with +25% max HP and +15% garrison damage reduction."
+    },
+    "Sensor_Mast_Extension": {
+      "name": "Sensor Mast Extension",
+      "summary": "Adds +900 cm sight radius and 2400 cm stealth detection to Command HQ, Drone/EW Hub, and SAM EMCON Site."
+    }
+  },
+  "general_powers": {
+    "Tactical_Recon_Sweep": {
+      "name": "Tactical Recon Sweep",
+      "summary": "Tier 1 (1 XP): Reveals a 2700 cm target sector including stealthed threats for 12 seconds."
+    },
+    "Field_Repair_Drones": {
+      "name": "Field Repair Drones",
+      "summary": "Tier 1 (1 XP): Deploys autonomous micro-drones restoring 25% HP across friendly units in an 1800 cm radius."
+    },
+    "Precision_Glide_Strike": {
+      "name": "Precision Glide Strike",
+      "summary": "Tier 2 ATC (2 XP): Launches guided glide ordnance dealing 480 impact damage across a 600 cm killbox."
+    },
+    "Cluster_Mine_Drop": {
+      "name": "Cluster Mine Drop",
+      "summary": "Tier 2 VID (2 XP): Air-drops 8 stealthed cluster mines over a 900 cm choke point to halt armored pushes."
+    },
+    "Tunnel_Ambush_Pod": {
+      "name": "Tunnel Ambush Pod",
+      "summary": "Tier 2 HFS (2 XP): Surfaces 2 rapid-assault infantry squads directly inside visible enemy flank territory."
+    },
+    "HighAlt_Airborne_Drop": {
+      "name": "High-Alt Airborne Drop",
+      "summary": "Tier 3 ATC (2 XP): Dispatches an armored high-altitude dropship deploying 2 Sentinel squads behind enemy lines."
+    },
+    "Bastion_Overdrive_Surge": {
+      "name": "Bastion Overdrive Surge",
+      "summary": "Tier 3 VID (2 XP): Grants +25% armor and +20% rate of fire to all friendly forces inside an 1800 cm aura for 12 seconds."
+    },
+    "EMP_Swarm_Overload": {
+      "name": "EMP Swarm Overload",
+      "summary": "Tier 3 HFS (2 XP): Unleashes a 1500 cm electromagnetic surge disabling enemy vehicles and defenses for 70 ticks."
+    }
+  },
+  "superweapons": {
+    "atc_solaris_orbital_lance": {
+      "name": "Solaris Orbital Lance",
+      "summary": "SweepingBeam orbital laser carves a 6-tile Helion Arc Energy trench (2,200 base damage + 70-tick EMP). Shroud and Bastion domes mitigate DPS by 40%."
+    },
+    "vid_tremor_siege_salvo": {
+      "name": "Tremor Siege Salvo",
+      "summary": "StaggeredSalvo launches 3 heavy cruise warheads across an 8-tile target zone (1,650 base HE damage + 240-tick Hazmat fire). CIWS and SAMs can intercept up to 1 warhead (-33%)."
+    },
+    "hfs_eclipse_tectonic_swarm": {
+      "name": "Eclipse Tectonic Swarm",
+      "summary": "SpawnLoiterers triggers a seismic breach and unleashes 12 targetable loitering warheads (2,100 mixed ATGM damage + 80-tick EMP). CIWS and EMP mitigate up to 45%."
+    }
+  },
+  "maps": {
+    "official_scorched_wadi": {
+      "name": "Arid Canyon",
+      "summary": "128x128 dry desert wadi optimized for fast 1v1 armored duels, ridge ambushes, and contested center rich ore fields."
+    },
+    "official_metro_crossing": {
+      "name": "River Metropolis",
+      "summary": "192x192 urban riverfront supporting 1v1 and 2v2 operations with dual repairable bridges, civilian garrison blocks, and shallow naval channels."
+    },
+    "official_highland_hydro_dam": {
+      "name": "Alpine Dam",
+      "summary": "192x192 mountain valley dominated by a breachable hydroelectric dam capable of unleashing a deterministic 240-tick flood wave across the lower basin."
+    },
+    "official_archipelago_strait": {
+      "name": "Coastal Strait",
+      "summary": "256x256 maritime theater supporting 2v2 and 4v4 combined-arms warfare across island chains, deep naval straits, and amphibious landing beaches."
+    }
+  },
+  "armor_classes": {
+    "Infantry_Unarmored": {
+      "name": "Unarmored Infantry",
+      "summary": "Flexible foot squads able to garrison bunkers and urban blocks; suppressed by SmallArms_MG and Thermobaric_Hazmat, resilient against slow AP shells."
+    },
+    "Light_Vehicle_Drone": {
+      "name": "Light Vehicle / Drone",
+      "summary": "Fast reconnaissance rovers, APCs, hovercraft, and micro-drones; highly vulnerable to AutoCannon_CIWS and AT_Kinetic_AP."
+    },
+    "Heavy_Armor": {
+      "name": "Heavy Armor",
+      "summary": "Main battle tanks, heavy siege crawlers, and Tier-3 colossi featuring directional front/side/rear armor multipliers; countered by AT_Kinetic_AP, ATGM_TopAttack, and Helion_Arc_Energy."
+    },
+    "Aircraft_Light_Air": {
+      "name": "Aircraft & Drones",
+      "summary": "Low-Alt gunships, FPV swarms, and High-Alt strike jets; shredded by Flak_SAM_AA and AutoCannon_CIWS."
+    },
+    "Naval_Hull": {
+      "name": "Naval Hull",
+      "summary": "Warships and capital carriers operating in deep waterways; vulnerable to AT_Kinetic_AP, ATGM_TopAttack, Helion_Arc_Energy, and Artillery_HE_Siege."
+    },
+    "Structure_Light": {
+      "name": "Light Structure",
+      "summary": "Power plants, refineries, airfields, and tactical domes; rapidly demolished by Artillery_HE_Siege, Thermobaric_Hazmat, and Helion_Arc_Energy."
+    },
+    "Structure_Reinforced": {
+      "name": "Reinforced Structure",
+      "summary": "Command HQs, war factories, bunkers, bridges, hydro dams, and superweapons; best breached by Artillery_HE_Siege and Thermobaric_Hazmat."
+    }
+  },
+  "damage_types": {
+    "SmallArms_MG": {
+      "name": "Small Arms / MG",
+      "counter_tip": "150% vs Infantry_Unarmored; minimal penetration (30%) against Heavy_Armor and Reinforced Structures."
+    },
+    "AutoCannon_CIWS": {
+      "name": "Autocannon / CIWS",
+      "counter_tip": "145% vs Light_Vehicle_Drone and 115% vs Aircraft_Light_Air; also intercepts incoming ordnance."
+    },
+    "AT_Kinetic_AP": {
+      "name": "Kinetic AP",
+      "counter_tip": "155% vs Heavy_Armor, 130% vs Light_Vehicle_Drone, and 125% vs Naval_Hull; aim for side and rear armor arcs."
+    },
+    "ATGM_TopAttack": {
+      "name": "Top-Attack ATGM",
+      "counter_tip": "125% vs Heavy_Armor and Naval_Hull (125% top-attack arc multiplier); partially mitigated by APS and CIWS."
+    },
+    "Flak_SAM_AA": {
+      "name": "Flak / SAM AA",
+      "counter_tip": "165% vs Aircraft_Light_Air across Low-Alt and High-Alt bands; ineffective against heavy ground armor."
+    },
+    "Artillery_HE_Siege": {
+      "name": "Siege HE Artillery",
+      "counter_tip": "165% vs Structure_Reinforced, 160% vs Structure_Light, and 145% vs Infantry_Unarmored; flushes garrisons with ClearsCover."
+    },
+    "Thermobaric_Hazmat": {
+      "name": "Thermobaric Hazmat",
+      "counter_tip": "165% vs Infantry_Unarmored and 150% vs Structure_Light; clears cover and leaves persistent Hazmat zones."
+    },
+    "Helion_Arc_Energy": {
+      "name": "Helion / Arc Energy",
+      "counter_tip": "145% vs Heavy_Armor and 130% vs Structure_Light; cascades across clustered armor or chains EMP shocks."
+    }
+  },
+  "scenarios": {
+    "SCEN_CAMP_ATC_01_BRIEFING": "Repair the damaged west river crossing with Field Sappers, advance Helion armor across the metro river, and destroy the VID HQ.",
+    "SCEN_CAMP_ATC_01_OBJ_BRIDGE": "Repair West River Bridge",
+    "SCEN_CAMP_ATC_01_OBJ_CROSS": "Cross Bridge to South Bank",
+    "SCEN_CAMP_ATC_01_OBJ_DOCTRINE": "Research Optic Overdrive",
+    "SCEN_CAMP_ATC_01_OBJ_HQ": "Destroy VID Command HQ",
+    "SCEN_CAMP_ATC_01_TITLE": "OP 01: Operation Glass Lance",
+    "SCEN_CAMP_HFS_01_BRIEFING": "Use subterranean TBM tunnels across the northern ridge, hit salvage targets with Chameleon & Breacher units, and topple ATC HQ.",
+    "SCEN_CAMP_HFS_01_OBJ_HQ": "Destroy ATC Command HQ",
+    "SCEN_CAMP_HFS_01_OBJ_SALVAGE": "Build $7,500 War Chest",
+    "SCEN_CAMP_HFS_01_OBJ_TBM": "Stage TBM Ambush at North Ridge",
+    "SCEN_CAMP_HFS_01_TITLE": "OP 03: Operation Deep Vein",
+    "SCEN_CAMP_VID_01_BRIEFING": "Lead VID heavy armor through the alpine pass, breach the west hydro dam to flood the basin, and crush the ATC garrison.",
+    "SCEN_CAMP_VID_01_OBJ_DAM": "Breach West Hydro Dam",
+    "SCEN_CAMP_VID_01_OBJ_GARRISON": "Crush ATC Garrison & HQ",
+    "SCEN_CAMP_VID_01_TITLE": "OP 02: Operation Iron Deluge",
+    "SCEN_CHAL_AIR_BASTION_BRIEFING": "Hold the metro sector against Commander Vance's Strike Jet & Drone swarms using SAM/CIWS/EMCON air defense.",
+    "SCEN_CHAL_AIR_BASTION_OBJ_HQ": "Defeat Vance Command HQ",
+    "SCEN_CHAL_AIR_BASTION_OBJ_POWER": "Hold Normal Power Grid",
+    "SCEN_CHAL_AIR_BASTION_TITLE": "CHAL 01: Sky Bastion",
+    "SCEN_CHAL_IRON_JUGGERNAUT_BRIEFING": "Stop Marshal Kozlov's Korsar Air-Cruiser and Goliath Colossus spearhead in the highlands and destroy his base.",
+    "SCEN_CHAL_IRON_JUGGERNAUT_OBJ_HQ": "Defeat Kozlov Command HQ",
+    "SCEN_CHAL_IRON_JUGGERNAUT_OBJ_KORSAR": "Down the Korsar Air-Cruiser",
+    "SCEN_CHAL_IRON_JUGGERNAUT_TITLE": "CHAL 02: Iron Juggernaut",
+    "SCEN_CHAL_SWARM_FRONTIER_BRIEFING": "Defend the scorched wadi against Sub-Commander Rook's forward TBM ambushes and Hornet FPV swarms.",
+    "SCEN_CHAL_SWARM_FRONTIER_OBJ_HQ": "Defeat Rook Command HQ",
+    "SCEN_CHAL_SWARM_FRONTIER_OBJ_WAVE": "Survive Forward TBM Wave",
+    "SCEN_CHAL_SWARM_FRONTIER_TITLE": "CHAL 03: Swarm Frontier",
+    "SCEN_TUTORIAL_00_BRIEFING": "Deploy your MCR, establish Power & Refinery, train Sentinel & Vanguard forces, form up, and neutralize the HFS outpost.",
+    "SCEN_TUTORIAL_00_TITLE": "00. Iron Horizon Boot Camp",
+    "SCEN_TUT_00_OBJ_BUILD_POWER": "Build Fusion Plant",
+    "SCEN_TUT_00_OBJ_BUILD_REFINERY": "Build Supply Refinery",
+    "SCEN_TUT_00_OBJ_DEPLOY_MCR": "Deploy MCR into HQ",
+    "SCEN_TUT_00_OBJ_DESTROY_OUTPOST": "Destroy HFS Outpost",
+    "SCEN_TUT_00_OBJ_STAGE_ASSAULT": "Form Up & Advance East",
+    "SCEN_TUT_00_OBJ_TRAIN_INFANTRY": "Build Barracks & Train 2x Sentinel",
+    "SCEN_TUT_00_OBJ_TRAIN_VANGUARDS": "Build War Factory & 2x Vanguard",
+    "TACCOM_ATC_01_BRIDGE_DOWN": "TAC-COM: West bridge demolished! Move Sappers to repair.",
+    "TACCOM_ATC_01_BRIDGE_SECURED": "TAC-COM: West bridge intact! Push armor across the river.",
+    "TACCOM_ATC_01_OPTIC_ONLINE": "TAC-COM: Optic Overdrive online across all Helion units.",
+    "TACCOM_ATC_01_PUSH_SOUTH": "TAC-COM: Bridgehead secure. Precision Strike authorized!",
+    "TACCOM_CHAL_AIR_BASTION_WARN": "TAC-COM: Enemy air wing inbound! Bolster AA defenses.",
+    "TACCOM_CHAL_AIR_WAVE": "TAC-COM: Vance strike wave detected on radar!",
+    "TACCOM_CHAL_IRON_JUGGERNAUT_ALERT": "TAC-COM: Korsar Air-Cruiser sighted! Mine drop ready.",
+    "TACCOM_CHAL_KORSAR_DESTROYED": "TAC-COM: Korsar down! Push Kozlov's forward base.",
+    "TACCOM_CHAL_SWARM_BREACH": "TAC-COM: TBM breach! Repel the FPV swarm!",
+    "TACCOM_CHAL_SWARM_DETECTED": "TAC-COM: Subterranean tremors detected! Watch the minimap.",
+    "TACCOM_HFS_01_AMBUSH_SPRUNG": "TAC-COM: Ambush sprung! Strike before ATC reinforces.",
+    "TACCOM_HFS_01_BORE_READY": "TAC-COM: TBM tunnel route plotted across the northern ridge.",
+    "TACCOM_TUT_00_ATTACK_MOVE": "TAC-COM: Tap A-MV and advance toward the enemy ridge.",
+    "TACCOM_TUT_00_BUILD_BARRACKS": "TAC-COM: Construct an Infantry Barracks (BKS).",
+    "TACCOM_TUT_00_BUILD_FACTORY": "TAC-COM: Construct a War Factory (FAC).",
+    "TACCOM_TUT_00_BUILD_POWER": "TAC-COM: HQ online. Build a Fusion Plant (PWR).",
+    "TACCOM_TUT_00_BUILD_REFINERY": "TAC-COM: Power steady. Place a Supply Refinery (REF).",
+    "TACCOM_TUT_00_DEPLOY_MCR": "TAC-COM: Select MCR and tap MCR to deploy HQ.",
+    "TACCOM_TUT_00_DRAW_FORMATION": "TAC-COM: Hold FORM and drag to arrange your line.",
+    "TACCOM_TUT_00_RADIAL_POWER": "TAC-COM: Long-press selected units for the Radial Wheel.",
+    "TACCOM_TUT_00_TRAIN_INFANTRY": "TAC-COM: Train 2x Sentinel Squads (INF).",
+    "TACCOM_TUT_00_TRAIN_VANGUARDS": "TAC-COM: Roll out 2x Vanguard MBTs (MBT).",
+    "TACCOM_TUT_00_VICTORY": "TAC-COM: Outpost neutralized. Boot Camp complete!",
+    "TACCOM_VID_01_DAM_ASSAULT": "TAC-COM: West hydro dam ahead. Breach it to flood the valley!",
+    "TACCOM_VID_01_DELUGE_UNLEASHED": "TAC-COM: Hydro dam breached! Press the assault!"
+  }
+}

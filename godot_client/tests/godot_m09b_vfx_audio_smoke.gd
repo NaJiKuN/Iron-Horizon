@@ -57,16 +57,16 @@ func _run_m09b_vfx_audio_smoke() -> void:
 		_fail("Failed to create smoke reports directory '%s'" % reports_dir)
 		return
 
-	# 0. Verify M09c files do NOT exist yet (strict M09b boundary)
-	var forbidden_m09c := [
+	# 0. Verify M09c i18n & Codex assets exist cleanly (integrated in M09c)
+	var required_m09c := [
 		res_root.path_join("../data/i18n/en.json").simplify_path(),
 		res_root.path_join("../data/i18n/ar.json").simplify_path(),
 		res_root.path_join("scenes/codex_2d.tscn").simplify_path(),
 		res_root.path_join("scripts/codex_controller.gd").simplify_path(),
 	]
-	for fp in forbidden_m09c:
-		if FileAccess.file_exists(fp):
-			_fail("M09c file leaked into M09b workspace: '%s'" % fp)
+	for fp in required_m09c:
+		if not FileAccess.file_exists(fp):
+			_fail("Missing expected M09c file: '%s'" % fp)
 			return
 
 	# 1. Verify audio_pack.pck & pixel_pack.pck + Superweapon <= 192x192 px manifest invariants

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use core_sim::data::balance_matrix::BalanceMatrix;
+use core_sim::data::balance_matrix::{ArmorClass, BalanceMatrix, WeaponDamageType};
 use core_sim::data::faction_registry::FactionRegistry;
 use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::data::socket_tables::SocketTables;
@@ -36,6 +36,122 @@ const ALLOWED_VFX_CATEGORIES: &[&str] = &[
 ];
 
 const ALLOWED_VFX_FRAME_SIZES_PX: &[i64] = &[32, 64, 96, 128, 192];
+
+const REQUIRED_I18N_SECTIONS: &[&str] = &[
+    "ui",
+    "factions",
+    "entities",
+    "sub_commanders",
+    "doctrines",
+    "upgrades",
+    "general_powers",
+    "superweapons",
+    "maps",
+    "armor_classes",
+    "damage_types",
+    "scenarios",
+];
+
+const REQUIRED_I18N_UI_KEYS: &[&str] = &[
+    // HUD keys (hud_controller.gd)
+    "cash",
+    "power",
+    "cap",
+    "xp",
+    "missions",
+    "codex",
+    "map",
+    "clarity",
+    "drawer_open",
+    "drawer_close",
+    "lasso",
+    "form",
+    "deselect",
+    "train_inf",
+    "train_tank",
+    "build_pwr",
+    "build_ref",
+    "build_bks",
+    "build_fac",
+    "build_tur",
+    "pause_q",
+    "rally",
+    "ping",
+    "mcr",
+    "atk_move",
+    "queue",
+    "paused",
+    "pings",
+    "blips",
+    "tick",
+    "vis",
+    "low_power",
+    "blackout",
+    "stalemate",
+    "victory",
+    "defeat",
+    "draw",
+    // Scenario UI keys (scenario_hud_overlay.gd)
+    "missions_title",
+    "cat_tutorial",
+    "cat_campaign",
+    "cat_challenge",
+    "launch",
+    "close",
+    "objectives",
+    "bonus",
+    "active",
+    "completed",
+    "failed",
+    "taccom",
+    "victory_title",
+    "defeat_title",
+    "draw_title",
+    "restart",
+    "mission_select",
+    "dismiss",
+    "radial_hint",
+    "map_label",
+    "faction_label",
+    "obj_count_label",
+    // Codex UI keys (codex_controller.gd)
+    "codex_btn",
+    "codex_title",
+    "tab_units",
+    "tab_structures",
+    "tab_matrix",
+    "filter_all",
+    "search_placeholder",
+    "stats_header",
+    "stats_hp",
+    "stats_cost",
+    "stats_build_time",
+    "stats_power",
+    "stats_speed",
+    "stats_sight",
+    "stats_armor",
+    "stats_domain",
+    "stats_tier",
+    "stats_weapons",
+    "stats_traits",
+    "tech_header",
+    "tech_produced_by",
+    "tech_prereqs",
+    "tech_extends",
+    "tech_unlocks",
+    "counter_header",
+    "counter_strong_vs",
+    "counter_weak_vs",
+    "counter_tip_label",
+    "matrix_title",
+    "matrix_subtitle",
+    "close_codex",
+    "domain_ground",
+    "domain_amphibious",
+    "domain_naval",
+    "domain_air",
+    "HQ_badge",
+];
 
 pub fn run(
     workspace_root: &Path,
@@ -78,7 +194,10 @@ pub fn run(
     let mut seen_canonical_factions = BTreeSet::new();
     let mut seen_neutral_sub = false;
     let mut seen_general_powers = false;
+    let mut seen_balance_matrix = false;
     let mut asset_manifest_doc: Option<PureIntJsonValue> = None;
+    let mut i18n_en_doc: Option<PureIntJsonValue> = None;
+    let mut i18n_ar_doc: Option<PureIntJsonValue> = None;
     let mut maps_by_id: BTreeMap<String, OfficialMapData> = BTreeMap::new();
     let mut parsed_scenarios: Vec<(String, ScenarioDefinition)> = Vec::new();
 
@@ -116,8 +235,14 @@ pub fn run(
                     "'{rel_path}' failed general_powers registry load: {e:?}"
                 ));
             }
+        } else if rel_path == "data/balance_matrix.json" {
+            seen_balance_matrix = true;
         } else if rel_path == "data/asset_manifest.json" {
             asset_manifest_doc = Some(doc);
+        } else if rel_path == "data/i18n/en.json" {
+            i18n_en_doc = Some(doc);
+        } else if rel_path == "data/i18n/ar.json" {
+            i18n_ar_doc = Some(doc);
         } else if rel_path.starts_with("data/maps/") {
             match OfficialMapData::from_json_value(&doc) {
                 Ok(map) => {
@@ -204,6 +329,45 @@ pub fn run(
                 }
             }
         }
+
+        match (&i18n_en_doc, &i18n_ar_doc) {
+            (Some(en_doc), Some(ar_doc)) => {
+                let map_ids: BTreeSet<String> = maps_by_id.keys().cloned().collect();
+                let scen_refs: Vec<&ScenarioDefinition> =
+                    parsed_scenarios.iter().map(|(_, s)| s).collect();
+                validate_i18n_cross_references(
+                    en_doc,
+                    ar_doc,
+                    &full_faction_registry,
+                    seen_balance_matrix,
+                    &map_ids,
+                    &scen_refs,
+                    &mut errors,
+                );
+            }
+            (Some(_), None) => errors.push(String::from(
+                "data/i18n/en.json is present but data/i18n/ar.json is missing",
+            )),
+            (None, Some(_)) => errors.push(String::from(
+                "data/i18n/ar.json is present but data/i18n/en.json is missing",
+            )),
+            (None, None) if seen_neutral_sub && seen_general_powers => errors.push(String::from(
+                "full ruleset data/ is missing required data/i18n/en.json and data/i18n/ar.json",
+            )),
+            (None, None) => {}
+        }
+    } else if i18n_en_doc.is_some() != i18n_ar_doc.is_some() {
+        errors.push(String::from(
+            "data/i18n/ must contain both en.json and ar.json with matching keys",
+        ));
+    } else if let (Some(en_doc), Some(ar_doc)) = (&i18n_en_doc, &i18n_ar_doc) {
+        validate_i18n_key_parity(
+            "data/i18n/en.json",
+            en_doc,
+            "data/i18n/ar.json",
+            ar_doc,
+            &mut errors,
+        );
     }
 
     if !errors.is_empty() {
@@ -366,6 +530,8 @@ pub fn validate_ruleset_json_document(
             .map_err(|e| format!("'{rel_path}' failed FactionRegistry validation: {e:?}"))?;
     } else if rel_path == "data/asset_manifest.json" {
         validate_asset_manifest_document(rel_path, &doc)?;
+    } else if rel_path.starts_with("data/i18n/") {
+        validate_i18n_document(rel_path, &doc)?;
     } else if rel_path.starts_with("data/scenarios/") {
         let scen = ScenarioDefinition::from_json_value(&doc)
             .map_err(|e| format!("'{rel_path}' failed ScenarioDefinition validation: {e:?}"))?;
@@ -890,6 +1056,447 @@ fn contains_only_pure_integers(val: &PureIntJsonValue) -> bool {
     }
 }
 
+fn contains_arabic_letter(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+}
+
+fn validate_i18n_leaf_string(
+    rel_path: &str,
+    json_path: &str,
+    val: &PureIntJsonValue,
+    require_arabic: bool,
+) -> Result<(), String> {
+    let Some(s) = val.as_str() else {
+        return Err(format!("'{rel_path}' key '{json_path}' must be a string"));
+    };
+    if s.trim().is_empty() {
+        return Err(format!(
+            "'{rel_path}' key '{json_path}' must not be an empty string"
+        ));
+    }
+    if require_arabic && !contains_arabic_letter(s) {
+        return Err(format!(
+            "'{rel_path}' key '{json_path}' in Arabic locale must contain Arabic characters"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_i18n_object_entry(
+    rel_path: &str,
+    json_path: &str,
+    val: &PureIntJsonValue,
+    required_fields: &[&str],
+    require_arabic: bool,
+    arabic_exempt_field: Option<&str>,
+) -> Result<(), String> {
+    let Some(obj) = val.as_object() else {
+        return Err(format!(
+            "'{rel_path}' entry '{json_path}' must be an object"
+        ));
+    };
+    for req in required_fields {
+        if !obj.contains_key(*req) {
+            return Err(format!(
+                "'{rel_path}' entry '{json_path}' missing required field '{req}'"
+            ));
+        }
+    }
+    for (k, child) in obj {
+        let child_path = format!("{json_path}.{k}");
+        let need_ar = require_arabic && arabic_exempt_field != Some(k.as_str());
+        validate_i18n_leaf_string(rel_path, &child_path, child, need_ar)?;
+    }
+    Ok(())
+}
+
+pub fn validate_i18n_document(rel_path: &str, doc: &PureIntJsonValue) -> Result<(), String> {
+    let Some(root) = doc.as_object() else {
+        return Err(format!("'{rel_path}' root must be a JSON object"));
+    };
+
+    let schema_ver = root
+        .get("schema_version")
+        .and_then(PureIntJsonValue::as_i64)
+        .unwrap_or(0);
+    if schema_ver < 1 {
+        return Err(format!(
+            "'{rel_path}' missing positive integer 'schema_version'"
+        ));
+    }
+
+    let locale = root
+        .get("locale")
+        .and_then(PureIntJsonValue::as_str)
+        .unwrap_or("");
+    if locale.trim().is_empty() {
+        return Err(format!("'{rel_path}' missing non-empty 'locale' string"));
+    }
+    if rel_path.ends_with("/en.json") && locale != "en" {
+        return Err(format!(
+            "'{rel_path}' must declare locale='en', got '{locale}'"
+        ));
+    }
+    if rel_path.ends_with("/ar.json") && locale != "ar" {
+        return Err(format!(
+            "'{rel_path}' must declare locale='ar', got '{locale}'"
+        ));
+    }
+
+    let direction = root
+        .get("direction")
+        .and_then(PureIntJsonValue::as_str)
+        .unwrap_or("");
+    let expected_dir = if locale == "ar" { "rtl" } else { "ltr" };
+    if (direction != "ltr" && direction != "rtl")
+        || ((locale == "en" || locale == "ar") && direction != expected_dir)
+    {
+        return Err(format!(
+            "'{rel_path}' invalid direction '{direction}' for locale '{locale}'"
+        ));
+    }
+
+    let require_arabic = locale == "ar";
+    for section in REQUIRED_I18N_SECTIONS {
+        let Some(sec_val) = root.get(*section) else {
+            return Err(format!("'{rel_path}' missing required section '{section}'"));
+        };
+        let Some(sec_obj) = sec_val.as_object() else {
+            return Err(format!(
+                "'{rel_path}' section '{section}' must be an object"
+            ));
+        };
+        if sec_obj.is_empty() {
+            return Err(format!(
+                "'{rel_path}' section '{section}' must not be empty"
+            ));
+        }
+
+        for (entry_key, entry_val) in sec_obj {
+            let entry_path = format!("$.{section}.{entry_key}");
+            match *section {
+                "ui" | "scenarios" => {
+                    validate_i18n_leaf_string(rel_path, &entry_path, entry_val, require_arabic)?;
+                }
+                "factions" => {
+                    validate_i18n_object_entry(
+                        rel_path,
+                        &entry_path,
+                        entry_val,
+                        &["name", "short", "summary"],
+                        require_arabic,
+                        Some("short"),
+                    )?;
+                }
+                "entities" => {
+                    validate_i18n_object_entry(
+                        rel_path,
+                        &entry_path,
+                        entry_val,
+                        &["name", "role", "counter_tip"],
+                        require_arabic,
+                        None,
+                    )?;
+                }
+                "damage_types" => {
+                    validate_i18n_object_entry(
+                        rel_path,
+                        &entry_path,
+                        entry_val,
+                        &["name", "counter_tip"],
+                        require_arabic,
+                        None,
+                    )?;
+                }
+                "sub_commanders" | "doctrines" | "upgrades" | "general_powers" | "superweapons"
+                | "maps" | "armor_classes" => {
+                    validate_i18n_object_entry(
+                        rel_path,
+                        &entry_path,
+                        entry_val,
+                        &["name", "summary"],
+                        require_arabic,
+                        None,
+                    )?;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn validate_i18n_key_parity(
+    en_path: &str,
+    en_doc: &PureIntJsonValue,
+    ar_path: &str,
+    ar_doc: &PureIntJsonValue,
+    errors: &mut Vec<String>,
+) {
+    fn walk(
+        en_path: &str,
+        ar_path: &str,
+        json_path: &str,
+        en_val: &PureIntJsonValue,
+        ar_val: &PureIntJsonValue,
+        errors: &mut Vec<String>,
+    ) {
+        match (en_val, ar_val) {
+            (PureIntJsonValue::Object(en_map), PureIntJsonValue::Object(ar_map)) => {
+                for k in en_map.keys() {
+                    if !ar_map.contains_key(k) {
+                        errors.push(format!(
+                            "i18n key-parity mismatch: '{json_path}.{k}' exists in '{en_path}' but is missing from '{ar_path}'"
+                        ));
+                    }
+                }
+                for k in ar_map.keys() {
+                    if !en_map.contains_key(k) {
+                        errors.push(format!(
+                            "i18n key-parity mismatch: '{json_path}.{k}' exists in '{ar_path}' but is missing from '{en_path}'"
+                        ));
+                    }
+                }
+                for (k, ev) in en_map {
+                    if let Some(av) = ar_map.get(k) {
+                        let child_path = format!("{json_path}.{k}");
+                        walk(en_path, ar_path, &child_path, ev, av, errors);
+                    }
+                }
+            }
+            (PureIntJsonValue::Object(_), _) | (_, PureIntJsonValue::Object(_)) => {
+                errors.push(format!(
+                    "i18n structural parity mismatch at '{json_path}' between '{en_path}' and '{ar_path}'"
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    walk(en_path, ar_path, "$", en_doc, ar_doc, errors);
+}
+
+fn check_i18n_section_exact_keys(
+    section: &str,
+    en_doc: &PureIntJsonValue,
+    ar_doc: &PureIntJsonValue,
+    expected: &BTreeSet<String>,
+    allow_extra: bool,
+    errors: &mut Vec<String>,
+) {
+    for (locale_label, doc) in [("en.json", en_doc), ("ar.json", ar_doc)] {
+        let Some(obj) = doc.get_field(section).and_then(PureIntJsonValue::as_object) else {
+            errors.push(format!(
+                "data/i18n/{locale_label} missing object section '{section}'"
+            ));
+            continue;
+        };
+        for req in expected {
+            if !obj.contains_key(req) {
+                errors.push(format!(
+                    "data/i18n/{locale_label} section '{section}' missing canonical key '{req}'"
+                ));
+            }
+        }
+        if !allow_extra {
+            for actual in obj.keys() {
+                if !expected.contains(actual) {
+                    errors.push(format!(
+                        "data/i18n/{locale_label} section '{section}' contains non-canonical key '{actual}'"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+pub fn validate_i18n_cross_references(
+    en_doc: &PureIntJsonValue,
+    ar_doc: &PureIntJsonValue,
+    registry: &FactionRegistry,
+    balance_matrix_present: bool,
+    map_ids: &BTreeSet<String>,
+    scenarios: &[&ScenarioDefinition],
+    errors: &mut Vec<String>,
+) {
+    validate_i18n_key_parity(
+        "data/i18n/en.json",
+        en_doc,
+        "data/i18n/ar.json",
+        ar_doc,
+        errors,
+    );
+
+    let required_ui: BTreeSet<String> = REQUIRED_I18N_UI_KEYS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    check_i18n_section_exact_keys("ui", en_doc, ar_doc, &required_ui, true, errors);
+
+    if !registry.factions.is_empty() {
+        let expected_factions: BTreeSet<String> = registry.factions.keys().cloned().collect();
+        check_i18n_section_exact_keys(
+            "factions",
+            en_doc,
+            ar_doc,
+            &expected_factions,
+            false,
+            errors,
+        );
+
+        let mut expected_entities = BTreeSet::new();
+        let mut expected_sub_commanders = BTreeSet::new();
+        let mut expected_doctrines = BTreeSet::new();
+        let mut expected_upgrades = BTreeSet::new();
+        let mut expected_superweapons = BTreeSet::new();
+
+        for fb in registry.factions.values() {
+            for (sid, s) in &fb.structures {
+                expected_entities.insert(sid.clone());
+                if s.is_superweapon {
+                    expected_superweapons.insert(sid.clone());
+                }
+            }
+            for uid in fb.units.keys() {
+                expected_entities.insert(uid.clone());
+            }
+            for sc in &fb.sub_commanders {
+                expected_sub_commanders.insert(sc.id.clone());
+            }
+            for doc in &fb.doctrines {
+                expected_doctrines.insert(doc.id.clone());
+            }
+            for up in &fb.building_upgrades {
+                expected_upgrades.insert(up.id.clone());
+            }
+        }
+        for nid in registry.neutral_entities.keys() {
+            expected_entities.insert(nid.clone());
+        }
+
+        check_i18n_section_exact_keys(
+            "entities",
+            en_doc,
+            ar_doc,
+            &expected_entities,
+            false,
+            errors,
+        );
+        if !expected_sub_commanders.is_empty() {
+            check_i18n_section_exact_keys(
+                "sub_commanders",
+                en_doc,
+                ar_doc,
+                &expected_sub_commanders,
+                false,
+                errors,
+            );
+        }
+        if !expected_doctrines.is_empty() {
+            check_i18n_section_exact_keys(
+                "doctrines",
+                en_doc,
+                ar_doc,
+                &expected_doctrines,
+                false,
+                errors,
+            );
+        }
+        if !expected_upgrades.is_empty() {
+            check_i18n_section_exact_keys(
+                "upgrades",
+                en_doc,
+                ar_doc,
+                &expected_upgrades,
+                false,
+                errors,
+            );
+        }
+        if !expected_superweapons.is_empty() {
+            check_i18n_section_exact_keys(
+                "superweapons",
+                en_doc,
+                ar_doc,
+                &expected_superweapons,
+                false,
+                errors,
+            );
+        }
+    }
+
+    if !registry.global_general_powers.is_empty() {
+        let expected_gps: BTreeSet<String> =
+            registry.global_general_powers.keys().cloned().collect();
+        check_i18n_section_exact_keys(
+            "general_powers",
+            en_doc,
+            ar_doc,
+            &expected_gps,
+            false,
+            errors,
+        );
+    }
+
+    if !map_ids.is_empty() {
+        let mut expected_maps: BTreeSet<String> = map_ids.clone();
+        if expected_maps.len() == OfficialMapId::all().len() {
+            for m in OfficialMapId::all() {
+                expected_maps.insert(m.slug().to_string());
+            }
+        }
+        check_i18n_section_exact_keys("maps", en_doc, ar_doc, &expected_maps, false, errors);
+    }
+
+    if balance_matrix_present {
+        let expected_armor: BTreeSet<String> = ArmorClass::ALL
+            .iter()
+            .map(|a| a.canonical_str().to_string())
+            .collect();
+        let expected_dmg: BTreeSet<String> = WeaponDamageType::ALL
+            .iter()
+            .map(|d| d.canonical_str().to_string())
+            .collect();
+        check_i18n_section_exact_keys(
+            "armor_classes",
+            en_doc,
+            ar_doc,
+            &expected_armor,
+            false,
+            errors,
+        );
+        check_i18n_section_exact_keys("damage_types", en_doc, ar_doc, &expected_dmg, false, errors);
+    }
+
+    if !scenarios.is_empty() {
+        let mut expected_scen_keys = BTreeSet::new();
+        for scen in scenarios {
+            expected_scen_keys.insert(scen.title_key.clone());
+            expected_scen_keys.insert(scen.briefing_key.clone());
+            for obj in &scen.objectives {
+                expected_scen_keys.insert(obj.title_key.clone());
+            }
+            for trig in &scen.triggers {
+                for act in &trig.actions {
+                    if act.kind == ScenarioActionKind::PlayTacComCue
+                        && let Some(ref cue_key) = act.cue_key
+                    {
+                        expected_scen_keys.insert(cue_key.clone());
+                    }
+                }
+            }
+        }
+        check_i18n_section_exact_keys(
+            "scenarios",
+            en_doc,
+            ar_doc,
+            &expected_scen_keys,
+            false,
+            errors,
+        );
+    }
+}
+
 fn run_self_tests() -> Result<String, String> {
     // 1. Valid canonical balance_matrix sample must pass
     let valid_matrix = r#"{
@@ -1162,6 +1769,69 @@ fn run_self_tests() -> Result<String, String> {
                 "vfx_clips": {"ok_clip":{"category":"explosions","buffer_kind":"light","base_frame_idx":0,"frame_count":4,"frame_size_px":[64,64],"ticks_per_frame":2,"total_duration_ticks":8}}
             }"#,
         ),
+        (
+            "i18n_unit_suffixed_key_foo_bps",
+            "data/i18n/en.json",
+            r#"{
+                "schema_version": 1,
+                "locale": "en",
+                "direction": "ltr",
+                "ui": {"cash": "CREDITS", "foo_bps": "100%"},
+                "factions": {"atc": {"name": "ATC", "short": "ATC", "summary": "Summary"}},
+                "entities": {"atc_command_hq": {"name": "HQ", "role": "HQ", "counter_tip": "Tip"}},
+                "sub_commanders": {"sc": {"name": "SC", "summary": "S"}},
+                "doctrines": {"doc": {"name": "D", "summary": "S"}},
+                "upgrades": {"up": {"name": "U", "summary": "S"}},
+                "general_powers": {"gp": {"name": "G", "summary": "S"}},
+                "superweapons": {"sw": {"name": "SW", "summary": "S"}},
+                "maps": {"m": {"name": "M", "summary": "S"}},
+                "armor_classes": {"ac": {"name": "AC", "summary": "S"}},
+                "damage_types": {"dt": {"name": "DT", "counter_tip": "T"}},
+                "scenarios": {"T": "Title"}
+            }"#,
+        ),
+        (
+            "i18n_empty_string_value",
+            "data/i18n/en.json",
+            r#"{
+                "schema_version": 1,
+                "locale": "en",
+                "direction": "ltr",
+                "ui": {"cash": "   "},
+                "factions": {"atc": {"name": "ATC", "short": "ATC", "summary": "Summary"}},
+                "entities": {"atc_command_hq": {"name": "HQ", "role": "HQ", "counter_tip": "Tip"}},
+                "sub_commanders": {"sc": {"name": "SC", "summary": "S"}},
+                "doctrines": {"doc": {"name": "D", "summary": "S"}},
+                "upgrades": {"up": {"name": "U", "summary": "S"}},
+                "general_powers": {"gp": {"name": "G", "summary": "S"}},
+                "superweapons": {"sw": {"name": "SW", "summary": "S"}},
+                "maps": {"m": {"name": "M", "summary": "S"}},
+                "armor_classes": {"ac": {"name": "AC", "summary": "S"}},
+                "damage_types": {"dt": {"name": "DT", "counter_tip": "T"}},
+                "scenarios": {"T": "Title"}
+            }"#,
+        ),
+        (
+            "i18n_arabic_missing_arabic_chars",
+            "data/i18n/ar.json",
+            r#"{
+                "schema_version": 1,
+                "locale": "ar",
+                "direction": "rtl",
+                "ui": {"cash": "CREDITS"},
+                "factions": {"atc": {"name": "تحالف", "short": "ATC", "summary": "ملخص"}},
+                "entities": {"atc_command_hq": {"name": "مقر", "role": "قيادة", "counter_tip": "نصيحة"}},
+                "sub_commanders": {"sc": {"name": "قائد", "summary": "ملخص"}},
+                "doctrines": {"doc": {"name": "عقيدة", "summary": "ملخص"}},
+                "upgrades": {"up": {"name": "ترقية", "summary": "ملخص"}},
+                "general_powers": {"gp": {"name": "قدرة", "summary": "ملخص"}},
+                "superweapons": {"sw": {"name": "سلاح", "summary": "ملخص"}},
+                "maps": {"m": {"name": "خريطة", "summary": "ملخص"}},
+                "armor_classes": {"ac": {"name": "درع", "summary": "ملخص"}},
+                "damage_types": {"dt": {"name": "سلاح", "counter_tip": "نصيحة"}},
+                "scenarios": {"T": "عنوان"}
+            }"#,
+        ),
     ];
 
     for (probe_name, rel_path, bad_json) in invalid_probes {
@@ -1219,8 +1889,171 @@ fn run_self_tests() -> Result<String, String> {
         ));
     }
 
+    // i18n probes: (a) key-parity mismatch and (b) missing canonical entity / scenario cue_key
+    let ui_en_kv: String = REQUIRED_I18N_UI_KEYS
+        .iter()
+        .map(|k| format!("\"{k}\": \"V\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ui_ar_kv: String = REQUIRED_I18N_UI_KEYS
+        .iter()
+        .map(|k| format!("\"{k}\": \"قيمة\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let valid_i18n_en = format!(
+        r#"{{
+            "schema_version": 1,
+            "locale": "en",
+            "direction": "ltr",
+            "ui": {{{ui_en_kv}}},
+            "factions": {{"atc": {{"name": "ATC", "short": "ATC", "summary": "Sum"}}}},
+            "entities": {{
+                "atc_command_hq": {{"name": "HQ", "role": "HQ", "counter_tip": "Tip"}},
+                "atc_barracks": {{"name": "Bks", "role": "Prod", "counter_tip": "Tip"}},
+                "atc_war_factory": {{"name": "WF", "role": "Prod", "counter_tip": "Tip"}},
+                "atc_peacekeeper_squad": {{"name": "PK", "role": "Inf", "counter_tip": "Tip"}},
+                "atc_breacher_squad": {{"name": "BR", "role": "Inf", "counter_tip": "Tip"}},
+                "atc_vanguard_mbt": {{"name": "MBT", "role": "Tank", "counter_tip": "Tip"}}
+            }},
+            "sub_commanders": {{"atc_cmdr_aegis": {{"name": "Aegis", "summary": "Sum"}}}},
+            "doctrines": {{"d": {{"name": "D", "summary": "S"}}}},
+            "upgrades": {{"u": {{"name": "U", "summary": "S"}}}},
+            "general_powers": {{"Tactical_Recon_Sweep": {{"name": "Recon", "summary": "Sum"}}}},
+            "superweapons": {{"sw": {{"name": "SW", "summary": "S"}}}},
+            "maps": {{"m": {{"name": "M", "summary": "S"}}}},
+            "armor_classes": {{"ac": {{"name": "AC", "summary": "S"}}}},
+            "damage_types": {{"dt": {{"name": "DT", "counter_tip": "T"}}}},
+            "scenarios": {{"T": "Title", "B": "Brief", "O1": "Obj", "CUE_1": "Cue"}}
+        }}"#
+    );
+    let mismatched_i18n_ar = format!(
+        r#"{{
+            "schema_version": 1,
+            "locale": "ar",
+            "direction": "rtl",
+            "ui": {{{ui_ar_kv}}},
+            "factions": {{"atc": {{"name": "تحالف", "short": "ATC", "summary": "ملخص"}}}},
+            "entities": {{
+                "atc_command_hq": {{"name": "مقر", "role": "مقر", "counter_tip": "نصيحة"}},
+                "atc_barracks": {{"name": "ثكنة", "role": "إنتاج", "counter_tip": "نصيحة"}},
+                "atc_war_factory": {{"name": "مصنع", "role": "إنتاج", "counter_tip": "نصيحة"}},
+                "atc_peacekeeper_squad": {{"name": "حارس", "role": "مشاة", "counter_tip": "نصيحة"}},
+                "atc_breacher_squad": {{"name": "مخترق", "role": "مشاة", "counter_tip": "نصيحة"}}
+            }},
+            "sub_commanders": {{"atc_cmdr_aegis": {{"name": "إيجيس", "summary": "ملخص"}}}},
+            "doctrines": {{"d": {{"name": "عقيدة", "summary": "ملخص"}}}},
+            "upgrades": {{"u": {{"name": "ترقية", "summary": "ملخص"}}}},
+            "general_powers": {{"Tactical_Recon_Sweep": {{"name": "استطلاع", "summary": "ملخص"}}}},
+            "superweapons": {{"sw": {{"name": "سلاح", "summary": "ملخص"}}}},
+            "maps": {{"m": {{"name": "خريطة", "summary": "ملخص"}}}},
+            "armor_classes": {{"ac": {{"name": "درع", "summary": "ملخص"}}}},
+            "damage_types": {{"dt": {{"name": "سلاح", "counter_tip": "نصيحة"}}}},
+            "scenarios": {{"T": "عنوان", "B": "إيجاز", "O1": "هدف"}}
+        }}"#
+    );
+    let en_probe_doc = validate_ruleset_json_document("data/i18n/en.json", &valid_i18n_en)?;
+    let ar_probe_doc = validate_ruleset_json_document("data/i18n/ar.json", &mismatched_i18n_ar)?;
+
+    let mut parity_errs = Vec::new();
+    validate_i18n_key_parity(
+        "data/i18n/en.json",
+        &en_probe_doc,
+        "data/i18n/ar.json",
+        &ar_probe_doc,
+        &mut parity_errs,
+    );
+    if parity_errs.is_empty() {
+        return Err(String::from(
+            "validate-ruleset self-test FAILED to reject en/ar i18n key-parity mismatch",
+        ));
+    }
+
+    let scen_cue_probe = ScenarioDefinition::from_json_str(
+        r#"{
+            "schema_version": 1,
+            "scenario_id": "probe_i18n_missing_cue",
+            "category": "tutorial",
+            "title_key": "T",
+            "briefing_key": "B",
+            "faction_id": "atc",
+            "map_id": "official_scorched_wadi",
+            "spawn_preset": "1v1",
+            "seed": 1,
+            "initial_camera_focus_cm": [4500, 4500],
+            "players": [{"slot": 0, "team_id": 0, "faction_id": "atc"}],
+            "objectives": [{"id": "obj_1", "title_key": "O1"}],
+            "triggers": [{
+                "id": "t1",
+                "conditions": [{"kind": "TickReached", "tick": 1}],
+                "actions": [{"kind": "PlayTacComCue", "cue_key": "TACCOM_MISSING_CUE", "duration_ticks": 40}]
+            }]
+        }"#,
+    )
+    .map_err(|e| format!("probe i18n scenario parse failed: {e:?}"))?;
+    let mut i18n_xref_errs = Vec::new();
+    validate_i18n_cross_references(
+        &en_probe_doc,
+        &en_probe_doc,
+        &reg_probe,
+        false,
+        &BTreeSet::new(),
+        &[&scen_cue_probe],
+        &mut i18n_xref_errs,
+    );
+    if !i18n_xref_errs
+        .iter()
+        .any(|e| e.contains("TACCOM_MISSING_CUE"))
+    {
+        return Err(String::from(
+            "validate-ruleset self-test FAILED to reject missing scenario cue_key in i18n",
+        ));
+    }
+
+    // Also prove missing canonical entity (ar_probe_doc missing atc_vanguard_mbt) fails cross-ref
+    let mut i18n_entity_errs = Vec::new();
+    validate_i18n_cross_references(
+        &ar_probe_doc,
+        &ar_probe_doc,
+        &reg_probe,
+        false,
+        &BTreeSet::new(),
+        &[],
+        &mut i18n_entity_errs,
+    );
+    if !i18n_entity_errs
+        .iter()
+        .any(|e| e.contains("atc_vanguard_mbt"))
+    {
+        return Err(String::from(
+            "validate-ruleset self-test FAILED to reject missing canonical entity in i18n",
+        ));
+    }
+
     Ok(format!(
-        "all {} synthetic float/schema/balance/counter-pillar/scenario probes deterministically rejected",
-        invalid_probes.len() + 1
+        "all {} synthetic float/schema/balance/counter-pillar/scenario/i18n probes deterministically rejected",
+        invalid_probes.len() + 4
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_test_probes_reject_all_synthetic_violations() {
+        run_self_tests().expect("validate-ruleset self-tests must pass");
+    }
+
+    #[test]
+    fn workspace_data_including_i18n_validates_cleanly() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root");
+        let summary = run(root, false, None).expect("full data/ ruleset + i18n must validate");
+        assert!(
+            summary.contains("validated"),
+            "unexpected summary: {summary}"
+        );
+    }
 }

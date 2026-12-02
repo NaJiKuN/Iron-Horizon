@@ -47,6 +47,8 @@ const HFS_FACTION_JSON: &str = include_str!("../../../data/factions/hfs.json");
 const NEUTRAL_SUB_JSON: &str = include_str!("../../../data/neutral_and_sub_entities.json");
 const GENERAL_POWERS_JSON: &str = include_str!("../../../data/general_powers.json");
 const ASSET_MANIFEST_JSON: &str = include_str!("../../../data/asset_manifest.json");
+const I18N_EN_JSON: &str = include_str!("../../../data/i18n/en.json");
+const I18N_AR_JSON: &str = include_str!("../../../data/i18n/ar.json");
 
 const BUILTIN_SCENARIO_JSONS: &[(&str, &str)] = &[
     (
@@ -711,6 +713,64 @@ impl IronHorizonSimBridge {
             full_plan,
         );
         true
+    }
+
+    /// Resolves canonical ruleset / i18n JSON strings from disk (`res://../<rel_path>` or host path)
+    /// first, falling back to compile-time `include_str!` for Desktop & Android APK parity.
+    #[func]
+    pub fn get_embedded_data_json(&self, rel_path: GString) -> GString {
+        let raw = rel_path.to_string();
+        if let Some(txt) = Self::resolve_embedded_data_json_string(&raw) {
+            GString::from(txt.as_str())
+        } else {
+            GString::new()
+        }
+    }
+
+    /// Boots a deterministic `96x96` 3-faction (`ATC` + `VID` + `HFS`) + Deep Naval + Neutral props
+    /// combat stress battlefield loading all `10/10` entity atlases + `vfx_flipbook_atlas` and spawning
+    /// `>= 600` simultaneous live & viewer-visible combat entities with active `AttackMove` orders.
+    #[func]
+    pub fn boot_600_combat_stress_showcase(&mut self, map_w: i32, map_h: i32, seed: i64) -> bool {
+        let width = map_w.clamp(64, 256) as u16;
+        let height = map_h.clamp(64, 256) as u16;
+        let Ok(built) = Self::build_600_combat_stress_world(width, height, seed as u64) else {
+            return false;
+        };
+        self.loaded_first_spawn_cm = built.first_spawn_cm;
+        let full_plan = MatchAtlasLoadPlan::new(
+            &[
+                FactionVisualSlot::Atc,
+                FactionVisualSlot::Vid,
+                FactionVisualSlot::Hfs,
+            ],
+            true,
+        );
+        self.finalize_world_boot_with_plan(
+            built.world,
+            built.registry,
+            built.manifest,
+            built.player_count,
+            built.has_navigable_water,
+            built.map_id,
+            built.map_hash_sha256,
+            built.preset_id,
+            full_plan,
+        );
+        true
+    }
+
+    #[func]
+    pub fn live_entity_count(&self) -> i32 {
+        self.sim_world
+            .as_ref()
+            .map(|w| w.entities.len() as i32)
+            .unwrap_or(0)
+    }
+
+    #[func]
+    pub fn visible_entity_count(&self) -> i32 {
+        self.curr_frame.visible_entity_count as i32
     }
 
     #[func]
@@ -3602,6 +3662,470 @@ impl IronHorizonSimBridge {
         }
     }
 
+    fn resolve_embedded_data_json_string(raw: &str) -> Option<String> {
+        let clean = raw
+            .trim()
+            .trim_start_matches("res://../")
+            .trim_start_matches("res://")
+            .trim_start_matches("./")
+            .trim_start_matches('/');
+        if clean.is_empty() {
+            return None;
+        }
+
+        #[cfg(not(test))]
+        {
+            for cand in [format!("res://../{clean}"), format!("res://{clean}")] {
+                let gs = GString::from(cand.as_str());
+                if let Some(fh) = FileAccess::open(&gs, ModeFlags::READ) {
+                    let text = fh.get_as_text().to_string();
+                    if !text.trim().is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+
+        let host_candidates = [
+            PathBuf::from(clean),
+            PathBuf::from("..").join(clean),
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(clean),
+        ];
+        for cand in host_candidates {
+            if cand.is_file()
+                && let Ok(text) = std::fs::read_to_string(&cand)
+                && !text.trim().is_empty()
+            {
+                return Some(text);
+            }
+        }
+
+        match clean {
+            "data/i18n/en.json" => Some(String::from(I18N_EN_JSON)),
+            "data/i18n/ar.json" => Some(String::from(I18N_AR_JSON)),
+            "data/factions/atc.json" => Some(String::from(ATC_FACTION_JSON)),
+            "data/factions/vid.json" => Some(String::from(VID_FACTION_JSON)),
+            "data/factions/hfs.json" => Some(String::from(HFS_FACTION_JSON)),
+            "data/neutral_and_sub_entities.json" => Some(String::from(NEUTRAL_SUB_JSON)),
+            "data/general_powers.json" => Some(String::from(GENERAL_POWERS_JSON)),
+            "data/balance_matrix.json" => Some(String::from(BALANCE_JSON)),
+            "data/asset_manifest.json" => Some(String::from(ASSET_MANIFEST_JSON)),
+            _ => None,
+        }
+    }
+
+    fn build_600_combat_stress_world(
+        map_w: u16,
+        map_h: u16,
+        seed: u64,
+    ) -> Result<BuiltOfficialMapState, &'static str> {
+        let balance = BalanceMatrix::from_json_str(BALANCE_JSON).map_err(|_| "bad_balance")?;
+        let sockets = SocketTables::from_json_str(SOCKETS_JSON).map_err(|_| "bad_sockets")?;
+        let registry = Self::load_full_canonical_faction_registry()?;
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).map_err(|_| "bad_mf")?;
+
+        let mut world = Box::new(SimWorld::new(map_w, map_h, seed, false, balance, sockets));
+        world
+            .register_faction_registry(&registry)
+            .map_err(|_| "register_factions_failed")?;
+        world
+            .register_neutral_and_sub_entities_json(NEUTRAL_SUB_JSON)
+            .map_err(|_| "register_neutral_failed")?;
+
+        // Sculpt navigable Deep Naval channel in the south and elevated central plateau.
+        let water_y0 = ((map_h as u32 * 2) / 3).clamp(48, map_h.saturating_sub(14) as u32) as u16;
+        for ty in water_y0..map_h {
+            for tx in 0..map_w {
+                let tile = if ty <= water_y0 + 1 {
+                    TilePacked4B::shallow_amphib_water(0, 0)
+                } else {
+                    TilePacked4B::deep_naval_water(0, 0)
+                };
+                world.terrain.set_tile(tx, ty, tile, 0);
+            }
+        }
+        let cx = map_w / 2;
+        for ty in 28..=34_u16 {
+            for tx in cx.saturating_sub(6)..=(cx + 6).min(map_w - 2) {
+                world
+                    .terrain
+                    .set_tile(tx, ty, TilePacked4B::flat_dry_land(1, 1), 0);
+            }
+        }
+
+        world.economy.configure_player(
+            0,
+            0,
+            50_000,
+            prototype_hash_id_from_str("atc_command_hq"),
+            prototype_hash_id_from_str("atc_command_mcr"),
+        );
+        world.economy.configure_player(
+            1,
+            1,
+            50_000,
+            prototype_hash_id_from_str("vid_command_hq"),
+            prototype_hash_id_from_str("vid_command_mcr"),
+        );
+        world.economy.configure_player(
+            2,
+            2,
+            50_000,
+            prototype_hash_id_from_str("hfs_command_hq"),
+            prototype_hash_id_from_str("hfs_command_mcr"),
+        );
+
+        // Structures across all 3 factions + durable ATC sensor/power outposts + shipyards in navigable water
+        // Ensure Slot 0 has ample power (+1150 vs ~680 draw) so Radar & sensors stay 100% Normal Power.
+        for (slot, proto, tx, ty) in [
+            (0_u8, "atc_command_hq", 10_u16, 14_u16),
+            (0, "atc_fusion_plant", 15, 14),
+            (0, "atc_fusion_plant", 18, 14),
+            (0, "atc_fusion_plant", 21, 14),
+            (0, "atc_fusion_plant", 24, 14),
+            (0, "atc_fusion_plant", 27, 14),
+            (0, "atc_fusion_plant", 15, 17),
+            (0, "atc_fusion_plant", 18, 17),
+            (0, "atc_fusion_plant", 21, 17),
+            (0, "atc_fusion_plant", 24, 17),
+            (0, "atc_fusion_plant", 27, 17),
+            (0, "atc_war_factory", 10, 20),
+            (0, "atc_infantry_barracks", 14, 20),
+            (0, "atc_drone_ew_hub", 18, 20),
+            (0, "atc_drone_ew_hub", 34, 6),
+            (0, "atc_drone_ew_hub", 56, 6),
+            (0, "atc_drone_ew_hub", 74, 6),
+            (0, "atc_drone_ew_hub", 84, 22),
+            (0, "atc_drone_ew_hub", 84, 40),
+            (0, "atc_drone_ew_hub", 84, 56),
+            (0, "atc_drone_ew_hub", 34, 58),
+            (0, "atc_drone_ew_hub", 56, 58),
+            (0, "atc_drone_ew_hub", 74, 58),
+            (0, "atc_drone_ew_hub", 38, 24),
+            (0, "atc_drone_ew_hub", 58, 24),
+            (0, "atc_orbital_uplink", 10, 25),
+            (0, "atc_solaris_orbital_lance", 14, 25),
+            (0, "atc_tactical_airfield", 18, 25),
+            (0, "atc_naval_shipyard", 14, water_y0 + 3),
+            (1, "vid_command_hq", 42, 10),
+            (1, "vid_reactor_core", 47, 10),
+            (1, "vid_reactor_core", 50, 10),
+            (1, "vid_war_factory", 42, 15),
+            (1, "vid_infantry_barracks", 46, 15),
+            (1, "vid_tremor_siege_salvo", 50, 15),
+            (1, "vid_tactical_airfield", 54, 10),
+            (1, "vid_naval_shipyard", 46, water_y0 + 3),
+            (2, "hfs_command_hq", 72, 10),
+            (2, "hfs_modular_generator", 77, 10),
+            (2, "hfs_modular_generator", 80, 10),
+            (2, "hfs_war_factory", 72, 15),
+            (2, "hfs_tbm_tunnel_hub", 76, 15),
+            (2, "hfs_eclipse_tectonic_swarm", 72, 21),
+            (2, "hfs_tactical_airfield", 80, 15),
+            (2, "hfs_naval_shipyard", 74, water_y0 + 3),
+        ] {
+            let _ = world.spawn_starting_structure(slot, prototype_hash_id_from_str(proto), tx, ty);
+        }
+
+        // Neutral ore nodes & crates
+        for (nx, ny, rich) in [
+            (32_u16, 26_u16, false),
+            (62, 26, true),
+            (38, 55, false),
+            (58, 55, true),
+        ] {
+            let _ = world.spawn_supply_node(nx, ny, 40_000, rich);
+        }
+
+        // Recon UAVs over the southern naval strait (away from ground AA) + central watch
+        for (ux, uy) in [(28_i32, 72_i32), (48, 72), (68, 72), (48, 42)] {
+            let _ = world.spawn_unit(
+                0,
+                prototype_hash_id_from_str("atc_owl_recon_uav"),
+                ux * TILE_SIZE_CM + 150,
+                uy * TILE_SIZE_CM + 150,
+                INVALID_ENTITY_ID,
+            );
+        }
+
+        // 174 ground/air combat units per faction (522 total + structures/naval/UAVs/drones -> ~615-630 live)
+        let atc_roster = [
+            "atc_vanguard_mbt",
+            "atc_helion_beam_tank",
+            "atc_striker_ifv",
+            "atc_phalanx_aa_carrier",
+            "atc_centurion_rail_tank",
+            "atc_hound_ew_rover",
+            "atc_sentinel_squad",
+            "atc_lancer_missile_squad",
+            "atc_falcon_gunship",
+            "atc_vanguard_mbt",
+        ];
+        let vid_roster = [
+            "vid_ursus_mbt",
+            "vid_goliath_colossus",
+            "vid_bulwark_apc",
+            "vid_hailstorm_flak_sam",
+            "vid_inferno_thermo_mlrs",
+            "vid_wolfhound_recon",
+            "vid_shock_guards",
+            "vid_anvil_heavy_at",
+            "vid_bison_heavy_gunship",
+            "vid_ursus_mbt",
+        ];
+        let hfs_roster = [
+            "hfs_hyena_salvage_tank",
+            "hfs_basilisk_siege_crawler",
+            "hfs_nomad_gun_rig",
+            "hfs_mantis_aa_truck",
+            "hfs_jackal_buggy",
+            "hfs_raider_cell",
+            "hfs_viper_ambush_team",
+            "hfs_vulture_twin_raider",
+            "hfs_hyena_salvage_tank",
+            "hfs_nomad_gun_rig",
+        ];
+
+        let mut atc_ids: Vec<u32> = Vec::with_capacity(195);
+        let mut vid_ids: Vec<u32> = Vec::with_capacity(195);
+        let mut hfs_ids: Vec<u32> = Vec::with_capacity(195);
+
+        for idx in 0..174_usize {
+            let col = (idx % 10) as i32;
+            let row = (idx / 10) as i32;
+            let y_cm = (28 * TILE_SIZE_CM) + row * 450;
+
+            let x0_cm = (21 * TILE_SIZE_CM) + col * 450;
+            if let Some(id0) = world.spawn_unit(
+                0,
+                prototype_hash_id_from_str(atc_roster[idx % atc_roster.len()]),
+                x0_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                atc_ids.push(id0);
+            }
+
+            let x1_cm = (41 * TILE_SIZE_CM) + col * 420;
+            if let Some(id1) = world.spawn_unit(
+                1,
+                prototype_hash_id_from_str(vid_roster[idx % vid_roster.len()]),
+                x1_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                vid_ids.push(id1);
+            }
+
+            let x2_cm = (60 * TILE_SIZE_CM) + col * 450;
+            if let Some(id2) = world.spawn_unit(
+                2,
+                prototype_hash_id_from_str(hfs_roster[idx % hfs_roster.len()]),
+                x2_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                hfs_ids.push(id2);
+            }
+        }
+
+        // Naval warships across all 3 factions in the Deep Naval channel (`ty >= water_y0 + 5`)
+        let naval_y_base = ((water_y0 as i32) + 5) * TILE_SIZE_CM;
+        for ni in 0..10_i32 {
+            let y_cm = naval_y_base + (ni / 5) * 600;
+            let col = ni % 5;
+            let p0 = if ni % 2 == 0 {
+                "atc_trident_laser_corvette"
+            } else {
+                "atc_poseidon_ucav_carrier"
+            };
+            if let Some(nid0) = world.spawn_unit(
+                0,
+                prototype_hash_id_from_str(p0),
+                (20 + col * 3) * TILE_SIZE_CM,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                atc_ids.push(nid0);
+            }
+            let p1 = if ni % 2 == 0 {
+                "vid_storm_arc_frigate"
+            } else {
+                "vid_typhoon_siege_cruiser"
+            };
+            if let Some(nid1) = world.spawn_unit(
+                1,
+                prototype_hash_id_from_str(p1),
+                (40 + col * 3) * TILE_SIZE_CM,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                vid_ids.push(nid1);
+            }
+            let p2 = if ni % 2 == 0 {
+                "hfs_corsair_rocket_boat"
+            } else {
+                "hfs_hydra_drone_barge"
+            };
+            if let Some(nid2) = world.spawn_unit(
+                2,
+                prototype_hash_id_from_str(p2),
+                (58 + col * 3) * TILE_SIZE_CM,
+                y_cm,
+                INVALID_ENTITY_ID,
+            ) {
+                hfs_ids.push(nid2);
+            }
+        }
+
+        // Refresh sensors and issue deterministic AttackMove orders across ground & naval groups
+        world.refresh_sensors_now();
+        let atc_g1_end = atc_ids.len().min(174);
+        let vid_g1_end = vid_ids.len().min(174);
+        let hfs_g1_end = hfs_ids.len().min(174);
+
+        let atc_ground_a = &atc_ids[..atc_g1_end.min(100)];
+        let atc_ground_b = &atc_ids[atc_g1_end.min(100)..atc_g1_end];
+        let atc_naval = &atc_ids[atc_g1_end..];
+
+        let vid_ground_a = &vid_ids[..vid_g1_end.min(100)];
+        let vid_ground_b = &vid_ids[vid_g1_end.min(100)..vid_g1_end];
+        let vid_naval = &vid_ids[vid_g1_end..];
+
+        let hfs_ground_a = &hfs_ids[..hfs_g1_end.min(100)];
+        let hfs_ground_b = &hfs_ids[hfs_g1_end.min(100)..hfs_g1_end];
+        let hfs_naval = &hfs_ids[hfs_g1_end..];
+
+        let center_x_cm = 48 * TILE_SIZE_CM;
+        let center_y_cm = 42 * TILE_SIZE_CM;
+        let naval_tgt_y_cm = ((water_y0 as i32) + 6) * TILE_SIZE_CM;
+
+        let cmds = [
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 0,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: center_y_cm,
+                    sel_count: atc_ground_a.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: atc_ground_a,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 0,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: center_y_cm + 600,
+                    sel_count: atc_ground_b.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: atc_ground_b,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 0,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: naval_tgt_y_cm,
+                    sel_count: atc_naval.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: atc_naval,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 1,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: 38 * TILE_SIZE_CM,
+                    target_y_cm: center_y_cm,
+                    sel_count: vid_ground_a.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: vid_ground_a,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 1,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: 58 * TILE_SIZE_CM,
+                    target_y_cm: center_y_cm,
+                    sel_count: vid_ground_b.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: vid_ground_b,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 1,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: 36 * TILE_SIZE_CM,
+                    target_y_cm: naval_tgt_y_cm,
+                    sel_count: vid_naval.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: vid_naval,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 2,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: center_y_cm,
+                    sel_count: hfs_ground_a.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: hfs_ground_a,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 2,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: center_y_cm + 600,
+                    sel_count: hfs_ground_b.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: hfs_ground_b,
+            },
+            LockstepCommandView {
+                hdr: CommandHeader {
+                    turn_id: 0,
+                    player_slot: 2,
+                    opcode: CommandOpcode::AttackMove,
+                    target_x_cm: center_x_cm,
+                    target_y_cm: naval_tgt_y_cm,
+                    sel_count: hfs_naval.len() as u16,
+                    ..CommandHeader::default()
+                },
+                unit_ids: hfs_naval,
+            },
+        ];
+        world.step_tick(&cmds);
+        world.refresh_sensors_now();
+
+        Ok(BuiltOfficialMapState {
+            world,
+            registry,
+            manifest,
+            player_count: 3,
+            has_navigable_water: true,
+            map_id: String::from("m09c_600_combat_stress"),
+            map_hash_sha256: String::new(),
+            preset_id: String::from("3faction_naval_stress"),
+            first_spawn_cm: (48 * TILE_SIZE_CM, 46 * TILE_SIZE_CM),
+        })
+    }
+
     fn build_full_roster_showcase_world(
         map_w: u16,
         map_h: u16,
@@ -4379,6 +4903,86 @@ mod tests {
         }
         assert!(
             IronHorizonSimBridge::resolve_scenario_definition("missing_scenario_xyz").is_none()
+        );
+    }
+
+    #[test]
+    fn combat_stress_600_and_embedded_data_json_work() {
+        for rel in [
+            "data/i18n/en.json",
+            "data/i18n/ar.json",
+            "data/factions/atc.json",
+            "data/factions/vid.json",
+            "data/factions/hfs.json",
+            "data/neutral_and_sub_entities.json",
+            "data/general_powers.json",
+            "data/balance_matrix.json",
+            "data/asset_manifest.json",
+        ] {
+            let txt = IronHorizonSimBridge::resolve_embedded_data_json_string(rel)
+                .unwrap_or_else(|| panic!("expected embedded JSON for {rel}"));
+            assert!(!txt.trim().is_empty(), "empty embedded JSON for {rel}");
+            assert!(
+                parse_pure_int_json(&txt).is_ok(),
+                "invalid pure-int JSON for {rel}"
+            );
+        }
+        assert!(
+            IronHorizonSimBridge::resolve_embedded_data_json_string("data/does_not_exist.json")
+                .is_none()
+        );
+
+        let mut built_a = IronHorizonSimBridge::build_600_combat_stress_world(96, 96, 420_903)
+            .expect("build_600_combat_stress_world A");
+        let mut built_b = IronHorizonSimBridge::build_600_combat_stress_world(96, 96, 420_903)
+            .expect("build_600_combat_stress_world B");
+        let live_init = built_a.world.entities.len();
+        assert!(
+            (600..=660).contains(&live_init),
+            "expected >=600 and <=660 live entities at boot, got {live_init}"
+        );
+
+        let mut arena = RenderFrameArena::new(96, 96);
+        arena.with_buffer(|buf| {
+            built_a.world.extract_render_state(0, buf, 0);
+        });
+        assert!(
+            arena.visible_entity_count >= 600,
+            "expected >=600 visible entities at boot, got {}",
+            arena.visible_entity_count
+        );
+
+        let mut total_proj = 0_u32;
+        let mut total_vfx = 0_u32;
+        let mut total_audio = 0_u32;
+        for _ in 0..12 {
+            built_a.world.step_tick(&[]);
+            built_b.world.step_tick(&[]);
+            total_proj += built_a.world.ballistics.active_projectile_count();
+            total_vfx += built_a.world.vfx_count_this_tick;
+            total_audio += built_a.world.audio_count_this_tick;
+        }
+        assert_eq!(
+            built_a.world.compute_hashes(),
+            built_b.world.compute_hashes(),
+            "600-entity stress simulation must be bit-identical across runs"
+        );
+        arena.with_buffer(|buf| {
+            built_a.world.extract_render_state(0, buf, 0);
+        });
+        let live_after = built_a.world.entities.len();
+        assert!(
+            live_after >= 600,
+            "expected >=600 live entities after 12 ticks, got {live_after}"
+        );
+        assert!(
+            arena.visible_entity_count >= 600,
+            "expected >=600 visible entities after 12 ticks, got {}",
+            arena.visible_entity_count
+        );
+        assert!(
+            total_proj > 0 && total_vfx > 0 && total_audio > 0,
+            "expected live combat projectiles ({total_proj}), vfx ({total_vfx}), and audio ({total_audio})"
         );
     }
 }
