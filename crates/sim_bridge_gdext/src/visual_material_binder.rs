@@ -13,8 +13,8 @@ use crate::asset_manifest_loader::{
 };
 use crate::greybox_pixel_atlas_factory::{
     BakedFrameSprite, BakedPixelAtlasBundle, ProceduralVehicleOrStructureSpec,
-    bake_infantry_128_frames, bake_neutral_and_projectile_atlas, bake_vehicle_or_structure_frames,
-    shelf_pack_frames_into_atlas,
+    bake_infantry_128_frames, bake_neutral_and_projectile_atlas_from_manifest,
+    bake_vehicle_or_structure_frames, shelf_pack_frames_into_atlas,
 };
 use crate::infantry_modular_rig::InfantryPaperDollProfile;
 use crate::multimesh_pools::{
@@ -166,7 +166,8 @@ impl DynamicFowMaterialBinder {
         let godot_root_hint = resolve_godot_client_fs_path();
         if let Some(sh) = sprite_shader {
             // Neutral props + projectiles atlas (exercises hot-swap external PNG bundle when present!)
-            if let Ok(neutral_fallback) = bake_neutral_and_projectile_atlas() {
+            if let Ok(neutral_fallback) = bake_neutral_and_projectile_atlas_from_manifest(manifest)
+            {
                 let rec = manifest.atlases.get("map_neutral_props_atlas");
                 let loaded = load_or_upload_godot_atlas_textures(
                     rec,
@@ -207,7 +208,7 @@ impl DynamicFowMaterialBinder {
                 }
                 let units_id = format!("{}_units_atlas", faction.code());
                 if let Ok(units_bundle) = bake_faction_atlas_from_manifest(
-                    manifest, &units_id, faction, false, 1_024, 1_024,
+                    manifest, &units_id, faction, false, 2_048, 1_280,
                 ) {
                     let loaded = load_or_upload_godot_atlas_textures(
                         manifest.atlases.get(&units_id),
@@ -243,7 +244,7 @@ impl DynamicFowMaterialBinder {
 
                 let bldgs_id = format!("{}_buildings_atlas", faction.code());
                 if let Ok(bldgs_bundle) = bake_faction_atlas_from_manifest(
-                    manifest, &bldgs_id, faction, true, 1_024, 1_024,
+                    manifest, &bldgs_id, faction, true, 1_536, 1_024,
                 ) {
                     let loaded = load_or_upload_godot_atlas_textures(
                         manifest.atlases.get(&bldgs_id),
@@ -281,13 +282,16 @@ impl DynamicFowMaterialBinder {
                 if plan.has_naval_water {
                     let naval_id = format!("{}_naval_atlas", faction.code());
                     if let Ok(naval_bundle) = bake_faction_atlas_from_manifest(
-                        manifest, &naval_id, faction, false, 512, 512,
+                        manifest, &naval_id, faction, false, 1_024, 512,
                     ) {
                         let loaded = load_or_upload_godot_atlas_textures(
                             manifest.atlases.get(&naval_id),
                             &naval_bundle,
                             godot_root_hint.as_deref(),
                         );
+                        if loaded.loaded_from_external_bundle {
+                            self.external_hot_swap_count += 1;
+                        }
                         let nh_mat = self.make_sprite_shader_material(
                             &sh,
                             &loaded,
@@ -449,7 +453,7 @@ pub fn bake_faction_atlas_from_manifest(
             let spec = ProceduralVehicleOrStructureSpec {
                 prototype_id: rec.entity_id.clone(),
                 faction: Some(faction),
-                is_structure: is_structure_atlas,
+                is_structure: is_structure_atlas || rec.hull_directions == 1,
                 is_strike_jet: rec.roll_bank_states >= 3,
                 frame_width_px: rec.frame_size_px.0.min(255) as u8,
                 frame_height_px: rec.frame_size_px.1.min(255) as u8,

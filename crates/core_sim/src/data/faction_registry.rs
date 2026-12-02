@@ -14,6 +14,9 @@ pub const SUB_COMMANDER_MAX_MODIFIER_BPS: i32 = 11_500;
 pub const MIN_MOBILE_DETECTOR_RADIUS_CM: i32 = 2_400; // 8 tiles * 300 cm
 pub const CANONICAL_FULL_ROSTER_STRUCTURE_COUNT: u32 = 48;
 pub const CANONICAL_FULL_ROSTER_UNIT_COUNT: u32 = 87;
+pub const CANONICAL_FULL_ROSTER_NEUTRAL_SUB_COUNT: u32 = 14;
+pub const CANONICAL_FULL_ROSTER_TOTAL_COUNT: u32 = 149;
+pub const CANONICAL_GENERAL_POWER_COUNT: u32 = 8;
 
 /// Computes deterministic non-zero `u32` prototype hash ID from canonical string entity ID.
 pub fn prototype_hash_id_from_str(entity_id: &str) -> u32 {
@@ -118,6 +121,30 @@ pub struct WeaponBlueprint {
     pub emp_slow_ticks: u16,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveAbilityBlueprint {
+    pub id: String,
+    pub cooldown_ticks: u16,
+    pub range_cm: i32,
+    pub duration_ticks: u16,
+    pub damage_hp: i32,
+    pub emp_pulse_disable_ticks: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SuperweaponSpecBlueprint {
+    pub pattern: String,
+    pub countdown_ticks: u16,
+    pub radius_cm: i32,
+    pub damage_type: WeaponDamageType,
+    pub impact_damage_hp: i32,
+    pub warhead_count: u8,
+    pub emp_pulse_disable_ticks: u16,
+    pub hazmat_duration_ticks: u16,
+    pub hazmat_reinforced_burn_cap_hp: i32,
+    pub counterplay_max_mitigation_bps: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructureBlueprint {
     pub id: String,
@@ -146,6 +173,7 @@ pub struct StructureBlueprint {
     pub prerequisites: Vec<String>,
     pub weapons: Vec<WeaponBlueprint>,
     pub traits: Vec<String>,
+    pub superweapon_spec: Option<SuperweaponSpecBlueprint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +204,7 @@ pub struct UnitBlueprint {
     pub prerequisites: Vec<String>,
     pub weapons: Vec<WeaponBlueprint>,
     pub traits: Vec<String>,
+    pub active_ability: Option<ActiveAbilityBlueprint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +216,7 @@ pub struct SubCommanderBlueprint {
     pub speed_bps: i32,
     pub build_time_bps: i32,
     pub category_modifiers_bps: BTreeMap<String, i32>,
+    pub specialty_modifiers_bps: BTreeMap<String, i32>,
     pub disabled_units: BTreeSet<String>,
 }
 
@@ -195,6 +225,22 @@ pub struct DoctrineBlueprint {
     pub id: String,
     pub cost_credits: i32,
     pub research_ticks: u16,
+    pub modifiers_bps: BTreeMap<String, i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildingUpgradeBlueprint {
+    pub id: String,
+    pub upgrade_index: u8,
+    pub cost_credits: i32,
+    pub build_ticks: u16,
+    pub applicable_structures: Vec<String>,
+    pub max_hp_bonus_bps: i32,
+    pub garrison_dr_bonus_bps: i32,
+    pub sight_bonus_cm: i32,
+    pub stealth_detect_radius_cm: i32,
+    pub mine_count: u8,
+    pub mine_rearm_ticks: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,12 +253,52 @@ pub struct GeneralPowerBlueprint {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalGeneralPowerSpec {
+    pub id: String,
+    pub tier: u8,
+    pub power_index: u8,
+    pub unlock_xp_cost: u8,
+    pub cooldown_ticks: u16,
+    pub credit_cost: i32,
+    pub radius_cm: i32,
+    pub duration_ticks: u16,
+    pub requires_live_visual_or_uav: bool,
+    pub factions: Vec<String>,
+    pub trait_tag: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeutralAndSubEntityBlueprint {
+    pub id: String,
+    pub prototype_hash_id: u32,
+    pub category: String,
+    pub armor_class: ArmorClass,
+    pub domain: NavDomain,
+    pub altitude_band: AltitudeBand,
+    pub footprint_tiles: [u8; 2],
+    pub max_hp: i32,
+    pub indestructible: bool,
+    pub capturable: bool,
+    pub garrison_squad_cap: u8,
+    pub income_credits_per_sec: i32,
+    pub supply_home_credits: i32,
+    pub supply_natural_credits: i32,
+    pub supply_rich_credits: i32,
+    pub sight_radius_cm: i32,
+    pub stealth_detect_radius_cm: i32,
+    pub speed_cm_per_sec: i32,
+    pub ttl_ticks: u16,
+    pub traits: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactionBlueprint {
     pub faction_id: String,
     pub structures: BTreeMap<String, StructureBlueprint>,
     pub units: BTreeMap<String, UnitBlueprint>,
     pub sub_commanders: Vec<SubCommanderBlueprint>,
     pub doctrines: Vec<DoctrineBlueprint>,
+    pub building_upgrades: Vec<BuildingUpgradeBlueprint>,
     pub general_powers: Vec<GeneralPowerBlueprint>,
 }
 
@@ -263,6 +349,14 @@ pub enum FactionRegistryError {
         structures: u32,
         units: u32,
     },
+    InvalidFull149RosterCounts {
+        structures: u32,
+        units: u32,
+        neutral_sub: u32,
+    },
+    InvalidNeutralArmorClass {
+        entity_id: String,
+    },
     InvalidField {
         entity_id: String,
         field: &'static str,
@@ -274,6 +368,9 @@ pub struct FactionRegistry {
     pub factions: BTreeMap<String, FactionBlueprint>,
     pub structures_by_hash: BTreeMap<u32, (String, String)>,
     pub units_by_hash: BTreeMap<u32, (String, String)>,
+    pub neutral_entities: BTreeMap<String, NeutralAndSubEntityBlueprint>,
+    pub neutral_entities_by_hash: BTreeMap<u32, String>,
+    pub global_general_powers: BTreeMap<String, GlobalGeneralPowerSpec>,
 }
 
 fn parse_nav_domain(s: &str) -> Option<NavDomain> {
@@ -427,6 +524,169 @@ fn check_subcommander_bps(commander_id: &str, v: i32) -> Result<i32, FactionRegi
     Ok(v)
 }
 
+fn parse_bps_map(
+    entity_id: &str,
+    field: &'static str,
+    val: Option<&PureIntJsonValue>,
+    check_subcmd_bounds: bool,
+) -> Result<BTreeMap<String, i32>, FactionRegistryError> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = val.and_then(PureIntJsonValue::as_object) else {
+        return Ok(out);
+    };
+    for (k, v) in obj {
+        let raw_bps = v
+            .as_i32()
+            .ok_or_else(|| FactionRegistryError::InvalidField {
+                entity_id: String::from(entity_id),
+                field,
+            })?;
+        if check_subcmd_bounds {
+            check_subcommander_bps(entity_id, raw_bps)?;
+        }
+        out.insert(k.clone(), raw_bps);
+    }
+    Ok(out)
+}
+
+fn parse_superweapon_spec(
+    structure_id: &str,
+    val: Option<&PureIntJsonValue>,
+) -> Result<Option<SuperweaponSpecBlueprint>, FactionRegistryError> {
+    let Some(sv) = val else {
+        return Ok(None);
+    };
+    let pattern = sv
+        .get_field("pattern")
+        .and_then(PureIntJsonValue::as_str)
+        .ok_or_else(|| FactionRegistryError::InvalidField {
+            entity_id: String::from(structure_id),
+            field: "superweapon_spec.pattern",
+        })?;
+    let dtype_str = sv
+        .get_field("damage_type")
+        .and_then(PureIntJsonValue::as_str)
+        .ok_or_else(|| FactionRegistryError::InvalidField {
+            entity_id: String::from(structure_id),
+            field: "superweapon_spec.damage_type",
+        })?;
+    let damage_type = WeaponDamageType::from_canonical_str(dtype_str).ok_or_else(|| {
+        FactionRegistryError::InvalidField {
+            entity_id: String::from(structure_id),
+            field: "superweapon_spec.damage_type",
+        }
+    })?;
+    let emp_pulse_disable_ticks = sv
+        .get_field("emp_pulse_disable_ticks")
+        .and_then(PureIntJsonValue::as_u32)
+        .and_then(|v| u16::try_from(v).ok())
+        .unwrap_or(0);
+    if emp_pulse_disable_ticks != 0
+        && !(EMP_DISABLE_MIN_TICKS_CANONICAL..=EMP_DISABLE_MAX_TICKS_CANONICAL)
+            .contains(&emp_pulse_disable_ticks)
+    {
+        return Err(FactionRegistryError::EmpPulseOutOfBounds {
+            entity_id: String::from(structure_id),
+            ticks: emp_pulse_disable_ticks,
+        });
+    }
+    let counterplay_max_mitigation_bps = sv
+        .get_field("counterplay_max_mitigation_bps")
+        .and_then(PureIntJsonValue::as_i32)
+        .unwrap_or(4_500);
+    if !(0..=4_500).contains(&counterplay_max_mitigation_bps) {
+        return Err(FactionRegistryError::InvalidField {
+            entity_id: String::from(structure_id),
+            field: "superweapon_spec.counterplay_max_mitigation_bps",
+        });
+    }
+    Ok(Some(SuperweaponSpecBlueprint {
+        pattern: String::from(pattern),
+        countdown_ticks: sv
+            .get_field("countdown_ticks")
+            .and_then(PureIntJsonValue::as_u32)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(4_800),
+        radius_cm: sv
+            .get_field("radius_cm")
+            .and_then(PureIntJsonValue::as_i32)
+            .unwrap_or(900),
+        damage_type,
+        impact_damage_hp: sv
+            .get_field("impact_damage_hp")
+            .and_then(PureIntJsonValue::as_i32)
+            .unwrap_or(2_000),
+        warhead_count: sv
+            .get_field("warhead_count")
+            .and_then(PureIntJsonValue::as_u32)
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(1),
+        emp_pulse_disable_ticks,
+        hazmat_duration_ticks: sv
+            .get_field("hazmat_duration_ticks")
+            .and_then(PureIntJsonValue::as_u32)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(0),
+        hazmat_reinforced_burn_cap_hp: sv
+            .get_field("hazmat_reinforced_burn_cap_hp")
+            .and_then(PureIntJsonValue::as_i32)
+            .unwrap_or(0),
+        counterplay_max_mitigation_bps,
+    }))
+}
+
+fn parse_active_ability(
+    unit_id: &str,
+    val: Option<&PureIntJsonValue>,
+) -> Result<Option<ActiveAbilityBlueprint>, FactionRegistryError> {
+    let Some(av) = val else {
+        return Ok(None);
+    };
+    let aid = av
+        .get_field("id")
+        .and_then(PureIntJsonValue::as_str)
+        .ok_or_else(|| FactionRegistryError::InvalidField {
+            entity_id: String::from(unit_id),
+            field: "active_ability.id",
+        })?;
+    let emp_pulse_disable_ticks = av
+        .get_field("emp_pulse_disable_ticks")
+        .and_then(PureIntJsonValue::as_u32)
+        .and_then(|v| u16::try_from(v).ok())
+        .unwrap_or(0);
+    if emp_pulse_disable_ticks != 0
+        && !(EMP_DISABLE_MIN_TICKS_CANONICAL..=EMP_DISABLE_MAX_TICKS_CANONICAL)
+            .contains(&emp_pulse_disable_ticks)
+    {
+        return Err(FactionRegistryError::EmpPulseOutOfBounds {
+            entity_id: String::from(unit_id),
+            ticks: emp_pulse_disable_ticks,
+        });
+    }
+    Ok(Some(ActiveAbilityBlueprint {
+        id: String::from(aid),
+        cooldown_ticks: av
+            .get_field("cooldown_ticks")
+            .and_then(PureIntJsonValue::as_u32)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(240),
+        range_cm: av
+            .get_field("range_cm")
+            .and_then(PureIntJsonValue::as_i32)
+            .unwrap_or(0),
+        duration_ticks: av
+            .get_field("duration_ticks")
+            .and_then(PureIntJsonValue::as_u32)
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(0),
+        damage_hp: av
+            .get_field("damage_hp")
+            .and_then(PureIntJsonValue::as_i32)
+            .unwrap_or(0),
+        emp_pulse_disable_ticks,
+    }))
+}
+
 impl FactionRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -466,11 +726,304 @@ impl FactionRegistry {
         }
     }
 
+    pub fn load_neutral_and_sub_entities_str(
+        &mut self,
+        src: &str,
+    ) -> Result<u32, FactionRegistryError> {
+        let doc = parse_pure_int_json(src).map_err(FactionRegistryError::JsonParse)?;
+        self.load_neutral_and_sub_entities_value(&doc)
+    }
+
+    pub fn load_neutral_and_sub_entities_value(
+        &mut self,
+        doc: &PureIntJsonValue,
+    ) -> Result<u32, FactionRegistryError> {
+        let arr = doc
+            .get_field("entities")
+            .and_then(PureIntJsonValue::as_array)
+            .ok_or(FactionRegistryError::InvalidField {
+                entity_id: String::from("<neutral_and_sub_entities>"),
+                field: "entities",
+            })?;
+        let count = arr.len() as u32;
+        let mut i: u32 = 0;
+        while i < count {
+            let ev = &arr[i as usize];
+            let id_str = ev
+                .get_field("id")
+                .and_then(PureIntJsonValue::as_str)
+                .ok_or(FactionRegistryError::InvalidField {
+                    entity_id: String::from("<missing_neutral_id>"),
+                    field: "id",
+                })?;
+            let proto_hash = prototype_hash_id_from_str(id_str);
+            if self.neutral_entities.contains_key(id_str)
+                || self.neutral_entities_by_hash.contains_key(&proto_hash)
+                || self.structures_by_hash.contains_key(&proto_hash)
+                || self.units_by_hash.contains_key(&proto_hash)
+            {
+                return Err(FactionRegistryError::DuplicateEntityId(String::from(
+                    id_str,
+                )));
+            }
+            let armor_str = ev
+                .get_field("armor_class")
+                .and_then(PureIntJsonValue::as_str)
+                .ok_or_else(|| FactionRegistryError::InvalidNeutralArmorClass {
+                    entity_id: String::from(id_str),
+                })?;
+            let armor_class = ArmorClass::from_canonical_str(armor_str).ok_or_else(|| {
+                FactionRegistryError::InvalidNeutralArmorClass {
+                    entity_id: String::from(id_str),
+                }
+            })?;
+            let domain = if let Some(ds) = ev.get_field("domain").and_then(PureIntJsonValue::as_str)
+            {
+                parse_nav_domain(ds).ok_or_else(|| FactionRegistryError::InvalidField {
+                    entity_id: String::from(id_str),
+                    field: "domain",
+                })?
+            } else {
+                NavDomain::Ground
+            };
+            let altitude_band = if let Some(als) = ev
+                .get_field("altitude_band")
+                .and_then(PureIntJsonValue::as_str)
+            {
+                AltitudeBand::from_canonical_str(als).ok_or_else(|| {
+                    FactionRegistryError::InvalidField {
+                        entity_id: String::from(id_str),
+                        field: "altitude_band",
+                    }
+                })?
+            } else if domain == NavDomain::Air {
+                AltitudeBand::LowAlt
+            } else {
+                AltitudeBand::Surface
+            };
+            let fp_arr = ev
+                .get_field("footprint_tiles")
+                .and_then(PureIntJsonValue::as_array);
+            let footprint_tiles = if let Some(a) = fp_arr
+                && (a.len() as u32) == 2
+            {
+                let w = a[0]
+                    .as_u32()
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(0);
+                let h = a[1]
+                    .as_u32()
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(0);
+                [w, h]
+            } else {
+                [0, 0]
+            };
+            let category = ev
+                .get_field("category")
+                .and_then(PureIntJsonValue::as_str)
+                .unwrap_or("NeutralStructure");
+            let traits = parse_string_vec(ev.get_field("traits")).unwrap_or_default();
+            let bp = NeutralAndSubEntityBlueprint {
+                id: String::from(id_str),
+                prototype_hash_id: proto_hash,
+                category: String::from(category),
+                armor_class,
+                domain,
+                altitude_band,
+                footprint_tiles,
+                max_hp: ev
+                    .get_field("max_hp")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(1_000),
+                indestructible: ev
+                    .get_field("indestructible")
+                    .and_then(PureIntJsonValue::as_bool)
+                    .unwrap_or(false),
+                capturable: ev
+                    .get_field("capturable")
+                    .and_then(PureIntJsonValue::as_bool)
+                    .unwrap_or(false),
+                garrison_squad_cap: ev
+                    .get_field("garrison_squad_cap")
+                    .and_then(PureIntJsonValue::as_u32)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .unwrap_or(0),
+                income_credits_per_sec: ev
+                    .get_field("income_credits_per_sec")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                supply_home_credits: ev
+                    .get_field("supply_home_credits")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                supply_natural_credits: ev
+                    .get_field("supply_natural_credits")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                supply_rich_credits: ev
+                    .get_field("supply_rich_credits")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                sight_radius_cm: ev
+                    .get_field("sight_radius_cm")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(1_200),
+                stealth_detect_radius_cm: ev
+                    .get_field("stealth_detect_radius_cm")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                speed_cm_per_sec: ev
+                    .get_field("speed_cm_per_sec")
+                    .and_then(PureIntJsonValue::as_i32)
+                    .unwrap_or(0),
+                ttl_ticks: ev
+                    .get_field("ttl_ticks")
+                    .and_then(PureIntJsonValue::as_u32)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(0),
+                traits,
+            };
+            self.neutral_entities_by_hash
+                .insert(proto_hash, String::from(id_str));
+            self.neutral_entities.insert(String::from(id_str), bp);
+            i += 1;
+        }
+        Ok(count)
+    }
+
+    pub fn load_general_powers_str(&mut self, src: &str) -> Result<u32, FactionRegistryError> {
+        let doc = parse_pure_int_json(src).map_err(FactionRegistryError::JsonParse)?;
+        self.load_general_powers_value(&doc)
+    }
+
+    pub fn load_general_powers_value(
+        &mut self,
+        doc: &PureIntJsonValue,
+    ) -> Result<u32, FactionRegistryError> {
+        let arr = doc
+            .get_field("general_powers")
+            .and_then(PureIntJsonValue::as_array)
+            .ok_or(FactionRegistryError::InvalidField {
+                entity_id: String::from("<general_powers>"),
+                field: "general_powers",
+            })?;
+        let count = arr.len() as u32;
+        let mut i: u32 = 0;
+        while i < count {
+            let gv = &arr[i as usize];
+            let id_str = gv
+                .get_field("id")
+                .and_then(PureIntJsonValue::as_str)
+                .ok_or(FactionRegistryError::InvalidField {
+                    entity_id: String::from("<general_power>"),
+                    field: "id",
+                })?;
+            if self.global_general_powers.contains_key(id_str) {
+                return Err(FactionRegistryError::DuplicateEntityId(String::from(
+                    id_str,
+                )));
+            }
+            let tier = gv
+                .get_field("tier")
+                .and_then(PureIntJsonValue::as_u32)
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or_else(|| FactionRegistryError::InvalidField {
+                    entity_id: String::from(id_str),
+                    field: "tier",
+                })?;
+            if !(1..=3).contains(&tier) {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(id_str),
+                    field: "tier",
+                });
+            }
+            let factions = parse_string_vec(gv.get_field("factions")).ok_or_else(|| {
+                FactionRegistryError::InvalidField {
+                    entity_id: String::from(id_str),
+                    field: "factions",
+                }
+            })?;
+            if factions.is_empty() {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(id_str),
+                    field: "factions",
+                });
+            }
+            let trait_tag = gv
+                .get_field("trait_tag")
+                .and_then(PureIntJsonValue::as_str)
+                .unwrap_or(id_str);
+            self.global_general_powers.insert(
+                String::from(id_str),
+                GlobalGeneralPowerSpec {
+                    id: String::from(id_str),
+                    tier,
+                    power_index: gv
+                        .get_field("power_index")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .unwrap_or(i as u8),
+                    unlock_xp_cost: gv
+                        .get_field("unlock_xp_cost")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .unwrap_or(1),
+                    cooldown_ticks: gv
+                        .get_field("cooldown_ticks")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u16::try_from(v).ok())
+                        .unwrap_or(1_800),
+                    credit_cost: gv
+                        .get_field("credit_cost")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(0),
+                    radius_cm: gv
+                        .get_field("radius_cm")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(1_800),
+                    duration_ticks: gv
+                        .get_field("duration_ticks")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u16::try_from(v).ok())
+                        .unwrap_or(0),
+                    requires_live_visual_or_uav: gv
+                        .get_field("requires_live_visual_or_uav")
+                        .and_then(PureIntJsonValue::as_bool)
+                        .unwrap_or(true),
+                    factions,
+                    trait_tag: String::from(trait_tag),
+                },
+            );
+            i += 1;
+        }
+        Ok(count)
+    }
+
+    pub fn load_full_canonical_bundle(
+        &mut self,
+        atc_src: &str,
+        vid_src: &str,
+        hfs_src: &str,
+        neutral_src: &str,
+        powers_src: &str,
+    ) -> Result<(), FactionRegistryError> {
+        self.load_json_str(atc_src, true)?;
+        self.load_json_str(vid_src, true)?;
+        self.load_json_str(hfs_src, true)?;
+        self.load_neutral_and_sub_entities_str(neutral_src)?;
+        self.load_general_powers_str(powers_src)?;
+        self.validate_full_149_roster()
+    }
+
     fn register_faction(&mut self, fb: FactionBlueprint) -> Result<(), FactionRegistryError> {
         let fid = fb.faction_id.clone();
         for (sid, s) in &fb.structures {
             if self.structures_by_hash.contains_key(&s.prototype_hash_id)
                 || self.units_by_hash.contains_key(&s.prototype_hash_id)
+                || self
+                    .neutral_entities_by_hash
+                    .contains_key(&s.prototype_hash_id)
             {
                 return Err(FactionRegistryError::DuplicateEntityId(sid.clone()));
             }
@@ -480,6 +1033,9 @@ impl FactionRegistry {
         for (uid, u) in &fb.units {
             if self.structures_by_hash.contains_key(&u.prototype_hash_id)
                 || self.units_by_hash.contains_key(&u.prototype_hash_id)
+                || self
+                    .neutral_entities_by_hash
+                    .contains_key(&u.prototype_hash_id)
             {
                 return Err(FactionRegistryError::DuplicateEntityId(uid.clone()));
             }
@@ -636,6 +1192,8 @@ impl FactionRegistry {
                 let traits = parse_string_vec(sv.get_field("traits")).unwrap_or_default();
                 let weapons =
                     parse_weapons_vec(id_str, sv.get_field("weapons"))?.unwrap_or_default();
+                let superweapon_spec =
+                    parse_superweapon_spec(id_str, sv.get_field("superweapon_spec"))?;
 
                 let sb = StructureBlueprint {
                     id: String::from(id_str),
@@ -679,6 +1237,7 @@ impl FactionRegistry {
                     prerequisites,
                     weapons,
                     traits,
+                    superweapon_spec,
                 };
                 structures.insert(String::from(id_str), sb);
                 i += 1;
@@ -720,7 +1279,7 @@ impl FactionRegistry {
             idx += 1;
         }
 
-        // 3. Validate doctrines & general powers & sub-commanders
+        // 3. Validate doctrines, building upgrades, general powers & sub-commanders
         let mut doctrines = Vec::new();
         if let Some(doc_arr) = doc
             .get_field("doctrines")
@@ -737,6 +1296,12 @@ impl FactionRegistry {
                         entity_id: String::from("<doctrine>"),
                         field: "id",
                     })?;
+                let modifiers_bps = parse_bps_map(
+                    did,
+                    "doctrine.modifiers_bps",
+                    dv.get_field("modifiers_bps"),
+                    false,
+                )?;
                 doctrines.push(DoctrineBlueprint {
                     id: String::from(did),
                     cost_credits: dv
@@ -748,8 +1313,87 @@ impl FactionRegistry {
                         .and_then(PureIntJsonValue::as_u32)
                         .and_then(|v| u16::try_from(v).ok())
                         .unwrap_or(600),
+                    modifiers_bps,
                 });
                 d_i += 1;
+            }
+        }
+
+        let mut building_upgrades = Vec::new();
+        if let Some(up_arr) = doc
+            .get_field("building_upgrades")
+            .and_then(PureIntJsonValue::as_array)
+        {
+            let u_len = up_arr.len() as u32;
+            let mut u_i: u32 = 0;
+            while u_i < u_len {
+                let uv = &up_arr[u_i as usize];
+                let uid = uv
+                    .get_field("id")
+                    .and_then(PureIntJsonValue::as_str)
+                    .ok_or(FactionRegistryError::InvalidField {
+                        entity_id: String::from("<building_upgrade>"),
+                        field: "id",
+                    })?;
+                let applicable_structures =
+                    parse_string_vec(uv.get_field("applicable_structures")).unwrap_or_default();
+                let mut s_i: u32 = 0;
+                let s_len = applicable_structures.len() as u32;
+                while s_i < s_len {
+                    let target_sid = &applicable_structures[s_i as usize];
+                    if !structures.contains_key(target_sid) {
+                        return Err(FactionRegistryError::UnknownPrerequisite {
+                            entity_id: String::from(uid),
+                            prerequisite_id: target_sid.clone(),
+                        });
+                    }
+                    s_i += 1;
+                }
+                building_upgrades.push(BuildingUpgradeBlueprint {
+                    id: String::from(uid),
+                    upgrade_index: uv
+                        .get_field("upgrade_index")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .unwrap_or(u_i as u8),
+                    cost_credits: uv
+                        .get_field("cost_credits")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(400),
+                    build_ticks: uv
+                        .get_field("build_ticks")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u16::try_from(v).ok())
+                        .unwrap_or(160),
+                    applicable_structures,
+                    max_hp_bonus_bps: uv
+                        .get_field("max_hp_bonus_bps")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(0),
+                    garrison_dr_bonus_bps: uv
+                        .get_field("garrison_dr_bonus_bps")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(0),
+                    sight_bonus_cm: uv
+                        .get_field("sight_bonus_cm")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(0),
+                    stealth_detect_radius_cm: uv
+                        .get_field("stealth_detect_radius_cm")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(0),
+                    mine_count: uv
+                        .get_field("mine_count")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .unwrap_or(0),
+                    mine_rearm_ticks: uv
+                        .get_field("mine_rearm_ticks")
+                        .and_then(PureIntJsonValue::as_u32)
+                        .and_then(|v| u16::try_from(v).ok())
+                        .unwrap_or(0),
+                });
+                u_i += 1;
             }
         }
 
@@ -842,20 +1486,18 @@ impl FactionRegistry {
                         .unwrap_or(10_000),
                 )?;
 
-                let mut category_modifiers_bps = BTreeMap::new();
-                if let Some(cat_obj) = sv
-                    .get_field("category_modifiers_bps")
-                    .and_then(PureIntJsonValue::as_object)
-                {
-                    for (ckey, cval) in cat_obj {
-                        let raw_bps = cval.as_i32().ok_or(FactionRegistryError::InvalidField {
-                            entity_id: String::from(cid),
-                            field: "category_modifiers_bps",
-                        })?;
-                        check_subcommander_bps(cid, raw_bps)?;
-                        category_modifiers_bps.insert(ckey.clone(), raw_bps);
-                    }
-                }
+                let category_modifiers_bps = parse_bps_map(
+                    cid,
+                    "category_modifiers_bps",
+                    sv.get_field("category_modifiers_bps"),
+                    true,
+                )?;
+                let specialty_modifiers_bps = parse_bps_map(
+                    cid,
+                    "specialty_modifiers_bps",
+                    sv.get_field("specialty_modifiers_bps"),
+                    true,
+                )?;
                 let disabled_units: BTreeSet<String> =
                     parse_string_vec(sv.get_field("disabled_units"))
                         .unwrap_or_default()
@@ -870,6 +1512,7 @@ impl FactionRegistry {
                     speed_bps,
                     build_time_bps,
                     category_modifiers_bps,
+                    specialty_modifiers_bps,
                     disabled_units,
                 });
                 sc_i += 1;
@@ -936,6 +1579,7 @@ impl FactionRegistry {
             units,
             sub_commanders,
             doctrines,
+            building_upgrades,
             general_powers,
         };
 
@@ -1207,6 +1851,12 @@ impl FactionRegistry {
             .get_field("is_commando")
             .and_then(PureIntJsonValue::as_bool)
             .unwrap_or_else(|| parent_opt.as_ref().is_some_and(|p| p.is_commando));
+        let active_ability =
+            if let Some(parsed) = parse_active_ability(unit_id, uv.get_field("active_ability"))? {
+                Some(parsed)
+            } else {
+                parent_opt.as_ref().and_then(|p| p.active_ability.clone())
+            };
 
         let bp = UnitBlueprint {
             id: String::from(unit_id),
@@ -1235,6 +1885,7 @@ impl FactionRegistry {
             prerequisites,
             weapons,
             traits,
+            active_ability,
         };
 
         visiting.remove(unit_id);
@@ -1263,6 +1914,104 @@ impl FactionRegistry {
             return Err(FactionRegistryError::InvalidFullRosterCounts {
                 structures: total_structures,
                 units: total_units,
+            });
+        }
+        Ok(())
+    }
+
+    /// Validates the complete `149/149` canonical roster (`48` structures + `87` units + `14` neutral/sub-entities),
+    /// `9` doctrines, `9` sub-commanders, `3` commandos with active abilities, `3` superweapons, and `8` global general powers.
+    pub fn validate_full_149_roster(&self) -> Result<(), FactionRegistryError> {
+        let mut total_structures: u32 = 0;
+        let mut total_units: u32 = 0;
+        for fid in ["atc", "vid", "hfs"] {
+            let fb = self
+                .factions
+                .get(fid)
+                .ok_or(FactionRegistryError::MissingFactionId)?;
+            if (fb.structures.len() as u32) != 16 || (fb.units.len() as u32) != 29 {
+                return Err(FactionRegistryError::InvalidFullRosterCounts {
+                    structures: fb.structures.len() as u32,
+                    units: fb.units.len() as u32,
+                });
+            }
+            if (fb.doctrines.len() as u32) != 3 {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(fid),
+                    field: "doctrines",
+                });
+            }
+            if (fb.sub_commanders.len() as u32) != 3 {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(fid),
+                    field: "sub_commanders",
+                });
+            }
+            if (fb.building_upgrades.len() as u32) != 3 {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(fid),
+                    field: "building_upgrades",
+                });
+            }
+            let mut sw_count: u32 = 0;
+            for s in fb.structures.values() {
+                if !s.armor_class.is_structure_armor() {
+                    return Err(FactionRegistryError::InvalidStructureArmorClass {
+                        structure_id: s.id.clone(),
+                    });
+                }
+                if s.is_superweapon {
+                    if s.superweapon_spec.is_none() {
+                        return Err(FactionRegistryError::InvalidField {
+                            entity_id: s.id.clone(),
+                            field: "superweapon_spec",
+                        });
+                    }
+                    sw_count += 1;
+                }
+                total_structures += 1;
+            }
+            if sw_count != 1 {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(fid),
+                    field: "is_superweapon",
+                });
+            }
+            let mut cmdo_count: u32 = 0;
+            for u in fb.units.values() {
+                if u.is_commando {
+                    if u.active_ability.is_none() || (u.weapons.len() as u32) != 2 {
+                        return Err(FactionRegistryError::InvalidField {
+                            entity_id: u.id.clone(),
+                            field: "active_ability",
+                        });
+                    }
+                    cmdo_count += 1;
+                }
+                total_units += 1;
+            }
+            if cmdo_count != 1 {
+                return Err(FactionRegistryError::InvalidField {
+                    entity_id: String::from(fid),
+                    field: "is_commando",
+                });
+            }
+        }
+        let neutral_count = self.neutral_entities.len() as u32;
+        if total_structures != CANONICAL_FULL_ROSTER_STRUCTURE_COUNT
+            || total_units != CANONICAL_FULL_ROSTER_UNIT_COUNT
+            || neutral_count != CANONICAL_FULL_ROSTER_NEUTRAL_SUB_COUNT
+        {
+            return Err(FactionRegistryError::InvalidFull149RosterCounts {
+                structures: total_structures,
+                units: total_units,
+                neutral_sub: neutral_count,
+            });
+        }
+        if (self.global_general_powers.len() as u32) != CANONICAL_GENERAL_POWER_COUNT {
+            return Err(FactionRegistryError::InvalidField {
+                entity_id: String::from("<general_powers>"),
+                field: "general_powers",
             });
         }
         Ok(())
@@ -1399,5 +2148,58 @@ impl FactionBlueprint {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::ai_commander_4layer::{AiDifficulty, AiPlayerConfig};
+    use crate::data::balance_matrix::BalanceMatrix;
+    use crate::data::socket_tables::SocketTables;
+    use crate::world::sim_world::SimWorld;
+
+    #[test]
+    fn full_149_canonical_bundle_loads_and_registers_into_sim_world() {
+        let atc = include_str!("../../../../data/factions/atc.json");
+        let vid = include_str!("../../../../data/factions/vid.json");
+        let hfs = include_str!("../../../../data/factions/hfs.json");
+        let neutral = include_str!("../../../../data/neutral_and_sub_entities.json");
+        let powers = include_str!("../../../../data/general_powers.json");
+        let sockets_raw = include_str!("../../../../data/sockets_m02_tables.json");
+        let balance_raw = include_str!("../../../../data/balance_matrix.json");
+
+        let mut reg = FactionRegistry::new();
+        reg.load_full_canonical_bundle(atc, vid, hfs, neutral, powers)
+            .expect("full 149-entity bundle loads cleanly");
+
+        let sockets = SocketTables::from_json_str(sockets_raw).expect("valid sockets");
+        let balance = BalanceMatrix::from_json_str(balance_raw).expect("valid balance matrix");
+        let mut world = SimWorld::new(64, 64, 12345, true, balance, sockets);
+        world
+            .register_faction_registry(&reg)
+            .expect("all 135 faction traits and specs register cleanly");
+
+        // Verify all 3 factions & all 9 Sub-Commanders configure into AiCommander4Layer
+        for fid in ["atc", "vid", "hfs"] {
+            let fb = &reg.factions[fid];
+            assert_eq!(fb.structures.len() as u32, 16);
+            assert_eq!(fb.units.len() as u32, 29);
+            assert_eq!(fb.sub_commanders.len() as u32, 3);
+            let sc_len = fb.sub_commanders.len() as u32;
+            let mut si: u32 = 0;
+            while si < sc_len {
+                let sc_hash = prototype_hash_id_from_str(&fb.sub_commanders[si as usize].id);
+                let cfg = AiPlayerConfig {
+                    difficulty: AiDifficulty::Adaptive,
+                    sub_commander_hash: sc_hash,
+                    ..AiPlayerConfig::default()
+                };
+                assert!(world.configure_ai_player_from_registry(0, &reg, Some(fid), cfg));
+                si += 1;
+            }
+        }
+        assert_eq!(reg.neutral_entities.len() as u32, 14);
+        assert_eq!(reg.global_general_powers.len() as u32, 8);
     }
 }

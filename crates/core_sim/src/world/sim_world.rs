@@ -15,8 +15,10 @@ use crate::combat::sensor_grid_4hz::{
 };
 use crate::data::balance_matrix::{ArmorClass, BPS_SCALE, BalanceMatrix, WeaponDamageType};
 use crate::data::faction_registry::{
-    AltitudeBand, FactionRegistry, ProductionCategory, WeaponBlueprint,
+    AltitudeBand, FactionRegistry, FactionRegistryError, ProductionCategory, WeaponBlueprint,
+    prototype_hash_id_from_str,
 };
+use crate::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use crate::data::socket_tables::{OffsetCm3, SocketProfileKind, SocketTables};
 use crate::math::lut_trig::atan2_cm;
 use crate::math::xoshiro256ss::Xoshiro256StarStar;
@@ -48,8 +50,8 @@ use crate::serialization::visibility_command_gate::{
     step_visibility_target_locks,
 };
 use crate::traits::trait_registry::{
-    SalvageCrateRecord, TraitBits, TraitRegistry, TraitValidationError,
-    apply_production_veterancy_boost_if_active,
+    LoiterWarheadRecord, SalvageCrateRecord, TraitBits, TraitRegistry, TraitStepOutputs,
+    TraitValidationError, apply_production_veterancy_boost_if_active,
 };
 use crate::world::economy_production::{
     EconomyProductionSystem, MAX_PLAYERS, MatchEndReason, PowerGridTier, StructureRuntimeSpec,
@@ -382,7 +384,213 @@ impl SimWorld {
                     .register_hq_harvester_pair(faction_hq_hash, faction_harv_hash);
             }
         }
+        self.register_default_sub_entity_fallbacks(&mut next_archetype);
         Ok(())
+    }
+
+    fn register_default_sub_entity_fallbacks(&mut self, next_archetype: &mut u16) {
+        let micro_hash = prototype_hash_id_from_str("sub_pegasus_micro_drone");
+        if self.economy.find_unit_spec(micro_hash).is_none() {
+            let mut mw = [NativeWeaponSlot::default(); 2];
+            mw[0] = NativeWeaponSlot {
+                active: true,
+                damage_type: WeaponDamageType::AtKineticAp,
+                base_damage_hp: 20,
+                base_cooldown_ticks: 15,
+                cooldown_remaining_ticks: 0,
+                range_cm: 1_500,
+                splash_radius_cm: 0,
+                projectile_speed_cm_per_sec: 4_800,
+                intercept_hp_max: 0,
+                emp_pulse_disable_ticks: 0,
+                emp_slow_bps: 0,
+                emp_slow_ticks: 0,
+                flags: WeaponSlotFlags::CAN_TARGET_GROUND | WeaponSlotFlags::CAN_TARGET_LOW_ALT,
+                muzzle_local_cm: OffsetCm3::new(0, 40, 0),
+            };
+            self.economy.register_unit_spec(UnitRuntimeSpec {
+                prototype_hash_id: micro_hash,
+                archetype_id: *next_archetype,
+                domain: NavDomain::Air,
+                altitude_band: AltitudeBand::LowAlt,
+                production_category: ProductionCategory::Air,
+                armor_class: ArmorClass::LightVehicleDrone,
+                max_hp: 95,
+                max_shield: 0,
+                cost_credits: 0,
+                build_ticks: 1,
+                speed_cm_per_sec: 1_200,
+                sight_radius_cm: 2_400,
+                stealth_detect_radius_cm: 0,
+                squad_max: 1,
+                rvo_mass: 1,
+                clearance_tier: 1,
+                is_mcr: false,
+                is_harvester: false,
+                is_engineer: false,
+                is_commando: false,
+                producer_hashes: [0; 2],
+                fireport_capacity: 0,
+                native_weapon_count: 1,
+                native_weapons: mw,
+            });
+            *next_archetype = next_archetype.saturating_add(1);
+        }
+
+        let decoy_hash = prototype_hash_id_from_str("sub_eclipse_holo_decoy");
+        if self.economy.find_unit_spec(decoy_hash).is_none() {
+            self.economy.register_unit_spec(UnitRuntimeSpec {
+                prototype_hash_id: decoy_hash,
+                archetype_id: *next_archetype,
+                domain: NavDomain::Ground,
+                altitude_band: AltitudeBand::Surface,
+                production_category: ProductionCategory::Vehicles,
+                armor_class: ArmorClass::HeavyArmor,
+                max_hp: 150,
+                max_shield: 0,
+                cost_credits: 0,
+                build_ticks: 1,
+                speed_cm_per_sec: 900,
+                sight_radius_cm: 1_500,
+                stealth_detect_radius_cm: 0,
+                squad_max: 1,
+                rvo_mass: 2,
+                clearance_tier: 1,
+                is_mcr: false,
+                is_harvester: false,
+                is_engineer: false,
+                is_commando: false,
+                producer_hashes: [0; 2],
+                fireport_capacity: 0,
+                native_weapon_count: 0,
+                native_weapons: [NativeWeaponSlot::default(); 2],
+            });
+            *next_archetype = next_archetype.saturating_add(1);
+        }
+
+        let loiter_hash = prototype_hash_id_from_str("sub_eclipse_loiter_warhead");
+        if self.economy.find_unit_spec(loiter_hash).is_none() {
+            self.economy.register_unit_spec(UnitRuntimeSpec {
+                prototype_hash_id: loiter_hash,
+                archetype_id: *next_archetype,
+                domain: NavDomain::Air,
+                altitude_band: AltitudeBand::LowAlt,
+                production_category: ProductionCategory::Air,
+                armor_class: ArmorClass::AircraftLightAir,
+                max_hp: 40,
+                max_shield: 0,
+                cost_credits: 0,
+                build_ticks: 1,
+                speed_cm_per_sec: 900,
+                sight_radius_cm: 1_200,
+                stealth_detect_radius_cm: 0,
+                squad_max: 1,
+                rvo_mass: 1,
+                clearance_tier: 1,
+                is_mcr: false,
+                is_harvester: false,
+                is_engineer: false,
+                is_commando: false,
+                producer_hashes: [0; 2],
+                fireport_capacity: 0,
+                native_weapon_count: 0,
+                native_weapons: [NativeWeaponSlot::default(); 2],
+            });
+            *next_archetype = next_archetype.saturating_add(1);
+        }
+    }
+
+    /// Registers `data/neutral_and_sub_entities.json` sub-entities (`sub_*`) and neutral props
+    /// into runtime `economy` & `traits` catalogs without modifying `FactionRegistry` (`0` FP).
+    pub fn register_neutral_and_sub_entities_json(
+        &mut self,
+        src: &str,
+    ) -> Result<u32, FactionRegistryError> {
+        let doc = parse_pure_int_json(src).map_err(FactionRegistryError::JsonParse)?;
+        let mut registered: u32 = 0;
+        let mut next_arch: u16 = 4_000;
+        for key in ["sub_entities", "neutral_entities", "entities"] {
+            if let Some(arr) = doc.get_field(key).and_then(PureIntJsonValue::as_array) {
+                for item in arr {
+                    let Some(id_str) = item.get_field("id").and_then(PureIntJsonValue::as_str)
+                    else {
+                        continue;
+                    };
+                    let domain = item
+                        .get_field("domain")
+                        .and_then(PureIntJsonValue::as_str)
+                        .and_then(|s| match s {
+                            "Ground" => Some(NavDomain::Ground),
+                            "Naval" => Some(NavDomain::Naval),
+                            "Amphibious" => Some(NavDomain::Amphibious),
+                            "Air" => Some(NavDomain::Air),
+                            _ => None,
+                        })
+                        .unwrap_or(NavDomain::Ground);
+                    let alt = item
+                        .get_field("altitude_band")
+                        .and_then(PureIntJsonValue::as_str)
+                        .and_then(AltitudeBand::from_canonical_str)
+                        .unwrap_or(if domain == NavDomain::Air {
+                            AltitudeBand::LowAlt
+                        } else {
+                            AltitudeBand::Surface
+                        });
+                    let armor = item
+                        .get_field("armor_class")
+                        .and_then(PureIntJsonValue::as_str)
+                        .and_then(ArmorClass::from_canonical_str)
+                        .unwrap_or(ArmorClass::LightVehicleDrone);
+                    let max_hp = item
+                        .get_field("max_hp")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(100)
+                        .max(1);
+                    let speed = item
+                        .get_field("speed_cm_per_sec")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(600);
+                    let sight = item
+                        .get_field("sight_radius_cm")
+                        .and_then(PureIntJsonValue::as_i32)
+                        .unwrap_or(1_500);
+                    let proto_hash = prototype_hash_id_from_str(id_str);
+                    self.economy.register_unit_spec(UnitRuntimeSpec {
+                        prototype_hash_id: proto_hash,
+                        archetype_id: next_arch,
+                        domain,
+                        altitude_band: alt,
+                        production_category: if domain == NavDomain::Air {
+                            ProductionCategory::Air
+                        } else {
+                            ProductionCategory::Vehicles
+                        },
+                        armor_class: armor,
+                        max_hp,
+                        max_shield: 0,
+                        cost_credits: 0,
+                        build_ticks: 1,
+                        speed_cm_per_sec: speed.max(0),
+                        sight_radius_cm: sight.max(600),
+                        stealth_detect_radius_cm: 0,
+                        squad_max: 1,
+                        rvo_mass: 1,
+                        clearance_tier: 1,
+                        is_mcr: false,
+                        is_harvester: false,
+                        is_engineer: false,
+                        is_commando: false,
+                        producer_hashes: [0; 2],
+                        fireport_capacity: 0,
+                        native_weapon_count: 0,
+                        native_weapons: [NativeWeaponSlot::default(); 2],
+                    });
+                    next_arch = next_arch.saturating_add(1);
+                    registered += 1;
+                }
+            }
+        }
+        Ok(registered)
     }
 
     fn build_native_weapons(
@@ -661,11 +869,95 @@ impl SimWorld {
         }
     }
 
+    fn researched_doctrine_array(&self) -> [u32; 8] {
+        let mut docs = [0_u32; 8];
+        let mut p: u32 = 0;
+        while p < MAX_PLAYERS {
+            docs[p as usize] = self.economy.players[p as usize].researched_doctrine_id;
+            p += 1;
+        }
+        docs
+    }
+
+    fn apply_doctrine_bonuses_to_entity(
+        ent: &mut EntityState,
+        researched_doctrine_id: u32,
+        base_sight_radius_cm: i32,
+        trait_mask: u64,
+    ) {
+        if researched_doctrine_id == prototype_hash_id_from_str("Ghost_Frequency") {
+            ent.has_ghost_frequency_doctrine = true;
+        }
+        let is_uav_or_drone = ent.domain == NavDomain::Air
+            && (ent.armor_class == ArmorClass::LightVehicleDrone
+                || (ent.altitude_band == AltitudeBand::LowAlt && ent.hp_max_base <= 250)
+                || (trait_mask & TraitBits::SELF_DETONATE) != 0);
+        if researched_doctrine_id == prototype_hash_id_from_str("Drone_Mesh_Link")
+            && is_uav_or_drone
+            && ent.sight_radius_cm <= base_sight_radius_cm
+        {
+            ent.sight_radius_cm = base_sight_radius_cm.saturating_add(600);
+            let hp_bump = (ent.hp_max_base / 5).max(15);
+            ent.hp_max_effective = ent.hp_max_effective.saturating_add(hp_bump);
+            ent.hp_current = (ent.hp_current + hp_bump).min(ent.hp_max_effective);
+            ent.recompute_squad_alive();
+        }
+    }
+
+    fn sync_researched_doctrines_to_entities(&mut self) {
+        let docs = self.researched_doctrine_array();
+        let ids_len = self.entities.len();
+        let mut i: u32 = 0;
+        while i < ids_len {
+            let eid = self.entities.ids_slice()[i as usize];
+            let Some(ent_snap) = self.entities.get(eid).copied() else {
+                i += 1;
+                continue;
+            };
+            if ent_snap.hp_current > 0
+                && ent_snap.kind == EntityKind::Unit
+                && (ent_snap.owner_slot as u32) < MAX_PLAYERS
+            {
+                let doc_id = docs[ent_snap.owner_slot as usize];
+                if doc_id != 0 {
+                    let base_sight = self
+                        .economy
+                        .find_unit_spec(ent_snap.prototype_hash_id)
+                        .map_or(ent_snap.sight_radius_cm, |u| u.sight_radius_cm);
+                    let mask = self.traits.trait_mask_for(ent_snap.prototype_hash_id);
+                    if let Some(ent_mut) = self.entities.get_mut(eid) {
+                        Self::apply_doctrine_bonuses_to_entity(ent_mut, doc_id, base_sight, mask);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
     fn sync_spawned_entities_range(&mut self, start_id: u32, end_id_exclusive: u32) {
         let mut eid = start_id;
         while eid < end_id_exclusive {
+            let doc_and_base = self.entities.get(eid).map(|e| {
+                let doc = if (e.owner_slot as u32) < MAX_PLAYERS {
+                    self.economy.players[e.owner_slot as usize].researched_doctrine_id
+                } else {
+                    0
+                };
+                let base_sight = self
+                    .economy
+                    .find_unit_spec(e.prototype_hash_id)
+                    .map_or(e.sight_radius_cm, |u| u.sight_radius_cm);
+                let mask = self.traits.trait_mask_for(e.prototype_hash_id);
+                (doc, base_sight, mask)
+            });
             if let Some(ent_mut) = self.entities.get_mut(eid) {
                 self.traits.apply_spawn_traits(ent_mut);
+                if let Some((doc, base_sight, mask)) = doc_and_base
+                    && ent_mut.kind == EntityKind::Unit
+                    && doc != 0
+                {
+                    Self::apply_doctrine_bonuses_to_entity(ent_mut, doc, base_sight, mask);
+                }
                 if ent_mut.kind == EntityKind::Unit && (ent_mut.owner_slot as u32) < MAX_PLAYERS {
                     let boost = self.traits.production_vet_boost_ticks[ent_mut.owner_slot as usize];
                     apply_production_veterancy_boost_if_active(ent_mut, boost);
@@ -1248,6 +1540,35 @@ impl SimWorld {
                     return;
                 }
                 let ab_slot = (hdr.flags & 0x01) as u8;
+                let actor_spec = self.traits.find_spec(a_snap.prototype_hash_id);
+                if a_snap.hp_current > 0
+                    && a_snap.emp_disabled_ticks == 0
+                    && a_snap.ability_cooldown_ticks[ab_slot as usize] == 0
+                    && let Some(spec) = actor_spec
+                    && (spec.trait_mask & TraitBits::HOLO_DECOY) != 0
+                {
+                    let decoy_proto = prototype_hash_id_from_str("sub_eclipse_holo_decoy");
+                    let count = spec.holo_decoy_count.clamp(1, 2);
+                    let ttl = spec.holo_decoy_ttl_ticks.max(200);
+                    let mut di: u8 = 0;
+                    while di < count {
+                        let ox = if di == 0 { -180 } else { 180 };
+                        if let Some(did) = self.spawn_unit(
+                            a_snap.owner_slot,
+                            decoy_proto,
+                            a_snap.pos_x_cm + ox,
+                            a_snap.pos_y_cm + 90,
+                            INVALID_ENTITY_ID,
+                        ) {
+                            self.traits.register_holo_decoy(did, ttl);
+                        }
+                        di += 1;
+                    }
+                    if let Some(a_mut) = self.entities.get_mut(actor_id) {
+                        a_mut.ability_cooldown_ticks[ab_slot as usize] = 240;
+                    }
+                    return;
+                }
                 let ok = self.traits.execute_unit_ability(
                     actor_id,
                     ab_slot,
@@ -1446,7 +1767,13 @@ impl SimWorld {
                         s_i += 1;
                     }
                 }
-                self.power_cooldown_ticks[slot as usize][power_idx as usize] = 3_600;
+                let mut cd: u16 = 3_600;
+                if self.economy.players[slot as usize].researched_doctrine_id
+                    == prototype_hash_id_from_str("Rapid_Airlift")
+                {
+                    cd = ((cd as u32) * 8_000 / 10_000) as u16;
+                }
+                self.power_cooldown_ticks[slot as usize][power_idx as usize] = cd;
             }
         }
         self.push_vfx(SimVfxEvent {
@@ -1596,6 +1923,7 @@ impl SimWorld {
             power_tiers[p as usize] = self.economy.players[p as usize].power_tier;
             p += 1;
         }
+        let docs = self.researched_doctrine_array();
 
         let mut report = BallisticsTickReport::default();
         let ent_count = self.entities.len();
@@ -1638,7 +1966,7 @@ impl SimWorld {
                 }
 
                 if shooter.attack_ground_active {
-                    let fired = self.ballistics.fire_weapon(
+                    let fired = self.ballistics.fire_weapon_with_context(
                         FireWeaponParams {
                             shooter_id,
                             weapon_slot_index: w_i as u8,
@@ -1653,6 +1981,8 @@ impl SimWorld {
                         &self.terrain,
                         &self.sensors,
                         &self.balance,
+                        Some(&mut self.traits),
+                        Some(&docs),
                         &mut self.entities,
                         &mut report,
                     );
@@ -1673,12 +2003,13 @@ impl SimWorld {
                         && (shooter.kind == EntityKind::Structure
                             || ((self.tick.wrapping_add(shooter_id)) & 3) == 0)
                     {
-                        BallisticsArena384::select_autonomous_target(
+                        BallisticsArena384::select_autonomous_target_with_doctrines(
                             &shooter,
                             &w,
                             &self.terrain,
                             &self.sensors,
                             &self.balance,
+                            Some(&docs),
                             &self.entities,
                         )
                     } else {
@@ -1689,7 +2020,7 @@ impl SimWorld {
                         && let Some(t_snap) = self.entities.get(tid).copied()
                         && t_snap.hp_current > 0
                     {
-                        let fired = self.ballistics.fire_weapon(
+                        let fired = self.ballistics.fire_weapon_with_context(
                             FireWeaponParams {
                                 shooter_id,
                                 weapon_slot_index: w_i as u8,
@@ -1704,6 +2035,8 @@ impl SimWorld {
                             &self.terrain,
                             &self.sensors,
                             &self.balance,
+                            Some(&mut self.traits),
+                            Some(&docs),
                             &mut self.entities,
                             &mut report,
                         );
@@ -1730,10 +2063,12 @@ impl SimWorld {
             idx += 1;
         }
 
-        let step_rep = self.ballistics.step_tick(
+        let step_rep = self.ballistics.step_tick_with_context(
             &power_tiers,
             &self.terrain,
             &self.balance,
+            Some(&mut self.traits),
+            Some(&docs),
             &mut self.entities,
         );
         if report.opposing_team_combat_damage_dealt || step_rep.opposing_team_combat_damage_dealt {
@@ -1832,9 +2167,26 @@ impl SimWorld {
                         p_i += 1;
                     }
                 }
-                if (self.traits.trait_mask_for(dead_snap.prototype_hash_id)
-                    & TraitBits::SALVAGE_DROP)
-                    != 0
+                let is_temp_sub = dead_snap.prototype_hash_id
+                    == prototype_hash_id_from_str("sub_eclipse_holo_decoy")
+                    || dead_snap.prototype_hash_id
+                        == prototype_hash_id_from_str("sub_eclipse_loiter_warhead")
+                    || dead_snap.prototype_hash_id
+                        == prototype_hash_id_from_str("sub_pegasus_micro_drone");
+                let is_ground_combat_vehicle = !is_temp_sub
+                    && dead_snap.kind == EntityKind::Unit
+                    && dead_snap.domain != NavDomain::Air
+                    && matches!(
+                        dead_snap.armor_class,
+                        ArmorClass::LightVehicleDrone
+                            | ArmorClass::HeavyArmor
+                            | ArmorClass::NavalHull
+                    );
+                if !is_temp_sub
+                    && (is_ground_combat_vehicle
+                        || (self.traits.trait_mask_for(dead_snap.prototype_hash_id)
+                            & TraitBits::SALVAGE_DROP)
+                            != 0)
                 {
                     let mut sc: u32 = 0;
                     while sc < 32 {
@@ -2044,6 +2396,7 @@ impl SimulationWorld for SimWorld {
             &self.sockets,
         );
         self.sync_spawned_entities_range(prev_next_id, self.economy.next_entity_id);
+        self.sync_researched_doctrines_to_entities();
         self.reconcile_completed_airfields();
 
         // 3. Step RVO Non-Holonomic Locomotion & CloakRule intrinsic stealth.
@@ -2053,23 +2406,85 @@ impl SimulationWorld for SimWorld {
         self.airfields
             .step_tick(&self.sockets.airfield, &mut self.entities);
 
-        // 5. Step TraitRegistry (`HazmatZone`, `SuperweaponStrikes`, `SubterraneanBurrow` `Bit5`, `ReconSweep`).
-        let mut emerged_ids = [INVALID_ENTITY_ID; 16];
-        let emerged_cnt = self.traits.step_tick(
+        // 5. Step TraitRegistry (`HazmatZone`, `SuperweaponStrikes`, `SubterraneanBurrow` `Bit5`,
+        //    `DroneBaySpawner`, `HoloDecoy`, `SpawnLoiterers`, `StaggeredSalvo`, `SalvageCrate`).
+        let mut trait_out = TraitStepOutputs::default();
+        self.traits.step_tick_with_outputs(
             self.tick,
             &self.terrain,
             &self.balance,
             &mut self.economy,
             &mut self.entities,
-            &mut emerged_ids,
+            &mut trait_out,
         );
         let mut em_i: u32 = 0;
-        while em_i < emerged_cnt {
-            if let Some(e_snap) = self.entities.get(emerged_ids[em_i as usize]).copied() {
+        while em_i < trait_out.emerged_count {
+            if let Some(e_snap) = self
+                .entities
+                .get(trait_out.emerged_entities[em_i as usize])
+                .copied()
+            {
                 let ag = Self::make_rvo_agent_for_entity(&e_snap);
                 let _ = self.rvo.spawn_or_replace(ag, &self.terrain);
             }
             em_i += 1;
+        }
+        let mut ss_i: u32 = 0;
+        while ss_i < trait_out.salvo_shot_count {
+            let shot = trait_out.salvo_shots[ss_i as usize];
+            let _ = self.ballistics.spawn_superweapon_warhead(shot);
+            ss_i += 1;
+        }
+        if trait_out.loiter_spawn_count > 0 {
+            let loiter_proto = prototype_hash_id_from_str("sub_eclipse_loiter_warhead");
+            let mut lw_i: u32 = 0;
+            while lw_i < trait_out.loiter_spawn_count {
+                let sp = trait_out.loiter_spawns[lw_i as usize];
+                if let Some(eid) = self.spawn_unit(
+                    sp.owner_slot,
+                    loiter_proto,
+                    sp.spawn_x_cm,
+                    sp.spawn_y_cm,
+                    INVALID_ENTITY_ID,
+                ) {
+                    let team_id = if (sp.owner_slot as u32) < MAX_PLAYERS {
+                        self.economy.players[sp.owner_slot as usize].team_id
+                    } else {
+                        0
+                    };
+                    self.traits.register_loiter_warhead(LoiterWarheadRecord {
+                        active: true,
+                        strike_uid: sp.strike_uid,
+                        entity_id: eid,
+                        owner_slot: sp.owner_slot,
+                        team_id,
+                        target_x_cm: sp.target_x_cm,
+                        target_y_cm: sp.target_y_cm,
+                        fuse_ticks: 40,
+                        damage_hp: sp.damage_hp,
+                        emp_ticks: sp.emp_ticks,
+                    });
+                }
+                lw_i += 1;
+            }
+        }
+        if trait_out.drone_spawn_count > 0 {
+            let drone_proto = prototype_hash_id_from_str("sub_pegasus_micro_drone");
+            let mut dr_i: u32 = 0;
+            while dr_i < trait_out.drone_spawn_count {
+                let sp = trait_out.drone_spawns[dr_i as usize];
+                if let Some(did) = self.spawn_unit(
+                    sp.owner_slot,
+                    drone_proto,
+                    sp.spawn_x_cm,
+                    sp.spawn_y_cm,
+                    INVALID_ENTITY_ID,
+                ) {
+                    self.traits
+                        .set_drone_bay_child(sp.bay_slot, sp.drone_slot, did);
+                }
+                dr_i += 1;
+            }
         }
 
         // 6. Step Hydro-Dam flood BFS (`u16` wave steps).
@@ -2252,7 +2667,7 @@ impl SimulationWorld for SimWorld {
                         (e.status_flags & EntityStatusFlags::OVERCHARGE_ACTIVE) != 0,
                         ammo_tier,
                         e.recoil_ticks > 0,
-                        e.shield_current > 0,
+                        e.shield_current > 0 || self.traits.salvage_tier_for(e.entity_id) > 0,
                     );
 
                     out.entities[ent_out_len as usize] = RenderEntityPacked {
@@ -2332,12 +2747,16 @@ impl SimulationWorld for SimWorld {
                 }
             }
 
-            // Emit `radar_blips` (`Visual-only` under LowPower/Blackout, full Radar+Superweapon when Normal)
+            // Emit `radar_blips` (`Visual-only` under LowPower/Blackout, full Radar+Superweapon+TbmDrill+RadarSpoof when Normal)
+            let is_enemy_tbm_drill = !is_own_or_ally
+                && e.is_scaffold
+                && (self.traits.trait_mask_for(e.prototype_hash_id) & TraitBits::TUNNEL_NETWORK)
+                    != 0;
             let show_on_minimap =
                 if is_own_or_ally || (e.is_superweapon && e.is_completed_structure()) {
                     true
                 } else if viewer_power.radar_and_domes_online() {
-                    is_visible_live
+                    is_visible_live || is_enemy_tbm_drill
                 } else {
                     self.sensors.is_entity_visually_seen(v_slot, e.entity_id)
                 };
@@ -2355,7 +2774,9 @@ impl SimulationWorld for SimWorld {
                 } else {
                     RadarBlipRelation::Enemy
                 };
-                let btype = if e.is_superweapon {
+                let btype = if is_enemy_tbm_drill {
+                    RadarBlipType::TbmDrill
+                } else if e.is_superweapon {
                     RadarBlipType::Superweapon
                 } else if e.kind == EntityKind::Structure {
                     RadarBlipType::Structure
@@ -2380,6 +2801,34 @@ impl SimulationWorld for SimWorld {
                 out.radar_blips[blip_out_len as usize] =
                     pack_radar_blip_u32(tc.x, tc.y, e.owner_slot, btype, relation, stealth_det);
                 blip_out_len += 1;
+            }
+
+            if !is_own_or_ally
+                && viewer_power.radar_and_domes_online()
+                && e.emp_disabled_ticks == 0
+                && (self.traits.trait_mask_for(e.prototype_hash_id) & TraitBits::RADAR_SPOOF) != 0
+            {
+                let tc = self
+                    .terrain
+                    .world_cm_to_clamped_tile(e.pos_x_cm, e.pos_y_cm);
+                let offsets: [(i32, i32); 3] = [(4, -3), (-5, 4), (6, 5)];
+                let max_x = self.terrain.width().saturating_sub(1) as i32;
+                let max_y = self.terrain.height().saturating_sub(1) as i32;
+                let mut sp_i: u32 = 0;
+                while sp_i < 3 && blip_out_len < blip_cap {
+                    let sx = ((tc.x as i32) + offsets[sp_i as usize].0).clamp(0, max_x) as u16;
+                    let sy = ((tc.y as i32) + offsets[sp_i as usize].1).clamp(0, max_y) as u16;
+                    out.radar_blips[blip_out_len as usize] = pack_radar_blip_u32(
+                        sx,
+                        sy,
+                        e.owner_slot,
+                        RadarBlipType::RadarSpoof,
+                        RadarBlipRelation::Enemy,
+                        false,
+                    );
+                    blip_out_len += 1;
+                    sp_i += 1;
+                }
             }
 
             i += 1;

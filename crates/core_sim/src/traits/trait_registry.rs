@@ -11,7 +11,8 @@ use crate::world::economy_production::{
     EconomyProductionSystem, INFILTRATOR_BLACKOUT_TICKS, MAX_PLAYERS,
 };
 use crate::world::entity::{
-    CloakMode, EntityState, EntityStatusFlags, NEUTRAL_OWNER_SLOT, VeterancyRank, WeaponSlotFlags,
+    BuildingUpgradeFlags, CloakMode, EntityKind, EntityState, EntityStatusFlags,
+    NEUTRAL_OWNER_SLOT, VeterancyRank, WeaponSlotFlags,
 };
 use crate::world::sparse_set::{INVALID_ENTITY_ID, SparseSet};
 
@@ -21,7 +22,15 @@ pub const MAX_SUPERWEAPON_STRIKES: u32 = 8;
 pub const MAX_BURROW_OPS: u32 = 32;
 pub const MAX_RECON_SWEEPS: u32 = 16;
 pub const MAX_SALVAGE_CRATES: u32 = 32;
+pub const MAX_DRONE_BAYS: u32 = 32;
+pub const MAX_HOLO_DECOYS: u32 = 32;
+pub const MAX_LOITER_WARHEADS: u32 = 32;
+pub const MAX_IRON_BASTION_STIMS: u32 = 16;
+pub const MAX_PHASE_CLOAK_BUFFS: u32 = 16;
+pub const MAX_SALVAGE_TIER_RECORDS: u32 = 128;
 pub const BURROW_TELEGRAPH_TICKS: u16 = 80; // 4.0s subterranean telegraph (`SPEC.md` §5)
+pub const BURROW_MAX_RANGE_CM: i32 = 5_400; // 18 tiles max subterranean burrow (`SPEC.md` §5)
+pub const SWARM_MAX_INTERCEPT_COUNT: u8 = 5; // max 5/12 = 41.7% <= 45% (`SPEC.md` §5)
 pub const STAGGERED_SALVO_REINFORCED_BURN_CAP_HP: i32 = 300;
 
 /// Canonical `u64` bitflags covering all `40` composable SAGE traits (`SPEC.md` §5 / `M02c`),
@@ -74,6 +83,7 @@ impl TraitBits {
     pub const IRON_BASTION_STIM: u64 = 1_u64 << 35;
     pub const PHASE_CLOAK_SABOTAGE: u64 = 1_u64 << 36;
     pub const CYBER_OVERRIDE: u64 = 1_u64 << 37;
+    pub const EMP_SHOCKWAVE: u64 = 1_u64 << 38;
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -98,6 +108,17 @@ pub struct PrototypeTraitSpec {
     pub emp_pulse_ticks: u16,
     pub fireport_capacity: u8,
     pub ability_count: u8,
+    pub beam_cascade_hops: u8,
+    pub beam_cascade_bps: i32,
+    pub chain_jump_hops: u8,
+    pub chain_jump_bps: i32,
+    pub hazmat_duration_ticks: u16,
+    pub drone_bay_count: u8,
+    pub drone_bay_cooldown_ticks: u16,
+    pub holo_decoy_count: u8,
+    pub holo_decoy_ttl_ticks: u16,
+    pub shield_aura_radius_cm: i32,
+    pub shield_aura_splash_reduction_bps: i32,
 }
 
 #[repr(u8)]
@@ -144,6 +165,120 @@ pub struct ActiveSuperweaponStrike {
     pub center_y_cm: i32,
     pub next_wave_ticks: u16,
     pub waves_remaining: u8,
+    pub strike_uid: u32,
+    pub sweep_hit_count: u8,
+    pub sweep_hit_ids: [u32; 32],
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct DroneBayCarrierRecord {
+    pub active: bool,
+    pub carrier_entity_id: u32,
+    pub owner_slot: u8,
+    pub max_drones: u8,
+    pub cooldown_remaining_ticks: u16,
+    pub cooldown_max_ticks: u16,
+    pub drone_ids: [u32; 2],
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct HoloDecoyRecord {
+    pub active: bool,
+    pub entity_id: u32,
+    pub remaining_ticks: u16,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoiterWarheadRecord {
+    pub active: bool,
+    pub strike_uid: u32,
+    pub entity_id: u32,
+    pub owner_slot: u8,
+    pub team_id: u8,
+    pub target_x_cm: i32,
+    pub target_y_cm: i32,
+    pub fuse_ticks: u16,
+    pub damage_hp: i32,
+    pub emp_ticks: u16,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SwarmMitigationRecord {
+    pub active: bool,
+    pub strike_uid: u32,
+    pub intercepted_count: u8,
+    pub max_intercepts: u8,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct IronBastionStimRecord {
+    pub active: bool,
+    pub source_entity_id: u32,
+    pub owner_slot: u8,
+    pub team_id: u8,
+    pub center_x_cm: i32,
+    pub center_y_cm: i32,
+    pub radius_cm: i32,
+    pub remaining_ticks: u16,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PhaseCloakBuffRecord {
+    pub active: bool,
+    pub entity_id: u32,
+    pub remaining_ticks: u16,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SalvageTierRecord {
+    pub entity_id: u32,
+    pub tier: u8,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingSuperweaponSalvoShot {
+    pub owner_slot: u8,
+    pub team_id: u8,
+    pub target_x_cm: i32,
+    pub target_y_cm: i32,
+    pub damage_hp: i32,
+    pub splash_radius_cm: i32,
+    pub interceptable: bool,
+    pub spawn_hazmat_on_impact: bool,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingLoiterSpawn {
+    pub strike_uid: u32,
+    pub owner_slot: u8,
+    pub spawn_x_cm: i32,
+    pub spawn_y_cm: i32,
+    pub target_x_cm: i32,
+    pub target_y_cm: i32,
+    pub damage_hp: i32,
+    pub emp_ticks: u16,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingDroneSpawn {
+    pub bay_slot: u8,
+    pub drone_slot: u8,
+    pub carrier_entity_id: u32,
+    pub owner_slot: u8,
+    pub spawn_x_cm: i32,
+    pub spawn_y_cm: i32,
+}
+
+#[derive(Copy, Clone, Debug, Default)]
+pub struct TraitStepOutputs {
+    pub emerged_count: u32,
+    pub emerged_entities: [u32; 16],
+    pub salvo_shot_count: u32,
+    pub salvo_shots: [PendingSuperweaponSalvoShot; 8],
+    pub loiter_spawn_count: u32,
+    pub loiter_spawns: [PendingLoiterSpawn; 16],
+    pub drone_spawn_count: u32,
+    pub drone_spawns: [PendingDroneSpawn; 16],
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -205,7 +340,7 @@ pub fn parse_trait_tag(raw_tag: &str) -> Result<(u64, Option<&str>), TraitValida
         "TransportFireport" => TraitBits::TRANSPORT_FIREPORT,
         "HarvesterSpec" => TraitBits::HARVESTER_SPEC,
         "McrDeploy" => TraitBits::MCR_DEPLOY,
-        "SalvageDrop" => TraitBits::SALVAGE_DROP,
+        "SalvageDrop" | "Salvage" => TraitBits::SALVAGE_DROP,
         "TunnelNetwork" => TraitBits::TUNNEL_NETWORK,
         "SubterraneanBurrow" => TraitBits::SUBTERRANEAN_BURROW,
         "RadarSpoof" => TraitBits::RADAR_SPOOF,
@@ -225,6 +360,7 @@ pub fn parse_trait_tag(raw_tag: &str) -> Result<(u64, Option<&str>), TraitValida
         "AirborneDrop" => TraitBits::AIRBORNE_DROP,
         "BastionOverdrive" => TraitBits::BASTION_OVERDRIVE,
         "EmpSwarmOverload" => TraitBits::EMP_SWARM_OVERLOAD,
+        "EmpShockwave" => TraitBits::EMP_SHOCKWAVE,
         "OrbitalLaserDesignator" => TraitBits::ORBITAL_LASER_DESIGNATOR,
         "IronBastionStim" => TraitBits::IRON_BASTION_STIM,
         "PhaseCloakSabotage" => TraitBits::PHASE_CLOAK_SABOTAGE,
@@ -256,16 +392,32 @@ fn parse_u16_ascii(s: &str) -> Option<u16> {
     Some(acc as u16)
 }
 
+fn parse_u16_pair_or_single(s: &str) -> Option<(u16, Option<u16>)> {
+    if let Some((a, b)) = s.split_once(',') {
+        Some((parse_u16_ascii(a.trim())?, Some(parse_u16_ascii(b.trim())?)))
+    } else {
+        Some((parse_u16_ascii(s.trim())?, None))
+    }
+}
+
 /// Faction-agnostic composable `TraitRegistry` + pre-allocated runtime effect arenas (`0` mid-tick heap allocs).
 pub struct TraitRegistry {
     specs: Vec<PrototypeTraitSpec>,
     spec_count: u32,
+    pub next_sw_strike_uid: u32,
     pub hazmat_zones: [HazmatZoneRecord; 32],
     pub superweapon_strikes: [ActiveSuperweaponStrike; 8],
     pub burrow_ops: [BurrowOperationRecord; 32],
     pub recon_sweeps: [ReconSweepRecord; 16],
     pub salvage_crates: [SalvageCrateRecord; 32],
     pub production_vet_boost_ticks: [u16; 8],
+    pub drone_bays: [DroneBayCarrierRecord; 32],
+    pub holo_decoys: [HoloDecoyRecord; 32],
+    pub loiter_warheads: [LoiterWarheadRecord; 32],
+    pub swarm_mitigations: [SwarmMitigationRecord; 8],
+    pub iron_bastion_stims: [IronBastionStimRecord; 16],
+    pub phase_cloak_buffs: [PhaseCloakBuffRecord; 16],
+    pub salvage_tiers: [SalvageTierRecord; 128],
 }
 
 impl Default for TraitRegistry {
@@ -279,12 +431,20 @@ impl TraitRegistry {
         Self {
             specs: vec![PrototypeTraitSpec::default(); MAX_TRAIT_PROTOTYPES as usize],
             spec_count: 0,
+            next_sw_strike_uid: 1,
             hazmat_zones: [HazmatZoneRecord::default(); 32],
             superweapon_strikes: [ActiveSuperweaponStrike::default(); 8],
             burrow_ops: [BurrowOperationRecord::default(); 32],
             recon_sweeps: [ReconSweepRecord::default(); 16],
             salvage_crates: [SalvageCrateRecord::default(); 32],
             production_vet_boost_ticks: [0_u16; 8],
+            drone_bays: [DroneBayCarrierRecord::default(); 32],
+            holo_decoys: [HoloDecoyRecord::default(); 32],
+            loiter_warheads: [LoiterWarheadRecord::default(); 32],
+            swarm_mitigations: [SwarmMitigationRecord::default(); 8],
+            iron_bastion_stims: [IronBastionStimRecord::default(); 16],
+            phase_cloak_buffs: [PhaseCloakBuffRecord::default(); 16],
+            salvage_tiers: [SalvageTierRecord::default(); 128],
         }
     }
 
@@ -341,6 +501,17 @@ impl TraitRegistry {
         let mut thermal_radius_cm: i32 = 0;
         let mut ew_jam_radius_cm: i32 = 0;
         let mut emp_pulse_ticks: u16 = 0;
+        let mut beam_cascade_hops: u8 = 0;
+        let mut beam_cascade_bps: i32 = 4_500;
+        let mut chain_jump_hops: u8 = 0;
+        let mut chain_jump_bps: i32 = 7_500;
+        let mut hazmat_duration_ticks: u16 = 0;
+        let mut drone_bay_count: u8 = 0;
+        let mut drone_bay_cooldown_ticks: u16 = 0;
+        let mut holo_decoy_count: u8 = 0;
+        let mut holo_decoy_ttl_ticks: u16 = 0;
+        let mut shield_aura_radius_cm: i32 = 0;
+        let mut shield_aura_splash_reduction_bps: i32 = 0;
         let mut fireport_capacity: u8 = match sockets.profile_for_entity(entity_id_str) {
             Some(
                 SocketProfileKind::GarrisonFireports2x2 | SocketProfileKind::GarrisonFireports3x3,
@@ -358,7 +529,30 @@ impl TraitRegistry {
             let (bit, param) = parse_trait_tag(raw)?;
             mask |= bit;
             match bit {
-                TraitBits::EMP_PULSE => {
+                TraitBits::BEAM_CASCADE => {
+                    if let Some((hops, bps_opt)) = param.and_then(parse_u16_pair_or_single) {
+                        beam_cascade_hops = (hops as u8).clamp(1, 6);
+                        if let Some(bps) = bps_opt {
+                            beam_cascade_bps = (bps as i32).clamp(1_000, 10_000);
+                        }
+                    } else {
+                        beam_cascade_hops = 2;
+                    }
+                }
+                TraitBits::CHAIN_JUMP => {
+                    if let Some((hops, bps_opt)) = param.and_then(parse_u16_pair_or_single) {
+                        chain_jump_hops = (hops as u8).clamp(1, 6);
+                        if let Some(bps) = bps_opt {
+                            chain_jump_bps = (bps as i32).clamp(1_000, 10_000);
+                        }
+                    } else {
+                        chain_jump_hops = 3;
+                    }
+                }
+                TraitBits::HAZMAT_ZONE => {
+                    hazmat_duration_ticks = param.and_then(parse_u16_ascii).unwrap_or(180).max(40);
+                }
+                TraitBits::EMP_PULSE | TraitBits::EMP_SHOCKWAVE => {
                     let ticks = match param {
                         Some(p) => {
                             parse_u16_ascii(p).ok_or(TraitValidationError::UnknownTraitName)?
@@ -386,7 +580,7 @@ impl TraitRegistry {
                     Some(_) => return Err(TraitValidationError::UnknownTraitName),
                 },
                 TraitBits::REACTIVE_PLATING => {
-                    aps_cooldown_ticks = param.and_then(parse_u16_ascii).unwrap_or(200);
+                    aps_cooldown_ticks = param.and_then(parse_u16_ascii).unwrap_or(100);
                 }
                 TraitBits::TRANSPORT_FIREPORT => {
                     if let Some(cap) = param.and_then(parse_u16_ascii) {
@@ -410,10 +604,30 @@ impl TraitRegistry {
                 }
                 TraitBits::RADAR_SPOOF => {
                     radar_radius_cm = radar_radius_cm.max(3_600);
-                    ew_jam_radius_cm = ew_jam_radius_cm.max(1_800);
+                    ew_jam_radius_cm = ew_jam_radius_cm.max(2_400);
                 }
                 TraitBits::DRONE_BAY_SPAWNER => {
                     thermal_radius_cm = thermal_radius_cm.max(2_400);
+                    if let Some((cnt, cd_opt)) = param.and_then(parse_u16_pair_or_single) {
+                        drone_bay_count = (cnt as u8).clamp(1, 2);
+                        drone_bay_cooldown_ticks = cd_opt.unwrap_or(200).max(40);
+                    } else {
+                        drone_bay_count = 2;
+                        drone_bay_cooldown_ticks = 200;
+                    }
+                }
+                TraitBits::HOLO_DECOY => {
+                    if let Some((cnt, ttl_opt)) = param.and_then(parse_u16_pair_or_single) {
+                        holo_decoy_count = (cnt as u8).clamp(1, 2);
+                        holo_decoy_ttl_ticks = ttl_opt.unwrap_or(200).max(40);
+                    } else {
+                        holo_decoy_count = 2;
+                        holo_decoy_ttl_ticks = 200;
+                    }
+                }
+                TraitBits::SHIELD_AURA => {
+                    shield_aura_radius_cm = 900;
+                    shield_aura_splash_reduction_bps = 2_500;
                 }
                 _ => {}
             }
@@ -427,6 +641,7 @@ impl TraitRegistry {
                 | TraitBits::INFILTRATE_TAG
                 | TraitBits::BASTION_OVERDRIVE
                 | TraitBits::EMP_SWARM_OVERLOAD
+                | TraitBits::EMP_SHOCKWAVE
                 | TraitBits::ORBITAL_LASER_DESIGNATOR
                 | TraitBits::IRON_BASTION_STIM
                 | TraitBits::PHASE_CLOAK_SABOTAGE
@@ -445,6 +660,17 @@ impl TraitRegistry {
             emp_pulse_ticks,
             fireport_capacity,
             ability_count,
+            beam_cascade_hops,
+            beam_cascade_bps,
+            chain_jump_hops,
+            chain_jump_bps,
+            hazmat_duration_ticks,
+            drone_bay_count,
+            drone_bay_cooldown_ticks,
+            holo_decoy_count,
+            holo_decoy_ttl_ticks,
+            shield_aura_radius_cm,
+            shield_aura_splash_reduction_bps,
         };
         self.upsert_spec(spec)?;
         Ok(spec)
@@ -628,11 +854,11 @@ impl TraitRegistry {
     ) -> bool {
         let mask = self.trait_mask_for(launcher_proto_hash);
         let (pattern, waves, cadence) = if (mask & TraitBits::STAGGERED_SALVO) != 0 {
-            (SuperweaponPatternKind::StaggeredSalvo, 3_u8, 10_u16)
+            (SuperweaponPatternKind::StaggeredSalvo, 3_u8, 1_u16)
         } else if (mask & TraitBits::SPAWN_LOITERERS) != 0 {
-            (SuperweaponPatternKind::SpawnLoiterers, 12_u8, 3_u16)
+            (SuperweaponPatternKind::SpawnLoiterers, 1_u8, 1_u16)
         } else {
-            (SuperweaponPatternKind::SweepingBeam, 1_u8, 1_u16)
+            (SuperweaponPatternKind::SweepingBeam, 6_u8, 1_u16)
         };
         let mut slot_idx: Option<u32> = None;
         let mut i: u32 = 0;
@@ -646,6 +872,25 @@ impl TraitRegistry {
         let Some(idx) = slot_idx else {
             return false;
         };
+        let strike_uid = self.next_sw_strike_uid;
+        self.next_sw_strike_uid = self.next_sw_strike_uid.wrapping_add(1).max(1);
+        if pattern == SuperweaponPatternKind::SpawnLoiterers {
+            let mut m_slot: u32 = 0;
+            let mut m: u32 = 0;
+            while m < (self.swarm_mitigations.len() as u32) {
+                if !self.swarm_mitigations[m as usize].active {
+                    m_slot = m;
+                    break;
+                }
+                m += 1;
+            }
+            self.swarm_mitigations[m_slot as usize] = SwarmMitigationRecord {
+                active: true,
+                strike_uid,
+                intercepted_count: 0,
+                max_intercepts: SWARM_MAX_INTERCEPT_COUNT,
+            };
+        }
         self.superweapon_strikes[idx as usize] = ActiveSuperweaponStrike {
             active: true,
             pattern,
@@ -655,8 +900,124 @@ impl TraitRegistry {
             center_y_cm: target_y_cm,
             next_wave_ticks: cadence,
             waves_remaining: waves,
+            strike_uid,
+            sweep_hit_count: 0,
+            sweep_hit_ids: [INVALID_ENTITY_ID; 32],
         };
         true
+    }
+
+    pub fn register_holo_decoy(&mut self, entity_id: u32, remaining_ticks: u16) {
+        let mut i: u32 = 0;
+        while i < MAX_HOLO_DECOYS {
+            if !self.holo_decoys[i as usize].active {
+                self.holo_decoys[i as usize] = HoloDecoyRecord {
+                    active: true,
+                    entity_id,
+                    remaining_ticks: remaining_ticks.max(1),
+                };
+                return;
+            }
+            i += 1;
+        }
+        self.holo_decoys[0] = HoloDecoyRecord {
+            active: true,
+            entity_id,
+            remaining_ticks: remaining_ticks.max(1),
+        };
+    }
+
+    pub fn register_loiter_warhead(&mut self, rec: LoiterWarheadRecord) {
+        let mut i: u32 = 0;
+        while i < MAX_LOITER_WARHEADS {
+            if !self.loiter_warheads[i as usize].active {
+                self.loiter_warheads[i as usize] = rec;
+                return;
+            }
+            i += 1;
+        }
+        self.loiter_warheads[0] = rec;
+    }
+
+    pub fn set_drone_bay_child(&mut self, bay_slot: u8, drone_slot: u8, drone_id: u32) {
+        let bi = bay_slot as u32;
+        let di = drone_slot as u32;
+        if bi < MAX_DRONE_BAYS && di < 2 {
+            self.drone_bays[bi as usize].drone_ids[di as usize] = drone_id;
+        }
+    }
+
+    pub fn is_unit_under_iron_bastion_stim(&self, ent: &EntityState) -> bool {
+        if ent.hp_current <= 0 {
+            return false;
+        }
+        let mut i: u32 = 0;
+        while i < MAX_IRON_BASTION_STIMS {
+            let stim = &self.iron_bastion_stims[i as usize];
+            if stim.active
+                && stim.remaining_ticks > 0
+                && ent.owner_slot != NEUTRAL_OWNER_SLOT
+                && (ent.owner_slot == stim.owner_slot || ent.team_id == stim.team_id)
+                && (ent.entity_id == stim.source_entity_id
+                    || ent.armor_class == ArmorClass::InfantryUnarmored)
+            {
+                let dx = (ent.pos_x_cm - stim.center_x_cm) as i64;
+                let dy = (ent.pos_y_cm - stim.center_y_cm) as i64;
+                let r_sq = (stim.radius_cm as i64) * (stim.radius_cm as i64);
+                if dx * dx + dy * dy <= r_sq {
+                    return true;
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn has_allied_shield_aura_near(
+        &self,
+        victim: &EntityState,
+        entities: &SparseSet<EntityState>,
+    ) -> bool {
+        if victim.owner_slot == NEUTRAL_OWNER_SLOT {
+            return false;
+        }
+        let dense = entities.as_slice();
+        let len = dense.len() as u32;
+        let mut i: u32 = 0;
+        while i < len {
+            let e = &dense[i as usize];
+            if e.hp_current > 0
+                && e.emp_disabled_ticks == 0
+                && e.owner_slot != NEUTRAL_OWNER_SLOT
+                && (e.owner_slot == victim.owner_slot || e.team_id == victim.team_id)
+            {
+                let spec_opt = self.find_spec(e.prototype_hash_id);
+                if let Some(spec) = spec_opt
+                    && (spec.trait_mask & TraitBits::SHIELD_AURA) != 0
+                {
+                    let r = spec.shield_aura_radius_cm.max(900) as i64;
+                    let dx = (e.pos_x_cm - victim.pos_x_cm) as i64;
+                    let dy = (e.pos_y_cm - victim.pos_y_cm) as i64;
+                    if dx * dx + dy * dy <= r * r {
+                        return true;
+                    }
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn salvage_tier_for(&self, entity_id: u32) -> u8 {
+        let mut i: u32 = 0;
+        while i < MAX_SALVAGE_TIER_RECORDS {
+            let rec = &self.salvage_tiers[i as usize];
+            if rec.entity_id == entity_id {
+                return rec.tier;
+            }
+            i += 1;
+        }
+        0
     }
 
     /// Executes `CommandOpcode::UseUnitAbility (12)` for an owned unit (`0` heap allocations).
@@ -683,101 +1044,176 @@ impl TraitRegistry {
         if actor_snap.ability_cooldown_ticks[ab_idx as usize] > 0 {
             return false;
         }
-        let mask = self.trait_mask_for(actor_snap.prototype_hash_id);
+        let Some(spec) = self.find_spec(actor_snap.prototype_hash_id) else {
+            return false;
+        };
+        let mask = spec.trait_mask;
         if mask == 0 {
             return false;
         }
 
-        // 1. `InfiltrateTag` (`5` deterministic sabotage actions on enemy completed structures)
-        if (mask & (TraitBits::INFILTRATE_TAG | TraitBits::PHASE_CLOAK_SABOTAGE)) != 0
-            && target_entity_id != INVALID_ENTITY_ID
-            && let Some(target_snap) = entities.get(target_entity_id).copied()
-            && target_snap.hp_current > 0
-            && target_snap.is_completed_structure()
-            && target_snap.owner_slot != NEUTRAL_OWNER_SLOT
-            && target_snap.team_id != actor_snap.team_id
-        {
-            let dx = (target_snap.pos_x_cm - actor_snap.pos_x_cm) as i64;
-            let dy = (target_snap.pos_y_cm - actor_snap.pos_y_cm) as i64;
-            if dx * dx + dy * dy <= 900 * 900 {
-                let victim_slot = target_snap.owner_slot;
-                let actor_slot = actor_snap.owner_slot;
-                if target_snap.power_output_base > 0 && (victim_slot as u32) < MAX_PLAYERS {
-                    economy.players[victim_slot as usize].infiltrator_blackout_ticks =
-                        INFILTRATOR_BLACKOUT_TICKS;
-                } else if target_snap.is_refinery
-                    && (victim_slot as u32) < MAX_PLAYERS
-                    && (actor_slot as u32) < MAX_PLAYERS
-                {
-                    let steal = ((economy.players[victim_slot as usize].credits.max(0) as i64
-                        * 2_500)
-                        / 10_000)
-                        .min(2_000) as i32;
-                    economy.players[victim_slot as usize].credits -= steal;
-                    economy.players[actor_slot as usize].credits += steal;
-                } else if target_snap.is_superweapon && (victim_slot as u32) < MAX_PLAYERS {
-                    economy.players[victim_slot as usize].superweapon_ready = false;
-                    economy.players[victim_slot as usize].superweapon_countdown_ticks = economy
-                        .players[victim_slot as usize]
-                        .superweapon_countdown_ticks
-                        .saturating_add(1_800)
-                        .min(4_800);
-                } else if target_snap.is_war_factory && (actor_slot as u32) < MAX_PLAYERS {
-                    self.production_vet_boost_ticks[actor_slot as usize] = 2_400;
-                } else if (actor_slot as u32) < MAX_PLAYERS {
-                    economy.players[actor_slot as usize].commander_xp_points = economy.players
-                        [actor_slot as usize]
-                        .commander_xp_points
-                        .saturating_add(1);
-                    self.spawn_recon_sweep(
-                        actor_slot,
-                        actor_snap.team_id,
-                        target_snap.pos_x_cm,
-                        target_snap.pos_y_cm,
-                        3_600,
-                        400,
-                    );
-                }
-                if (mask & TraitBits::PHASE_CLOAK_SABOTAGE) != 0 {
-                    if let Some(a_mut) = entities.get_mut(actor_id) {
-                        a_mut.ability_cooldown_ticks[ab_idx as usize] = 400;
+        // 1. `InfiltrateTag` / `PhaseCloakSabotage`
+        if (mask & (TraitBits::INFILTRATE_TAG | TraitBits::PHASE_CLOAK_SABOTAGE)) != 0 {
+            if target_entity_id != INVALID_ENTITY_ID
+                && let Some(target_snap) = entities.get(target_entity_id).copied()
+                && target_snap.hp_current > 0
+                && target_snap.is_completed_structure()
+                && target_snap.owner_slot != NEUTRAL_OWNER_SLOT
+                && target_snap.team_id != actor_snap.team_id
+            {
+                let dx = (target_snap.pos_x_cm - actor_snap.pos_x_cm) as i64;
+                let dy = (target_snap.pos_y_cm - actor_snap.pos_y_cm) as i64;
+                if dx * dx + dy * dy <= 900 * 900 {
+                    let victim_slot = target_snap.owner_slot;
+                    let actor_slot = actor_snap.owner_slot;
+                    let mut special_sabotage = true;
+                    if target_snap.power_output_base > 0 && (victim_slot as u32) < MAX_PLAYERS {
+                        economy.players[victim_slot as usize].infiltrator_blackout_ticks =
+                            INFILTRATOR_BLACKOUT_TICKS;
+                    } else if target_snap.is_refinery
+                        && (victim_slot as u32) < MAX_PLAYERS
+                        && (actor_slot as u32) < MAX_PLAYERS
+                    {
+                        let steal = ((economy.players[victim_slot as usize].credits.max(0) as i64
+                            * 2_500)
+                            / 10_000)
+                            .min(2_000) as i32;
+                        economy.players[victim_slot as usize].credits -= steal;
+                        economy.players[actor_slot as usize].credits += steal;
+                    } else if target_snap.is_superweapon && (victim_slot as u32) < MAX_PLAYERS {
+                        economy.players[victim_slot as usize].superweapon_ready = false;
+                        economy.players[victim_slot as usize].superweapon_countdown_ticks = economy
+                            .players[victim_slot as usize]
+                            .superweapon_countdown_ticks
+                            .saturating_add(1_800)
+                            .min(4_800);
+                    } else if target_snap.is_war_factory && (actor_slot as u32) < MAX_PLAYERS {
+                        self.production_vet_boost_ticks[actor_slot as usize] = 2_400;
+                    } else {
+                        special_sabotage = false;
+                        if (actor_slot as u32) < MAX_PLAYERS {
+                            economy.players[actor_slot as usize].commander_xp_points = economy
+                                .players[actor_slot as usize]
+                                .commander_xp_points
+                                .saturating_add(1);
+                            self.spawn_recon_sweep(
+                                actor_slot,
+                                actor_snap.team_id,
+                                target_snap.pos_x_cm,
+                                target_snap.pos_y_cm,
+                                3_600,
+                                400,
+                            );
+                        }
                     }
-                } else {
-                    // Standard infiltrator is consumed upon sabotage completion.
-                    let _ = entities.remove(actor_id);
+                    if (mask & TraitBits::PHASE_CLOAK_SABOTAGE) != 0 {
+                        if !special_sabotage && let Some(t_mut) = entities.get_mut(target_entity_id)
+                        {
+                            t_mut.hp_current = (t_mut.hp_current - 600).max(0);
+                            t_mut.hit_flash_ticks = 3;
+                        }
+                        if let Some(a_mut) = entities.get_mut(actor_id) {
+                            a_mut.ability_cooldown_ticks[ab_idx as usize] = 240;
+                        }
+                    } else {
+                        // Standard infiltrator is consumed upon sabotage completion.
+                        let _ = entities.remove(actor_id);
+                    }
+                    economy.stalemate.reset_on_qualifying_activity();
+                    return true;
                 }
-                economy.stalemate.reset_on_qualifying_activity();
+            }
+            if (mask & TraitBits::PHASE_CLOAK_SABOTAGE) != 0 {
+                let mut slot: u32 = 0;
+                let mut found = false;
+                let mut i: u32 = 0;
+                while i < MAX_PHASE_CLOAK_BUFFS {
+                    if self.phase_cloak_buffs[i as usize].active
+                        && self.phase_cloak_buffs[i as usize].entity_id == actor_id
+                    {
+                        slot = i;
+                        break;
+                    }
+                    if !found && !self.phase_cloak_buffs[i as usize].active {
+                        slot = i;
+                        found = true;
+                    }
+                    i += 1;
+                }
+                self.phase_cloak_buffs[slot as usize] = PhaseCloakBuffRecord {
+                    active: true,
+                    entity_id: actor_id,
+                    remaining_ticks: 100,
+                };
+                if let Some(a_mut) = entities.get_mut(actor_id) {
+                    a_mut.cloak_mode = CloakMode::MobileCloak;
+                    a_mut.radar_stealth = true;
+                    a_mut.stealth_fire_reveal_ticks = 0;
+                    a_mut.status_flags |= EntityStatusFlags::STEALTHED;
+                    a_mut.ability_cooldown_ticks[ab_idx as usize] = 240;
+                }
                 return true;
             }
         }
 
-        // 2. `SelfDetonate` (`hfs_scarab_sapper_drone` / sapper demolition charge)
+        // 2. `SelfDetonate` (`hfs_breacher_rover` / `hfs_hazmat_breacher_rover` / demolition charge)
         if (mask & TraitBits::SELF_DETONATE) != 0 {
-            self.apply_radial_area_damage(
+            let is_hazmat = (mask & TraitBits::HAZMAT_ZONE) != 0;
+            let dmg_type = if is_hazmat {
+                WeaponDamageType::ThermobaricHazmat
+            } else {
+                WeaponDamageType::ArtilleryHeSiege
+            };
+            let emp_ticks = if (mask & TraitBits::EMP_PULSE) != 0 {
+                spec.emp_pulse_ticks.clamp(50, 80)
+            } else {
+                0
+            };
+            let raw_dmg = if is_hazmat { 720 } else { 900 };
+            self.apply_radial_area_damage_ex(
                 actor_snap.owner_slot,
                 actor_snap.team_id,
                 actor_snap.pos_x_cm,
                 actor_snap.pos_y_cm,
                 450,
-                WeaponDamageType::ArtilleryHeSiege,
-                900,
-                0,
+                dmg_type,
+                raw_dmg,
+                emp_ticks,
                 5_000,
+                is_hazmat,
+                None,
                 terrain,
                 balance,
                 economy,
                 entities,
             );
+            if is_hazmat {
+                self.spawn_hazmat_zone(
+                    actor_snap.owner_slot,
+                    actor_snap.team_id,
+                    actor_snap.pos_x_cm,
+                    actor_snap.pos_y_cm,
+                    450,
+                    45,
+                    spec.hazmat_duration_ticks.max(180),
+                    false,
+                );
+            }
             let _ = entities.remove(actor_id);
             return true;
         }
 
-        // 3. `SubterraneanBurrow` (`80t` subterranean telegraph -> surface emergence with `Bit5: DiscontinuousTeleport`)
+        // 3. `SubterraneanBurrow` (`<= 18t = 5400 cm` max range, landmass check, `80t` telegraph -> surface emergence with `Bit5`)
         if (mask & TraitBits::SUBTERRANEAN_BURROW) != 0 {
             let dest_tile = terrain.world_cm_to_clamped_tile(target_x_cm, target_y_cm);
             let src_tile =
                 terrain.world_cm_to_clamped_tile(actor_snap.pos_x_cm, actor_snap.pos_y_cm);
-            if terrain.are_tiles_on_same_landmass(src_tile, dest_tile) {
+            let dx = (dest_tile.center_x_cm() - actor_snap.pos_x_cm) as i64;
+            let dy = (dest_tile.center_y_cm() - actor_snap.pos_y_cm) as i64;
+            let max_r_sq = (BURROW_MAX_RANGE_CM as i64) * (BURROW_MAX_RANGE_CM as i64);
+            if dx * dx + dy * dy <= max_r_sq
+                && terrain.are_tiles_on_same_landmass(src_tile, dest_tile)
+            {
                 let mut op_slot: Option<u32> = None;
                 let mut i: u32 = 0;
                 while i < MAX_BURROW_OPS {
@@ -805,8 +1241,54 @@ impl TraitRegistry {
             }
         }
 
-        // 4. `OrbitalLaserDesignator` / `TargetMark` (`+15%` vulnerability mark on target)
-        if (mask & (TraitBits::ORBITAL_LASER_DESIGNATOR | TraitBits::TARGET_MARK)) != 0
+        // 4a. `OrbitalLaserDesignator` (`atc_cmdr_solis`: `240t` CD, pinpoint `450` `Helion_Arc_Energy` + `50t` EMP + `TargetMark`)
+        if (mask & TraitBits::ORBITAL_LASER_DESIGNATOR) != 0 {
+            let (strike_x, strike_y) = if target_entity_id != INVALID_ENTITY_ID
+                && let Some(t_snap) = entities.get(target_entity_id).copied()
+                && t_snap.hp_current > 0
+                && t_snap.team_id != actor_snap.team_id
+            {
+                (t_snap.pos_x_cm, t_snap.pos_y_cm)
+            } else {
+                (target_x_cm, target_y_cm)
+            };
+            let dx = (strike_x - actor_snap.pos_x_cm) as i64;
+            let dy = (strike_y - actor_snap.pos_y_cm) as i64;
+            if dx * dx + dy * dy <= 3_000_i64 * 3_000_i64 {
+                self.apply_radial_area_damage_ex(
+                    actor_snap.owner_slot,
+                    actor_snap.team_id,
+                    strike_x,
+                    strike_y,
+                    150,
+                    WeaponDamageType::HelionArcEnergy,
+                    450,
+                    50,
+                    0,
+                    false,
+                    None,
+                    terrain,
+                    balance,
+                    economy,
+                    entities,
+                );
+                if target_entity_id != INVALID_ENTITY_ID
+                    && let Some(t_mut) = entities.get_mut(target_entity_id)
+                    && t_mut.hp_current > 0
+                    && t_mut.team_id != actor_snap.team_id
+                {
+                    t_mut.target_mark_ticks = 200;
+                }
+                if let Some(a_mut) = entities.get_mut(actor_id) {
+                    a_mut.ability_cooldown_ticks[ab_idx as usize] = 240;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // 4b. `TargetMark` (`+15%` vulnerability mark on target)
+        if (mask & TraitBits::TARGET_MARK) != 0
             && target_entity_id != INVALID_ENTITY_ID
             && let Some(t_mut) = entities.get_mut(target_entity_id)
             && t_mut.hp_current > 0
@@ -819,7 +1301,33 @@ impl TraitRegistry {
             return true;
         }
 
-        // 5. `EmpSwarmOverload` (`[50, 80]` tick radial EMP burst)
+        // 5a. `EmpShockwave` (`60t` radial EMP pulse around unit, `240t` CD)
+        if (mask & TraitBits::EMP_SHOCKWAVE) != 0 {
+            let emp_ticks = spec.emp_pulse_ticks.max(60).clamp(50, 80);
+            self.apply_radial_area_damage_ex(
+                actor_snap.owner_slot,
+                actor_snap.team_id,
+                actor_snap.pos_x_cm,
+                actor_snap.pos_y_cm,
+                600,
+                WeaponDamageType::HelionArcEnergy,
+                180,
+                emp_ticks,
+                0,
+                false,
+                None,
+                terrain,
+                balance,
+                economy,
+                entities,
+            );
+            if let Some(a_mut) = entities.get_mut(actor_id) {
+                a_mut.ability_cooldown_ticks[ab_idx as usize] = 240;
+            }
+            return true;
+        }
+
+        // 5b. `EmpSwarmOverload` (`[50, 80]` tick radial EMP burst)
         if (mask & TraitBits::EMP_SWARM_OVERLOAD) != 0 {
             self.apply_radial_area_damage(
                 actor_snap.owner_slot,
@@ -842,8 +1350,42 @@ impl TraitRegistry {
             return true;
         }
 
-        // 6. `BastionOverdrive` / `IronBastionStim` (instant shield/HP bolster + cooldown reset)
-        if (mask & (TraitBits::BASTION_OVERDRIVE | TraitBits::IRON_BASTION_STIM)) != 0
+        // 6a. `IronBastionStim` (`vid_marshal_volkov`: `240t` CD, `120t` `6t` aura granting `-3500 bps` dmg taken & `+2000 bps` RoF)
+        if (mask & TraitBits::IRON_BASTION_STIM) != 0 {
+            let mut slot: u32 = 0;
+            let mut found = false;
+            let mut i: u32 = 0;
+            while i < MAX_IRON_BASTION_STIMS {
+                if self.iron_bastion_stims[i as usize].active
+                    && self.iron_bastion_stims[i as usize].source_entity_id == actor_id
+                {
+                    slot = i;
+                    break;
+                }
+                if !found && !self.iron_bastion_stims[i as usize].active {
+                    slot = i;
+                    found = true;
+                }
+                i += 1;
+            }
+            self.iron_bastion_stims[slot as usize] = IronBastionStimRecord {
+                active: true,
+                source_entity_id: actor_id,
+                owner_slot: actor_snap.owner_slot,
+                team_id: actor_snap.team_id,
+                center_x_cm: actor_snap.pos_x_cm,
+                center_y_cm: actor_snap.pos_y_cm,
+                radius_cm: 1_800,
+                remaining_ticks: 120,
+            };
+            if let Some(a_mut) = entities.get_mut(actor_id) {
+                a_mut.ability_cooldown_ticks[ab_idx as usize] = 240;
+            }
+            return true;
+        }
+
+        // 6b. `BastionOverdrive` (instant shield/HP bolster + cooldown reset)
+        if (mask & TraitBits::BASTION_OVERDRIVE) != 0
             && let Some(a_mut) = entities.get_mut(actor_id)
         {
             let heal = (a_mut.hp_max_effective / 5).max(50);
@@ -999,6 +1541,55 @@ impl TraitRegistry {
         Some(emerged_id)
     }
 
+    pub fn is_loiter_warhead_intercept_capped(&self, entity_id: u32) -> bool {
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            let rec = &self.loiter_warheads[lw as usize];
+            if rec.active && rec.entity_id == entity_id {
+                let mut m: u32 = 0;
+                while m < (self.swarm_mitigations.len() as u32) {
+                    let swm = &self.swarm_mitigations[m as usize];
+                    if swm.active && swm.strike_uid == rec.strike_uid {
+                        return swm.intercepted_count >= swm.max_intercepts;
+                    }
+                    m += 1;
+                }
+                return false;
+            }
+            lw += 1;
+        }
+        false
+    }
+
+    pub fn notify_loiter_warhead_intercepted(&mut self, entity_id: u32) -> bool {
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            if self.loiter_warheads[lw as usize].active
+                && self.loiter_warheads[lw as usize].entity_id == entity_id
+            {
+                let uid = self.loiter_warheads[lw as usize].strike_uid;
+                let mut m: u32 = 0;
+                while m < (self.swarm_mitigations.len() as u32) {
+                    if self.swarm_mitigations[m as usize].active
+                        && self.swarm_mitigations[m as usize].strike_uid == uid
+                    {
+                        if self.swarm_mitigations[m as usize].intercepted_count
+                            < self.swarm_mitigations[m as usize].max_intercepts
+                        {
+                            self.swarm_mitigations[m as usize].intercepted_count += 1;
+                            self.loiter_warheads[lw as usize] = LoiterWarheadRecord::default();
+                            return true;
+                        }
+                        return false;
+                    }
+                    m += 1;
+                }
+            }
+            lw += 1;
+        }
+        false
+    }
+
     /// Steps active `HazmatZone`s, `SuperweaponStrike`s, `SubterraneanBurrow` emergences (`Bit5`),
     /// `ReconSweep`s, `ShieldAura`s, and `SalvageCrate` pickups (`0` heap allocations).
     pub fn step_tick(
@@ -1010,13 +1601,266 @@ impl TraitRegistry {
         entities: &mut SparseSet<EntityState>,
         out_emerged_entities: &mut [u32; 16],
     ) -> u32 {
-        let mut emerged_count: u32 = 0;
+        let mut outputs = TraitStepOutputs::default();
+        self.step_tick_with_outputs(
+            current_tick,
+            terrain,
+            balance,
+            economy,
+            entities,
+            &mut outputs,
+        );
+        let copy_n = outputs.emerged_count.min(16);
+        let mut i: u32 = 0;
+        while i < copy_n {
+            out_emerged_entities[i as usize] = outputs.emerged_entities[i as usize];
+            i += 1;
+        }
+        outputs.emerged_count
+    }
+
+    /// Extended tick driver returning spawned `StaggeredSalvo` cruise warheads, `SpawnLoiterers`
+    /// swarm warheads, and `DroneBaySpawner` micro-drones (`0` heap allocations).
+    pub fn step_tick_with_outputs(
+        &mut self,
+        current_tick: u32,
+        terrain: &TerrainGrid,
+        balance: &BalanceMatrix,
+        economy: &mut EconomyProductionSystem,
+        entities: &mut SparseSet<EntityState>,
+        out: &mut TraitStepOutputs,
+    ) {
+        *out = TraitStepOutputs::default();
 
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
             self.production_vet_boost_ticks[p as usize] =
                 self.production_vet_boost_ticks[p as usize].saturating_sub(1);
             p += 1;
+        }
+
+        // 0a. Step `PhaseCloakSabotage` active cloak buff (`100t`)
+        let mut pc: u32 = 0;
+        while pc < MAX_PHASE_CLOAK_BUFFS {
+            if self.phase_cloak_buffs[pc as usize].active {
+                if self.phase_cloak_buffs[pc as usize].remaining_ticks <= 1 {
+                    let eid = self.phase_cloak_buffs[pc as usize].entity_id;
+                    self.phase_cloak_buffs[pc as usize] = PhaseCloakBuffRecord::default();
+                    let base_cloak = entities
+                        .get(eid)
+                        .and_then(|e| self.find_spec(e.prototype_hash_id))
+                        .map_or((CloakMode::None, false), |s| {
+                            (s.cloak_mode, s.radar_stealth)
+                        });
+                    if let Some(ent) = entities.get_mut(eid) {
+                        ent.cloak_mode = base_cloak.0;
+                        ent.radar_stealth = base_cloak.1;
+                        if !ent.satisfies_intrinsic_cloak() {
+                            ent.status_flags &= !EntityStatusFlags::STEALTHED;
+                        }
+                    }
+                } else {
+                    self.phase_cloak_buffs[pc as usize].remaining_ticks -= 1;
+                }
+            }
+            pc += 1;
+        }
+
+        // 0b. Step `IronBastionStim` active stim auras (`120t`)
+        let mut ib: u32 = 0;
+        while ib < MAX_IRON_BASTION_STIMS {
+            if self.iron_bastion_stims[ib as usize].active {
+                if self.iron_bastion_stims[ib as usize].remaining_ticks <= 1 {
+                    self.iron_bastion_stims[ib as usize] = IronBastionStimRecord::default();
+                } else {
+                    self.iron_bastion_stims[ib as usize].remaining_ticks -= 1;
+                    let sid = self.iron_bastion_stims[ib as usize].source_entity_id;
+                    if let Some(src) = entities.get(sid)
+                        && src.hp_current > 0
+                    {
+                        self.iron_bastion_stims[ib as usize].center_x_cm = src.pos_x_cm;
+                        self.iron_bastion_stims[ib as usize].center_y_cm = src.pos_y_cm;
+                    }
+                }
+            }
+            ib += 1;
+        }
+
+        // 0c. Step `HoloDecoy` TTLs (`200t`)
+        let mut hd: u32 = 0;
+        while hd < MAX_HOLO_DECOYS {
+            if self.holo_decoys[hd as usize].active {
+                if self.holo_decoys[hd as usize].remaining_ticks <= 1 {
+                    let eid = self.holo_decoys[hd as usize].entity_id;
+                    self.holo_decoys[hd as usize] = HoloDecoyRecord::default();
+                    if let Some(ent) = entities.get_mut(eid) {
+                        ent.hp_current = 0;
+                        ent.recompute_squad_alive();
+                    }
+                } else {
+                    self.holo_decoys[hd as usize].remaining_ticks -= 1;
+                }
+            }
+            hd += 1;
+        }
+
+        // 0d. Register & step `DroneBaySpawner` carriers (pad-free `Low-Alt` `sub_pegasus_micro_drone`)
+        {
+            let slice = entities.as_slice();
+            let len = slice.len() as u32;
+            let mut ei: u32 = 0;
+            while ei < len {
+                let ent = &slice[ei as usize];
+                if ent.hp_current > 0
+                    && !ent.is_scaffold
+                    && let Some(spec) = self.find_spec(ent.prototype_hash_id)
+                    && (spec.trait_mask & TraitBits::DRONE_BAY_SPAWNER) != 0
+                {
+                    let mut already = false;
+                    let mut free_idx: Option<u32> = None;
+                    let mut bi: u32 = 0;
+                    while bi < MAX_DRONE_BAYS {
+                        if self.drone_bays[bi as usize].active {
+                            if self.drone_bays[bi as usize].carrier_entity_id == ent.entity_id {
+                                already = true;
+                                break;
+                            }
+                        } else if free_idx.is_none() {
+                            free_idx = Some(bi);
+                        }
+                        bi += 1;
+                    }
+                    if !already && let Some(slot) = free_idx {
+                        self.drone_bays[slot as usize] = DroneBayCarrierRecord {
+                            active: true,
+                            carrier_entity_id: ent.entity_id,
+                            owner_slot: ent.owner_slot,
+                            max_drones: spec.drone_bay_count.clamp(1, 2),
+                            cooldown_remaining_ticks: 0,
+                            cooldown_max_ticks: spec.drone_bay_cooldown_ticks.max(40),
+                            drone_ids: [INVALID_ENTITY_ID; 2],
+                        };
+                    }
+                }
+                ei += 1;
+            }
+        }
+        let mut bi: u32 = 0;
+        while bi < MAX_DRONE_BAYS {
+            let mut rec = self.drone_bays[bi as usize];
+            if rec.active {
+                let carrier_opt = entities.get(rec.carrier_entity_id).copied();
+                if let Some(carrier) = carrier_opt
+                    && carrier.hp_current > 0
+                {
+                    if carrier.emp_disabled_ticks > 0 {
+                        bi += 1;
+                        continue;
+                    }
+                    let mut di: u32 = 0;
+                    while di < (rec.max_drones as u32) {
+                        let did = rec.drone_ids[di as usize];
+                        if did != INVALID_ENTITY_ID
+                            && !entities.get(did).is_some_and(|d| d.hp_current > 0)
+                        {
+                            rec.drone_ids[di as usize] = INVALID_ENTITY_ID;
+                        }
+                        di += 1;
+                    }
+                    if rec.cooldown_remaining_ticks > 0 {
+                        rec.cooldown_remaining_ticks -= 1;
+                    }
+                    if rec.cooldown_remaining_ticks == 0 {
+                        let mut spawned_any = false;
+                        let mut di2: u32 = 0;
+                        while di2 < (rec.max_drones as u32) {
+                            if rec.drone_ids[di2 as usize] == INVALID_ENTITY_ID
+                                && out.drone_spawn_count < (out.drone_spawns.len() as u32)
+                            {
+                                let offset_x = if di2 == 0 { -120 } else { 120 };
+                                out.drone_spawns[out.drone_spawn_count as usize] =
+                                    PendingDroneSpawn {
+                                        bay_slot: bi as u8,
+                                        drone_slot: di2 as u8,
+                                        carrier_entity_id: rec.carrier_entity_id,
+                                        owner_slot: rec.owner_slot,
+                                        spawn_x_cm: carrier.pos_x_cm + offset_x,
+                                        spawn_y_cm: carrier.pos_y_cm + 90,
+                                    };
+                                out.drone_spawn_count += 1;
+                                spawned_any = true;
+                            }
+                            di2 += 1;
+                        }
+                        if spawned_any {
+                            rec.cooldown_remaining_ticks = rec.cooldown_max_ticks;
+                        }
+                    }
+                    self.drone_bays[bi as usize] = rec;
+                } else {
+                    self.drone_bays[bi as usize] = DroneBayCarrierRecord::default();
+                }
+            }
+            bi += 1;
+        }
+
+        // 0e. Step spawned `Eclipse Tectonic Swarm` loiter warheads (enforcing `<= 5/12 = 41.7%` CIWS/EMP mitigation!)
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            let mut rec = self.loiter_warheads[lw as usize];
+            if rec.active {
+                let ent_snap = entities.get(rec.entity_id).copied();
+                let dead_or_emp =
+                    ent_snap.is_none_or(|e| e.hp_current <= 0 || e.emp_disabled_ticks > 0);
+                if dead_or_emp {
+                    if self.notify_loiter_warhead_intercepted(rec.entity_id) {
+                        if let Some(e_mut) = entities.get_mut(rec.entity_id) {
+                            e_mut.hp_current = 0;
+                            e_mut.recompute_squad_alive();
+                        }
+                        lw += 1;
+                        continue;
+                    }
+                    // Mitigation cap reached (`5/12`): surviving warhead cannot be further nullified!
+                    if let Some(e_mut) = entities.get_mut(rec.entity_id) {
+                        if e_mut.hp_current <= 0 {
+                            e_mut.hp_current = 1;
+                        }
+                        e_mut.emp_disabled_ticks = 0;
+                        e_mut.status_flags &= !EntityStatusFlags::EMP_DISABLED;
+                    }
+                }
+                if rec.fuse_ticks <= 1 {
+                    self.loiter_warheads[lw as usize] = LoiterWarheadRecord::default();
+                    let strike_x = ent_snap.map_or(rec.target_x_cm, |e| e.pos_x_cm);
+                    let strike_y = ent_snap.map_or(rec.target_y_cm, |e| e.pos_y_cm);
+                    self.apply_radial_area_damage_ex(
+                        rec.owner_slot,
+                        rec.team_id,
+                        strike_x,
+                        strike_y,
+                        900,
+                        WeaponDamageType::AtgmTopAttack,
+                        rec.damage_hp,
+                        rec.emp_ticks,
+                        5_000,
+                        false,
+                        None,
+                        terrain,
+                        balance,
+                        economy,
+                        entities,
+                    );
+                    if let Some(e_mut) = entities.get_mut(rec.entity_id) {
+                        e_mut.hp_current = 0;
+                        e_mut.recompute_squad_alive();
+                    }
+                } else {
+                    rec.fuse_ticks -= 1;
+                    self.loiter_warheads[lw as usize] = rec;
+                }
+            }
+            lw += 1;
         }
 
         // 1. Step `SubterraneanBurrow` (`80t` telegraph -> surface emergence with `Bit5: DiscontinuousTeleport`)
@@ -1033,9 +1877,9 @@ impl TraitRegistry {
                         ent.pos_y_cm = op.dest_y_cm;
                         ent.status_flags &= !EntityStatusFlags::GARRISONED_OR_EMBARKED;
                         ent.status_flags |= EntityStatusFlags::DISCONTINUOUS_TELEPORT;
-                        if emerged_count < 16 {
-                            out_emerged_entities[emerged_count as usize] = op.entity_id;
-                            emerged_count += 1;
+                        if out.emerged_count < 16 {
+                            out.emerged_entities[out.emerged_count as usize] = op.entity_id;
+                            out.emerged_count += 1;
                         }
                     }
                 } else {
@@ -1064,70 +1908,73 @@ impl TraitRegistry {
         while sw < MAX_SUPERWEAPON_STRIKES {
             if self.superweapon_strikes[sw as usize].active {
                 if self.superweapon_strikes[sw as usize].next_wave_ticks <= 1 {
-                    let strike = self.superweapon_strikes[sw as usize];
+                    let mut strike = self.superweapon_strikes[sw as usize];
                     match strike.pattern {
                         SuperweaponPatternKind::SweepingBeam => {
-                            self.apply_radial_area_damage(
+                            let step_idx = (6_u8.saturating_sub(strike.waves_remaining)) as i32;
+                            let sweep_x = strike.center_x_cm + (-750 + (step_idx * 300));
+                            let mut hit_count = strike.sweep_hit_count;
+                            let mut hit_ids = strike.sweep_hit_ids;
+                            self.apply_radial_area_damage_ex(
                                 strike.owner_slot,
                                 strike.team_id,
-                                strike.center_x_cm,
+                                sweep_x,
                                 strike.center_y_cm,
-                                900,
+                                450,
                                 WeaponDamageType::HelionArcEnergy,
                                 2_200,
                                 70,
                                 5_000,
+                                false,
+                                Some((&mut hit_ids, &mut hit_count)),
                                 terrain,
                                 balance,
                                 economy,
                                 entities,
                             );
+                            strike.sweep_hit_count = hit_count;
+                            strike.sweep_hit_ids = hit_ids;
+                            self.superweapon_strikes[sw as usize] = strike;
                         }
                         SuperweaponPatternKind::StaggeredSalvo => {
-                            self.apply_radial_area_damage(
-                                strike.owner_slot,
-                                strike.team_id,
-                                strike.center_x_cm,
-                                strike.center_y_cm,
-                                1_050,
-                                WeaponDamageType::ArtilleryHeSiege,
-                                550,
-                                0,
-                                5_000,
-                                terrain,
-                                balance,
-                                economy,
-                                entities,
-                            );
-                            if strike.waves_remaining == 1 {
-                                self.spawn_hazmat_zone(
-                                    strike.owner_slot,
-                                    strike.team_id,
-                                    strike.center_x_cm,
-                                    strike.center_y_cm,
-                                    1_050,
-                                    60,
-                                    240,
-                                    true,
-                                );
+                            if out.salvo_shot_count < (out.salvo_shots.len() as u32) {
+                                let wave_num = 4_u8.saturating_sub(strike.waves_remaining);
+                                out.salvo_shots[out.salvo_shot_count as usize] =
+                                    PendingSuperweaponSalvoShot {
+                                        owner_slot: strike.owner_slot,
+                                        team_id: strike.team_id,
+                                        target_x_cm: strike.center_x_cm,
+                                        target_y_cm: strike.center_y_cm,
+                                        damage_hp: 550,
+                                        splash_radius_cm: 1_050,
+                                        // Only 1st of 3 cruise missiles is CIWS-interceptable (`-33%` max)!
+                                        interceptable: wave_num == 1,
+                                        spawn_hazmat_on_impact: strike.waves_remaining == 1,
+                                    };
+                                out.salvo_shot_count += 1;
                             }
                         }
                         SuperweaponPatternKind::SpawnLoiterers => {
-                            self.apply_radial_area_damage(
-                                strike.owner_slot,
-                                strike.team_id,
-                                strike.center_x_cm,
-                                strike.center_y_cm,
-                                900,
-                                WeaponDamageType::AtgmTopAttack,
-                                175,
-                                if strike.waves_remaining == 1 { 80 } else { 0 },
-                                5_000,
-                                terrain,
-                                balance,
-                                economy,
-                                entities,
-                            );
+                            let mut k: u32 = 0;
+                            while k < 12
+                                && out.loiter_spawn_count < (out.loiter_spawns.len() as u32)
+                            {
+                                let dx = (((k as i32) % 4) - 2) * 180 + 90;
+                                let dy = (((k as i32) / 4) - 1) * 180;
+                                out.loiter_spawns[out.loiter_spawn_count as usize] =
+                                    PendingLoiterSpawn {
+                                        strike_uid: strike.strike_uid,
+                                        owner_slot: strike.owner_slot,
+                                        spawn_x_cm: strike.center_x_cm + dx,
+                                        spawn_y_cm: strike.center_y_cm + dy,
+                                        target_x_cm: strike.center_x_cm + dx,
+                                        target_y_cm: strike.center_y_cm + dy,
+                                        damage_hp: 175,
+                                        emp_ticks: if k == 11 { 80 } else { 0 },
+                                    };
+                                out.loiter_spawn_count += 1;
+                                k += 1;
+                            }
                         }
                     }
                     if strike.waves_remaining <= 1 {
@@ -1138,7 +1985,7 @@ impl TraitRegistry {
                         {
                             SuperweaponPatternKind::StaggeredSalvo => 10,
                             SuperweaponPatternKind::SpawnLoiterers => 3,
-                            SuperweaponPatternKind::SweepingBeam => 1,
+                            SuperweaponPatternKind::SweepingBeam => 10,
                         };
                     }
                 } else {
@@ -1148,7 +1995,7 @@ impl TraitRegistry {
             sw += 1;
         }
 
-        // 4. Step `HazmatZone` lingering ground DoT (`1 Hz = every 20 ticks` for crisp integer damage,
+        // 4. Step `HazmatZone` lingering ground DoT (`1 Hz = every 20 ticks`,
         //    with `StaggeredSalvo` strictly capped `<= 300` total burn vs `Structure_Reinforced`!)
         let mut hz: u32 = 0;
         while hz < MAX_HAZMAT_ZONES {
@@ -1219,7 +2066,101 @@ impl TraitRegistry {
             hz += 1;
         }
 
-        // 5. Step `ShieldAura` regeneration (`1 Hz` out-of-combat shield recharge) & `SalvageCrate` TTL
+        // 4b. Step `Perimeter_Minefield` (`BuildingUpgradeFlags::PERIMETER_MINEFIELD`)
+        {
+            #[derive(Copy, Clone, Default)]
+            struct MineDetonation {
+                structure_id: u32,
+                owner_slot: u8,
+                team_id: u8,
+                x_cm: i32,
+                y_cm: i32,
+                radius_cm: i32,
+            }
+            let mut dets = [MineDetonation::default(); 16];
+            let mut det_count: u32 = 0;
+            {
+                let dense = entities.as_mut_slice();
+                let len = dense.len() as u32;
+                let mut si: u32 = 0;
+                while si < len {
+                    let s = &mut dense[si as usize];
+                    if s.hp_current > 0
+                        && s.is_completed_structure()
+                        && (s.upgrade_flags & BuildingUpgradeFlags::PERIMETER_MINEFIELD) != 0
+                    {
+                        s.minefield_recharge_ticks = s.minefield_recharge_ticks.saturating_sub(1);
+                        if s.minefield_recharge_ticks == 0 && det_count < 16 {
+                            let half_cm = ((s.footprint_w.max(s.footprint_h).max(1) as i32)
+                                * TILE_SIZE_CM)
+                                / 2;
+                            dets[det_count as usize] = MineDetonation {
+                                structure_id: s.entity_id,
+                                owner_slot: s.owner_slot,
+                                team_id: s.team_id,
+                                x_cm: s.pos_x_cm,
+                                y_cm: s.pos_y_cm,
+                                radius_cm: half_cm + 450,
+                            };
+                            det_count += 1;
+                        }
+                    }
+                    si += 1;
+                }
+            }
+            let mut di: u32 = 0;
+            while di < det_count {
+                let d = dets[di as usize];
+                let r_sq = (d.radius_cm as i64) * (d.radius_cm as i64);
+                let mut hit_pos: Option<(i32, i32)> = None;
+                let slice = entities.as_slice();
+                let len = slice.len() as u32;
+                let mut ei: u32 = 0;
+                while ei < len {
+                    let e = &slice[ei as usize];
+                    if e.hp_current > 0
+                        && e.kind == EntityKind::Unit
+                        && e.domain != crate::pathfinding::tile_packed::NavDomain::Air
+                        && (e.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) == 0
+                        && e.owner_slot != NEUTRAL_OWNER_SLOT
+                        && e.team_id != d.team_id
+                    {
+                        let dx = (e.pos_x_cm - d.x_cm) as i64;
+                        let dy = (e.pos_y_cm - d.y_cm) as i64;
+                        if dx * dx + dy * dy <= r_sq {
+                            hit_pos = Some((e.pos_x_cm, e.pos_y_cm));
+                            break;
+                        }
+                    }
+                    ei += 1;
+                }
+                if let Some((hx, hy)) = hit_pos {
+                    self.apply_radial_area_damage_ex(
+                        d.owner_slot,
+                        d.team_id,
+                        hx,
+                        hy,
+                        450,
+                        WeaponDamageType::AtKineticAp,
+                        450,
+                        0,
+                        0,
+                        false,
+                        None,
+                        terrain,
+                        balance,
+                        economy,
+                        entities,
+                    );
+                    if let Some(s_mut) = entities.get_mut(d.structure_id) {
+                        s_mut.minefield_recharge_ticks = 400;
+                    }
+                }
+                di += 1;
+            }
+        }
+
+        // 5. Step `ShieldAura` regeneration (`1 Hz` out-of-combat shield recharge)
         if current_tick.is_multiple_of(20) {
             let dense = entities.as_mut_slice();
             let len = dense.len() as u32;
@@ -1233,9 +2174,96 @@ impl TraitRegistry {
             }
         }
 
+        // 6. Step `SalvageCrate` pickups & TTL + GC stale `salvage_tiers` entries
+        let mut st_gc: u32 = 0;
+        while st_gc < MAX_SALVAGE_TIER_RECORDS {
+            let eid = self.salvage_tiers[st_gc as usize].entity_id;
+            if eid != 0 && !entities.get(eid).is_some_and(|e| e.hp_current > 0) {
+                self.salvage_tiers[st_gc as usize] = SalvageTierRecord::default();
+            }
+            st_gc += 1;
+        }
         let mut sc: u32 = 0;
         while sc < MAX_SALVAGE_CRATES {
             if self.salvage_crates[sc as usize].active {
+                let crate_rec = self.salvage_crates[sc as usize];
+                let mut collector_id = INVALID_ENTITY_ID;
+                let pick_r_sq = 450_i64 * 450_i64;
+                {
+                    let slice = entities.as_slice();
+                    let len = slice.len() as u32;
+                    let mut ei: u32 = 0;
+                    while ei < len {
+                        let e = &slice[ei as usize];
+                        if e.hp_current > 0
+                            && e.kind == EntityKind::Unit
+                            && e.domain != crate::pathfinding::tile_packed::NavDomain::Air
+                            && (e.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) == 0
+                            && (e.owner_slot as u32) < MAX_PLAYERS
+                            && (self.trait_mask_for(e.prototype_hash_id) & TraitBits::SALVAGE_DROP)
+                                != 0
+                        {
+                            let dx = (e.pos_x_cm - crate_rec.x_cm) as i64;
+                            let dy = (e.pos_y_cm - crate_rec.y_cm) as i64;
+                            if dx * dx + dy * dy <= pick_r_sq {
+                                collector_id = e.entity_id;
+                                break;
+                            }
+                        }
+                        ei += 1;
+                    }
+                }
+                if collector_id != INVALID_ENTITY_ID {
+                    self.salvage_crates[sc as usize] = SalvageCrateRecord::default();
+                    if let Some(c_mut) = entities.get_mut(collector_id) {
+                        let pslot = c_mut.owner_slot as u32;
+                        let has_scrap = economy.players[pslot as usize].researched_doctrine_id
+                            == prototype_hash_id_from_str("Scrap_Metallurgy");
+                        let cash = if has_scrap {
+                            ((crate_rec.credit_bonus as i64) * 12_500 / 10_000) as i32
+                        } else {
+                            crate_rec.credit_bonus
+                        };
+                        economy.players[pslot as usize].credits += cash;
+                        let max_tier: u8 = if has_scrap { 2 } else { 1 };
+                        let mut tier_idx: Option<u32> = None;
+                        let mut free_idx: Option<u32> = None;
+                        let mut ti: u32 = 0;
+                        while ti < MAX_SALVAGE_TIER_RECORDS {
+                            let rec = &self.salvage_tiers[ti as usize];
+                            if rec.entity_id == collector_id {
+                                tier_idx = Some(ti);
+                                break;
+                            }
+                            if free_idx.is_none() && rec.entity_id == 0 {
+                                free_idx = Some(ti);
+                            }
+                            ti += 1;
+                        }
+                        let use_idx = tier_idx.or(free_idx);
+                        if let Some(idx) = use_idx {
+                            let cur_tier = if tier_idx.is_some() {
+                                self.salvage_tiers[idx as usize].tier
+                            } else {
+                                0
+                            };
+                            if cur_tier < max_tier {
+                                self.salvage_tiers[idx as usize] = SalvageTierRecord {
+                                    entity_id: collector_id,
+                                    tier: cur_tier + 1,
+                                };
+                                let hp_bump = (c_mut.hp_max_base / 10).max(20);
+                                c_mut.hp_max_effective =
+                                    c_mut.hp_max_effective.saturating_add(hp_bump);
+                                c_mut.hp_current =
+                                    (c_mut.hp_current + hp_bump).min(c_mut.hp_max_effective);
+                                c_mut.recompute_squad_alive();
+                            }
+                        }
+                    }
+                    sc += 1;
+                    continue;
+                }
                 self.salvage_crates[sc as usize].remaining_ticks = self.salvage_crates[sc as usize]
                     .remaining_ticks
                     .saturating_sub(1);
@@ -1245,8 +2273,6 @@ impl TraitRegistry {
             }
             sc += 1;
         }
-
-        emerged_count
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1266,30 +2292,95 @@ impl TraitRegistry {
         economy: &mut EconomyProductionSystem,
         entities: &mut SparseSet<EntityState>,
     ) {
+        self.apply_radial_area_damage_ex(
+            attacker_slot,
+            attacker_team,
+            center_x_cm,
+            center_y_cm,
+            radius_cm,
+            damage_type,
+            raw_damage_hp,
+            emp_pulse_ticks,
+            self_splash_bps,
+            false,
+            None,
+            terrain,
+            balance,
+            economy,
+            entities,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_radial_area_damage_ex(
+        &self,
+        attacker_slot: u8,
+        attacker_team: u8,
+        center_x_cm: i32,
+        center_y_cm: i32,
+        radius_cm: i32,
+        damage_type: WeaponDamageType,
+        raw_damage_hp: i32,
+        emp_pulse_ticks: u16,
+        self_splash_bps: i32,
+        clears_cover: bool,
+        mut hit_tracker: Option<(&mut [u32; 32], &mut u8)>,
+        terrain: &TerrainGrid,
+        balance: &BalanceMatrix,
+        economy: &mut EconomyProductionSystem,
+        entities: &mut SparseSet<EntityState>,
+    ) {
         let r_sq = (radius_cm.max(1) as i64) * (radius_cm.max(1) as i64);
 
-        // Check whether any active enemy `is_tactical_dome` shields the strike area (`-40%` = `6000 bps` damage under dome)
+        // Snapshot tactical domes and shield auras before mutating `entities`.
         let mut dome_mitigated = false;
+        #[derive(Copy, Clone, Default)]
+        struct AuraSnapshot {
+            owner_slot: u8,
+            team_id: u8,
+            x_cm: i32,
+            y_cm: i32,
+            r_sq: i64,
+        }
+        let mut auras = [AuraSnapshot::default(); 16];
+        let mut aura_count: u32 = 0;
         {
             let slice = entities.as_slice();
             let len = slice.len() as u32;
             let mut i: u32 = 0;
             while i < len {
                 let d = &slice[i as usize];
-                if d.hp_current > 0
-                    && d.is_tactical_dome
-                    && d.is_completed_structure()
-                    && (d.owner_slot as u32) < MAX_PLAYERS
-                    && economy.players[d.owner_slot as usize]
-                        .power_tier
-                        .radar_and_domes_online()
-                {
-                    let dx = (center_x_cm - d.pos_x_cm) as i64;
-                    let dy = (center_y_cm - d.pos_y_cm) as i64;
-                    if dx * dx + dy * dy <= (12 * TILE_SIZE_CM as i64) * (12 * TILE_SIZE_CM as i64)
+                if d.hp_current > 0 {
+                    if d.is_tactical_dome
+                        && d.is_completed_structure()
+                        && (d.owner_slot as u32) < MAX_PLAYERS
+                        && economy.players[d.owner_slot as usize]
+                            .power_tier
+                            .radar_and_domes_online()
                     {
-                        dome_mitigated = true;
-                        break;
+                        let dx = (center_x_cm - d.pos_x_cm) as i64;
+                        let dy = (center_y_cm - d.pos_y_cm) as i64;
+                        if dx * dx + dy * dy
+                            <= (12 * TILE_SIZE_CM as i64) * (12 * TILE_SIZE_CM as i64)
+                        {
+                            dome_mitigated = true;
+                        }
+                    }
+                    if d.emp_disabled_ticks == 0
+                        && d.owner_slot != NEUTRAL_OWNER_SLOT
+                        && aura_count < 16
+                        && let Some(spec) = self.find_spec(d.prototype_hash_id)
+                        && (spec.trait_mask & TraitBits::SHIELD_AURA) != 0
+                    {
+                        let ar = spec.shield_aura_radius_cm.max(900) as i64;
+                        auras[aura_count as usize] = AuraSnapshot {
+                            owner_slot: d.owner_slot,
+                            team_id: d.team_id,
+                            x_cm: d.pos_x_cm,
+                            y_cm: d.pos_y_cm,
+                            r_sq: ar * ar,
+                        };
+                        aura_count += 1;
                     }
                 }
                 i += 1;
@@ -1307,6 +2398,21 @@ impl TraitRegistry {
                 i += 1;
                 continue;
             }
+            if let Some((ref ids, ref count)) = hit_tracker {
+                let mut already_hit = false;
+                let mut k: u32 = 0;
+                while k < (**count as u32).min(32) {
+                    if ids[k as usize] == e.entity_id {
+                        already_hit = true;
+                        break;
+                    }
+                    k += 1;
+                }
+                if already_hit {
+                    i += 1;
+                    continue;
+                }
+            }
             let dx = (e.pos_x_cm - center_x_cm) as i64;
             let dy = (e.pos_y_cm - center_y_cm) as i64;
             if dx * dx + dy * dy > r_sq {
@@ -1319,7 +2425,6 @@ impl TraitRegistry {
                 i += 1;
                 continue;
             }
-            let _ = terrain;
             let mut scale_bps: i64 = if is_friendly {
                 self_splash_bps as i64
             } else {
@@ -1328,7 +2433,41 @@ impl TraitRegistry {
             if dome_mitigated && !is_friendly {
                 scale_bps = (scale_bps * 6_000) / (BPS_SCALE as i64);
             }
-            let eff_bps = balance.base_multiplier_bps(damage_type, e.armor_class);
+            if !is_friendly && aura_count > 0 && e.owner_slot != NEUTRAL_OWNER_SLOT {
+                let mut ai: u32 = 0;
+                while ai < aura_count {
+                    let au = auras[ai as usize];
+                    if e.owner_slot == au.owner_slot || e.team_id == au.team_id {
+                        let adx = (e.pos_x_cm - au.x_cm) as i64;
+                        let ady = (e.pos_y_cm - au.y_cm) as i64;
+                        if adx * adx + ady * ady <= au.r_sq {
+                            scale_bps = (scale_bps * 7_500) / (BPS_SCALE as i64);
+                            break;
+                        }
+                    }
+                    ai += 1;
+                }
+            }
+            if !is_friendly && self.is_unit_under_iron_bastion_stim(e) {
+                scale_bps = (scale_bps * 6_500) / (BPS_SCALE as i64);
+            }
+            let cover_state = if clears_cover {
+                crate::combat::ballistics_384::determine_entity_cover_state(e, terrain)
+            } else {
+                crate::data::balance_matrix::CoverState::OpenGround
+            };
+            let eff_bps = if clears_cover {
+                balance.compute_effective_multiplier_bps(
+                    damage_type,
+                    e.armor_class,
+                    crate::data::balance_matrix::ImpactArc::Front,
+                    cover_state,
+                    true,
+                    0,
+                )
+            } else {
+                balance.base_multiplier_bps(damage_type, e.armor_class)
+            };
             let scaled_raw =
                 (((raw_damage_hp as i64) * scale_bps) / (BPS_SCALE as i64)).max(1) as i32;
             let mut final_dmg = BalanceMatrix::apply_multiplier_damage(scaled_raw, eff_bps);
@@ -1347,6 +2486,12 @@ impl TraitRegistry {
             }
             e.out_of_combat_ticks = 0;
             e.hit_flash_ticks = 3;
+            if let Some((ref mut ids, ref mut count)) = hit_tracker
+                && (**count as u32) < 32
+            {
+                ids[**count as usize] = e.entity_id;
+                **count += 1;
+            }
             if e.hp_current > 0
                 && emp_pulse_ticks > 0
                 && e.emp_grace_ticks == 0
@@ -1370,6 +2515,7 @@ impl TraitRegistry {
     }
 
     pub fn write_to_snapshot(&self, w: &mut SnapshotWriter<'_>) -> Result<(), SnapshotError> {
+        w.write_u32_le(self.next_sw_strike_uid)?;
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
             w.write_u16_le(self.production_vet_boost_ticks[p as usize])?;
@@ -1404,6 +2550,13 @@ impl TraitRegistry {
                 w.write_i32_le(s.center_y_cm)?;
                 w.write_u16_le(s.next_wave_ticks)?;
                 w.write_u8(s.waves_remaining)?;
+                w.write_u32_le(s.strike_uid)?;
+                w.write_u8(s.sweep_hit_count)?;
+                let mut k: u32 = 0;
+                while k < (s.sweep_hit_count as u32).min(32) {
+                    w.write_u32_le(s.sweep_hit_ids[k as usize])?;
+                    k += 1;
+                }
             }
             sw += 1;
         }
@@ -1446,10 +2599,96 @@ impl TraitRegistry {
             }
             sc += 1;
         }
+        let mut db: u32 = 0;
+        while db < MAX_DRONE_BAYS {
+            let rec = &self.drone_bays[db as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.carrier_entity_id)?;
+                w.write_u8(rec.owner_slot)?;
+                w.write_u8(rec.max_drones)?;
+                w.write_u16_le(rec.cooldown_remaining_ticks)?;
+                w.write_u16_le(rec.cooldown_max_ticks)?;
+                w.write_u32_le(rec.drone_ids[0])?;
+                w.write_u32_le(rec.drone_ids[1])?;
+            }
+            db += 1;
+        }
+        let mut hd: u32 = 0;
+        while hd < MAX_HOLO_DECOYS {
+            let rec = &self.holo_decoys[hd as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.entity_id)?;
+                w.write_u16_le(rec.remaining_ticks)?;
+            }
+            hd += 1;
+        }
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            let rec = &self.loiter_warheads[lw as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.strike_uid)?;
+                w.write_u32_le(rec.entity_id)?;
+                w.write_u8(rec.owner_slot)?;
+                w.write_u8(rec.team_id)?;
+                w.write_i32_le(rec.target_x_cm)?;
+                w.write_i32_le(rec.target_y_cm)?;
+                w.write_u16_le(rec.fuse_ticks)?;
+                w.write_i32_le(rec.damage_hp)?;
+                w.write_u16_le(rec.emp_ticks)?;
+            }
+            lw += 1;
+        }
+        let mut m: u32 = 0;
+        while m < (self.swarm_mitigations.len() as u32) {
+            let rec = &self.swarm_mitigations[m as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.strike_uid)?;
+                w.write_u8(rec.intercepted_count)?;
+                w.write_u8(rec.max_intercepts)?;
+            }
+            m += 1;
+        }
+        let mut ib: u32 = 0;
+        while ib < MAX_IRON_BASTION_STIMS {
+            let rec = &self.iron_bastion_stims[ib as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.source_entity_id)?;
+                w.write_u8(rec.owner_slot)?;
+                w.write_u8(rec.team_id)?;
+                w.write_i32_le(rec.center_x_cm)?;
+                w.write_i32_le(rec.center_y_cm)?;
+                w.write_i32_le(rec.radius_cm)?;
+                w.write_u16_le(rec.remaining_ticks)?;
+            }
+            ib += 1;
+        }
+        let mut pc: u32 = 0;
+        while pc < MAX_PHASE_CLOAK_BUFFS {
+            let rec = &self.phase_cloak_buffs[pc as usize];
+            w.write_bool(rec.active)?;
+            if rec.active {
+                w.write_u32_le(rec.entity_id)?;
+                w.write_u16_le(rec.remaining_ticks)?;
+            }
+            pc += 1;
+        }
+        let mut st: u32 = 0;
+        while st < MAX_SALVAGE_TIER_RECORDS {
+            let rec = &self.salvage_tiers[st as usize];
+            w.write_u32_le(rec.entity_id)?;
+            w.write_u8(rec.tier)?;
+            st += 1;
+        }
         Ok(())
     }
 
     pub fn read_from_snapshot(&mut self, r: &mut SnapshotReader<'_>) -> Result<(), SnapshotError> {
+        self.next_sw_strike_uid = r.read_u32_le()?;
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
             self.production_vet_boost_ticks[p as usize] = r.read_u16_le()?;
@@ -1480,16 +2719,34 @@ impl TraitRegistry {
         while sw < MAX_SUPERWEAPON_STRIKES {
             let active = r.read_bool()?;
             self.superweapon_strikes[sw as usize] = if active {
+                let pattern = SuperweaponPatternKind::from_u8(r.read_u8()?)
+                    .ok_or(SnapshotError::InvalidData)?;
+                let owner_slot = r.read_u8()?;
+                let team_id = r.read_u8()?;
+                let center_x_cm = r.read_i32_le()?;
+                let center_y_cm = r.read_i32_le()?;
+                let next_wave_ticks = r.read_u16_le()?;
+                let waves_remaining = r.read_u8()?;
+                let strike_uid = r.read_u32_le()?;
+                let sweep_hit_count = r.read_u8()?.min(32);
+                let mut sweep_hit_ids = [INVALID_ENTITY_ID; 32];
+                let mut k: u32 = 0;
+                while k < (sweep_hit_count as u32) {
+                    sweep_hit_ids[k as usize] = r.read_u32_le()?;
+                    k += 1;
+                }
                 ActiveSuperweaponStrike {
                     active: true,
-                    pattern: SuperweaponPatternKind::from_u8(r.read_u8()?)
-                        .ok_or(SnapshotError::InvalidData)?,
-                    owner_slot: r.read_u8()?,
-                    team_id: r.read_u8()?,
-                    center_x_cm: r.read_i32_le()?,
-                    center_y_cm: r.read_i32_le()?,
-                    next_wave_ticks: r.read_u16_le()?,
-                    waves_remaining: r.read_u8()?,
+                    pattern,
+                    owner_slot,
+                    team_id,
+                    center_x_cm,
+                    center_y_cm,
+                    next_wave_ticks,
+                    waves_remaining,
+                    strike_uid,
+                    sweep_hit_count,
+                    sweep_hit_ids,
                 }
             } else {
                 ActiveSuperweaponStrike::default()
@@ -1547,10 +2804,120 @@ impl TraitRegistry {
             };
             sc += 1;
         }
+        let mut db: u32 = 0;
+        while db < MAX_DRONE_BAYS {
+            let active = r.read_bool()?;
+            self.drone_bays[db as usize] = if active {
+                DroneBayCarrierRecord {
+                    active: true,
+                    carrier_entity_id: r.read_u32_le()?,
+                    owner_slot: r.read_u8()?,
+                    max_drones: r.read_u8()?,
+                    cooldown_remaining_ticks: r.read_u16_le()?,
+                    cooldown_max_ticks: r.read_u16_le()?,
+                    drone_ids: [r.read_u32_le()?, r.read_u32_le()?],
+                }
+            } else {
+                DroneBayCarrierRecord::default()
+            };
+            db += 1;
+        }
+        let mut hd: u32 = 0;
+        while hd < MAX_HOLO_DECOYS {
+            let active = r.read_bool()?;
+            self.holo_decoys[hd as usize] = if active {
+                HoloDecoyRecord {
+                    active: true,
+                    entity_id: r.read_u32_le()?,
+                    remaining_ticks: r.read_u16_le()?,
+                }
+            } else {
+                HoloDecoyRecord::default()
+            };
+            hd += 1;
+        }
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            let active = r.read_bool()?;
+            self.loiter_warheads[lw as usize] = if active {
+                LoiterWarheadRecord {
+                    active: true,
+                    strike_uid: r.read_u32_le()?,
+                    entity_id: r.read_u32_le()?,
+                    owner_slot: r.read_u8()?,
+                    team_id: r.read_u8()?,
+                    target_x_cm: r.read_i32_le()?,
+                    target_y_cm: r.read_i32_le()?,
+                    fuse_ticks: r.read_u16_le()?,
+                    damage_hp: r.read_i32_le()?,
+                    emp_ticks: r.read_u16_le()?,
+                }
+            } else {
+                LoiterWarheadRecord::default()
+            };
+            lw += 1;
+        }
+        let mut m: u32 = 0;
+        while m < (self.swarm_mitigations.len() as u32) {
+            let active = r.read_bool()?;
+            self.swarm_mitigations[m as usize] = if active {
+                SwarmMitigationRecord {
+                    active: true,
+                    strike_uid: r.read_u32_le()?,
+                    intercepted_count: r.read_u8()?,
+                    max_intercepts: r.read_u8()?,
+                }
+            } else {
+                SwarmMitigationRecord::default()
+            };
+            m += 1;
+        }
+        let mut ib: u32 = 0;
+        while ib < MAX_IRON_BASTION_STIMS {
+            let active = r.read_bool()?;
+            self.iron_bastion_stims[ib as usize] = if active {
+                IronBastionStimRecord {
+                    active: true,
+                    source_entity_id: r.read_u32_le()?,
+                    owner_slot: r.read_u8()?,
+                    team_id: r.read_u8()?,
+                    center_x_cm: r.read_i32_le()?,
+                    center_y_cm: r.read_i32_le()?,
+                    radius_cm: r.read_i32_le()?,
+                    remaining_ticks: r.read_u16_le()?,
+                }
+            } else {
+                IronBastionStimRecord::default()
+            };
+            ib += 1;
+        }
+        let mut pc: u32 = 0;
+        while pc < MAX_PHASE_CLOAK_BUFFS {
+            let active = r.read_bool()?;
+            self.phase_cloak_buffs[pc as usize] = if active {
+                PhaseCloakBuffRecord {
+                    active: true,
+                    entity_id: r.read_u32_le()?,
+                    remaining_ticks: r.read_u16_le()?,
+                }
+            } else {
+                PhaseCloakBuffRecord::default()
+            };
+            pc += 1;
+        }
+        let mut st: u32 = 0;
+        while st < MAX_SALVAGE_TIER_RECORDS {
+            self.salvage_tiers[st as usize] = SalvageTierRecord {
+                entity_id: r.read_u32_le()?,
+                tier: r.read_u8()?,
+            };
+            st += 1;
+        }
         Ok(())
     }
 
     pub fn hash_into(&self, h: &mut DeterministicXxh64) {
+        h.write_u32_le(self.next_sw_strike_uid);
         let mut p: u32 = 0;
         while p < MAX_PLAYERS {
             h.write_u16_le(self.production_vet_boost_ticks[p as usize]);
@@ -1580,6 +2947,8 @@ impl TraitRegistry {
                 h.write_i32_le(s.center_y_cm);
                 h.write_u16_le(s.next_wave_ticks);
                 h.write_u8(s.waves_remaining);
+                h.write_u32_le(s.strike_uid);
+                h.write_u8(s.sweep_hit_count);
             }
             sw += 1;
         }
@@ -1617,6 +2986,78 @@ impl TraitRegistry {
                 h.write_u16_le(c.remaining_ticks);
             }
             sc += 1;
+        }
+        let mut db: u32 = 0;
+        while db < MAX_DRONE_BAYS {
+            let rec = &self.drone_bays[db as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.carrier_entity_id);
+                h.write_u16_le(rec.cooldown_remaining_ticks);
+                h.write_u32_le(rec.drone_ids[0]);
+                h.write_u32_le(rec.drone_ids[1]);
+            }
+            db += 1;
+        }
+        let mut hd: u32 = 0;
+        while hd < MAX_HOLO_DECOYS {
+            let rec = &self.holo_decoys[hd as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.entity_id);
+                h.write_u16_le(rec.remaining_ticks);
+            }
+            hd += 1;
+        }
+        let mut lw: u32 = 0;
+        while lw < MAX_LOITER_WARHEADS {
+            let rec = &self.loiter_warheads[lw as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.strike_uid);
+                h.write_u32_le(rec.entity_id);
+                h.write_u16_le(rec.fuse_ticks);
+            }
+            lw += 1;
+        }
+        let mut m: u32 = 0;
+        while m < (self.swarm_mitigations.len() as u32) {
+            let rec = &self.swarm_mitigations[m as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.strike_uid);
+                h.write_u8(rec.intercepted_count);
+            }
+            m += 1;
+        }
+        let mut ib: u32 = 0;
+        while ib < MAX_IRON_BASTION_STIMS {
+            let rec = &self.iron_bastion_stims[ib as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.source_entity_id);
+                h.write_u16_le(rec.remaining_ticks);
+            }
+            ib += 1;
+        }
+        let mut pc: u32 = 0;
+        while pc < MAX_PHASE_CLOAK_BUFFS {
+            let rec = &self.phase_cloak_buffs[pc as usize];
+            h.write_u8(u8::from(rec.active));
+            if rec.active {
+                h.write_u32_le(rec.entity_id);
+                h.write_u16_le(rec.remaining_ticks);
+            }
+            pc += 1;
+        }
+        let mut st: u32 = 0;
+        while st < MAX_SALVAGE_TIER_RECORDS {
+            let rec = &self.salvage_tiers[st as usize];
+            if rec.entity_id != 0 {
+                h.write_u32_le(rec.entity_id);
+                h.write_u8(rec.tier);
+            }
+            st += 1;
         }
     }
 }

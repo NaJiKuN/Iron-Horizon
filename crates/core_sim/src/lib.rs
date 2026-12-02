@@ -59,8 +59,12 @@ pub use data::canonical_map_hasher::{
     sha256_hex_lowercase,
 };
 pub use data::faction_registry::{
-    AltitudeBand, BuildLineKind, CounterPillar, FactionBlueprint, FactionRegistry,
-    FactionRegistryError, ProductionCategory, StructureBlueprint, SubCommanderBlueprint,
+    ActiveAbilityBlueprint, AltitudeBand, BuildLineKind, BuildingUpgradeBlueprint,
+    CANONICAL_FULL_ROSTER_NEUTRAL_SUB_COUNT, CANONICAL_FULL_ROSTER_STRUCTURE_COUNT,
+    CANONICAL_FULL_ROSTER_TOTAL_COUNT, CANONICAL_FULL_ROSTER_UNIT_COUNT, CounterPillar,
+    DoctrineBlueprint, FactionBlueprint, FactionRegistry, FactionRegistryError,
+    GeneralPowerBlueprint, GlobalGeneralPowerSpec, NeutralAndSubEntityBlueprint,
+    ProductionCategory, StructureBlueprint, SubCommanderBlueprint, SuperweaponSpecBlueprint,
     UnitBlueprint, WeaponBlueprint, prototype_hash_id_from_str,
 };
 pub use data::socket_tables::{

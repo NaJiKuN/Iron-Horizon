@@ -48,6 +48,9 @@ pub fn run(
     let mut errors = Vec::new();
     let mut full_faction_registry = FactionRegistry::new();
     let mut seen_canonical_factions = BTreeSet::new();
+    let mut seen_neutral_sub = false;
+    let mut seen_general_powers = false;
+    let mut asset_manifest_doc: Option<PureIntJsonValue> = None;
 
     for (rel_path, full_path) in &json_files {
         let raw = fs::read_to_string(full_path)
@@ -66,15 +69,71 @@ pub fn run(
                     "'{rel_path}' failed full-faction registry load: {e:?}"
                 ));
             }
+        } else if rel_path == "data/neutral_and_sub_entities.json" {
+            seen_neutral_sub = true;
+            if let Err(e) = full_faction_registry.load_neutral_and_sub_entities_str(&raw) {
+                errors.push(format!(
+                    "'{rel_path}' failed neutral/sub-entity registry load: {e:?}"
+                ));
+            }
+        } else if rel_path == "data/general_powers.json" {
+            seen_general_powers = true;
+            if let Err(e) = full_faction_registry.load_general_powers_str(&raw) {
+                errors.push(format!(
+                    "'{rel_path}' failed general_powers registry load: {e:?}"
+                ));
+            }
+        } else if rel_path == "data/asset_manifest.json"
+            && let Ok(doc) = parse_pure_int_json(&raw)
+        {
+            asset_manifest_doc = Some(doc);
         }
     }
 
-    if seen_canonical_factions.len() == 3
-        && let Err(e) = full_faction_registry.validate_full_roster_counts()
-    {
-        errors.push(format!(
-            "canonical 3-faction roster failed 48-structure / 87-unit count check: {e:?}"
-        ));
+    if seen_canonical_factions.len() == 3 {
+        if seen_neutral_sub && seen_general_powers {
+            if let Err(e) = full_faction_registry.validate_full_149_roster() {
+                errors.push(format!(
+                    "canonical 149-entity roster failed full validation: {e:?}"
+                ));
+            }
+            if let Some(ref mdoc) = asset_manifest_doc
+                && let Some(entries) = mdoc
+                    .get_field("entities")
+                    .and_then(PureIntJsonValue::as_object)
+            {
+                let mut expected_ids = BTreeSet::new();
+                for fb in full_faction_registry.factions.values() {
+                    for sid in fb.structures.keys() {
+                        expected_ids.insert(sid.clone());
+                    }
+                    for uid in fb.units.keys() {
+                        expected_ids.insert(uid.clone());
+                    }
+                }
+                for nid in full_faction_registry.neutral_entities.keys() {
+                    expected_ids.insert(nid.clone());
+                }
+                for eid in &expected_ids {
+                    if !entries.contains_key(eid) {
+                        errors.push(format!(
+                            "data/asset_manifest.json missing canonical entity '{eid}'"
+                        ));
+                    }
+                }
+                for eid in entries.keys() {
+                    if !expected_ids.contains(eid) {
+                        errors.push(format!(
+                            "data/asset_manifest.json contains non-canonical entity '{eid}'"
+                        ));
+                    }
+                }
+            }
+        } else if let Err(e) = full_faction_registry.validate_full_roster_counts() {
+            errors.push(format!(
+                "canonical 3-faction roster failed 48-structure / 87-unit count check: {e:?}"
+            ));
+        }
     }
 
     if !errors.is_empty() {
@@ -118,7 +177,42 @@ fn collect_json_files(
     Ok(())
 }
 
+const FORBIDDEN_LEGACY_TRADEMARKS: &[&str] = &[
+    "tiberium",
+    "red alert",
+    "command & conquer",
+    "generals zero hour",
+    "kirov",
+    "scud storm",
+    "particle cannon",
+    "iron curtain",
+    "chronosphere",
+    "mammoth tank",
+    "apocalypse tank",
+    "overlord tank",
+    "aurora bomber",
+    "jarmen kell",
+    "black lotus",
+    "colonel burton",
+    "brotherhood of nod",
+    "global defense initiative",
+];
+
+fn scan_legacy_trademarks(rel_path: &str, raw: &str) -> Result<(), String> {
+    let lower = raw.to_ascii_lowercase();
+    for term in FORBIDDEN_LEGACY_TRADEMARKS {
+        if lower.contains(term) {
+            return Err(format!(
+                "'{rel_path}' contains forbidden legacy trademark string '{term}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_ruleset_json_document(rel_path: &str, raw: &str) -> Result<(), String> {
+    scan_legacy_trademarks(rel_path, raw)?;
+
     let doc = parse_pure_int_json(raw).map_err(|e| {
         format!(
             "'{rel_path}' failed PureIntJson parse at byte {}: {:?}",
@@ -134,6 +228,14 @@ pub fn validate_ruleset_json_document(rel_path: &str, raw: &str) -> Result<(), S
     } else if rel_path == "data/sockets_m02_tables.json" {
         SocketTables::from_json_value(&doc)
             .map_err(|e| format!("'{rel_path}' failed SocketTables schema validation: {e:?}"))?;
+    } else if rel_path == "data/neutral_and_sub_entities.json" {
+        let mut reg = FactionRegistry::new();
+        reg.load_neutral_and_sub_entities_value(&doc)
+            .map_err(|e| format!("'{rel_path}' failed neutral/sub-entity validation: {e:?}"))?;
+    } else if rel_path == "data/general_powers.json" {
+        let mut reg = FactionRegistry::new();
+        reg.load_general_powers_value(&doc)
+            .map_err(|e| format!("'{rel_path}' failed general_powers validation: {e:?}"))?;
     } else if rel_path.starts_with("data/factions/") {
         let require_pillars = matches!(
             rel_path,
@@ -358,6 +460,21 @@ fn run_self_tests() -> Result<String, String> {
                     }
                 ]
             }"#,
+        ),
+        (
+            "neutral_missing_armor_class",
+            "data/neutral_and_sub_entities.json",
+            r#"{"entities": [{"id": "tech_oil_derrick"}]}"#,
+        ),
+        (
+            "general_power_invalid_tier",
+            "data/general_powers.json",
+            r#"{"general_powers": [{"id": "Bad_Power", "tier": 9, "factions": ["atc"]}]}"#,
+        ),
+        (
+            "legacy_trademark_string",
+            "data/factions/probe.json",
+            r#"{"faction_id": "atc", "structures": [{"id": "kirov_hangar", "armor_class": "Structure_Light"}], "units": []}"#,
         ),
     ];
 

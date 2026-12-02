@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use core_sim::data::pure_int_json::{PureIntJsonValue, parse_pure_int_json};
 use core_sim::{
     AiDifficulty, AiPersonality, AiPlayerConfig, AiWeatherModifiers, AltitudeBand, BalanceMatrix,
     CardinalDir, CommandHeader, CommandOpcode, DecodedPlayerTurnBatch, FactionRegistry,
@@ -35,6 +36,11 @@ use crate::visual_material_binder::DynamicFowMaterialBinder;
 const BALANCE_JSON: &str = include_str!("../../../data/balance_matrix.json");
 const SOCKETS_JSON: &str = include_str!("../../../data/sockets_m02_tables.json");
 const MINI_FACTIONS_JSON: &str = include_str!("../../../data/factions/vertical_slice_mini.json");
+const ATC_FACTION_JSON: &str = include_str!("../../../data/factions/atc.json");
+const VID_FACTION_JSON: &str = include_str!("../../../data/factions/vid.json");
+const HFS_FACTION_JSON: &str = include_str!("../../../data/factions/hfs.json");
+const NEUTRAL_SUB_JSON: &str = include_str!("../../../data/neutral_and_sub_entities.json");
+const GENERAL_POWERS_JSON: &str = include_str!("../../../data/general_powers.json");
 const ASSET_MANIFEST_JSON: &str = include_str!("../../../data/asset_manifest.json");
 
 pub const SIM_TICK_DT_SEC: f64 = 0.05; // 20 Hz deterministic tick
@@ -312,19 +318,234 @@ impl IronHorizonSimBridge {
         difficulty: i32,
         personality: i32,
     ) -> bool {
+        self.configure_ai_player_with_sub_commander(
+            player_slot,
+            difficulty,
+            personality,
+            GString::new(),
+        )
+    }
+
+    /// Enables/configures the faction-agnostic `4`-Layer Adaptive AI on `player_slot` (`0..7`)
+    /// with an optional canonical Sub-Commander ID (e.g., `"atc_sterling_helion_def"`).
+    #[func]
+    pub fn configure_ai_player_with_sub_commander(
+        &mut self,
+        player_slot: i32,
+        difficulty: i32,
+        personality: i32,
+        sub_commander_id: GString,
+    ) -> bool {
         if !(0..8).contains(&player_slot) {
             return false;
         }
         let Some(world) = self.sim_world.as_mut() else {
             return false;
         };
-        let cfg = Self::ai_config_from_ints(difficulty, personality);
+        let mut cfg = Self::ai_config_from_ints(difficulty, personality);
+        let sc_str = sub_commander_id.to_string();
+        let trimmed = sc_str.trim();
+        if !trimmed.is_empty() {
+            cfg.sub_commander_hash = prototype_hash_id_from_str(trimmed);
+        }
         world.configure_ai_player_from_registry(
             player_slot as u8,
             &self.faction_registry,
             None,
             cfg,
         )
+    }
+
+    /// Boots a 3-faction (`ATC` + `VID` + `HFS`) + Naval + Neutral/Sub-Entity full `149`-entity roster
+    /// showcase loading all `10` logical pixel atlases simultaneously (`MatchAtlasLoadPlan` full 3-faction naval).
+    #[func]
+    pub fn boot_full_roster_showcase(
+        &mut self,
+        map_w: i32,
+        map_h: i32,
+        seed: i64,
+        sub_cmdr_slot0: GString,
+        sub_cmdr_slot1: GString,
+        sub_cmdr_slot2: GString,
+    ) -> bool {
+        let width = map_w.clamp(64, 256) as u16;
+        let height = map_h.clamp(64, 256) as u16;
+        let Ok(built) = Self::build_full_roster_showcase_world(
+            width,
+            height,
+            seed as u64,
+            &sub_cmdr_slot0.to_string(),
+            &sub_cmdr_slot1.to_string(),
+            &sub_cmdr_slot2.to_string(),
+        ) else {
+            return false;
+        };
+        self.loaded_first_spawn_cm = built.first_spawn_cm;
+        let full_plan = MatchAtlasLoadPlan::new(
+            &[
+                FactionVisualSlot::Atc,
+                FactionVisualSlot::Vid,
+                FactionVisualSlot::Hfs,
+            ],
+            true,
+        );
+        self.finalize_world_boot_with_plan(
+            built.world,
+            built.registry,
+            built.manifest,
+            built.player_count,
+            built.has_navigable_water,
+            built.map_id,
+            built.map_hash_sha256,
+            built.preset_id,
+            full_plan,
+        );
+        true
+    }
+
+    #[func]
+    pub fn loaded_atlas_count(&self) -> i32 {
+        self.multimesh_pools
+            .as_ref()
+            .map(|p| p.plan.loaded_atlas_count() as i32)
+            .unwrap_or(0)
+    }
+
+    /// Returns a comprehensive M07a roster & `AssetManifest` audit dictionary across all
+    /// `3` full factions (`ATC`, `VID`, `HFS`), `9` Sub-Commanders, and `149/149` canonical entities.
+    #[func]
+    pub fn get_full_roster_manifest_report(&self) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Ok(registry) = Self::load_full_canonical_faction_registry() else {
+            out.set("ok", false);
+            out.set("error", "load_full_canonical_faction_registry_failed");
+            return out;
+        };
+        let Ok(manifest) = AssetManifest::from_json_str(ASSET_MANIFEST_JSON) else {
+            out.set("ok", false);
+            out.set("error", "asset_manifest_parse_failed");
+            return out;
+        };
+
+        let mut structure_count: i32 = 0;
+        let mut unit_count: i32 = 0;
+        let mut doctrine_count: i32 = 0;
+        let mut sub_cmdr_ids = VarArray::new();
+        let mut missing_manifest = VarArray::new();
+        let mut lut_overflow = VarArray::new();
+
+        for fb in registry.factions.values() {
+            structure_count += fb.structures.len() as i32;
+            unit_count += fb.units.len() as i32;
+            doctrine_count += fb.doctrines.len() as i32;
+            for sc in &fb.sub_commanders {
+                let gs = GString::from(sc.id.as_str());
+                sub_cmdr_ids.push(&gs.to_variant());
+            }
+            for s in fb.structures.values() {
+                Self::check_manifest_entry_bounds(
+                    &manifest,
+                    &s.id,
+                    &mut missing_manifest,
+                    &mut lut_overflow,
+                );
+            }
+            for u in fb.units.values() {
+                Self::check_manifest_entry_bounds(
+                    &manifest,
+                    &u.id,
+                    &mut missing_manifest,
+                    &mut lut_overflow,
+                );
+            }
+        }
+        for nid in registry.neutral_entities.keys() {
+            Self::check_manifest_entry_bounds(
+                &manifest,
+                nid,
+                &mut missing_manifest,
+                &mut lut_overflow,
+            );
+        }
+
+        let neutral_sub_count = registry.neutral_entities.len() as i32;
+        let total_canonical = structure_count + unit_count + neutral_sub_count;
+        let all_10_plan = MatchAtlasLoadPlan::new(
+            &[
+                FactionVisualSlot::Atc,
+                FactionVisualSlot::Vid,
+                FactionVisualSlot::Hfs,
+            ],
+            true,
+        );
+
+        let mut active_missing = 0_i32;
+        if let Some(world) = self.sim_world.as_deref() {
+            let _ = world;
+            for id in self.archetypes.values() {
+                if !manifest.entities.contains_key(&id.prototype_id) {
+                    active_missing += 1;
+                }
+            }
+        }
+
+        let all_ok = registry.factions.len() == 3
+            && structure_count == 48
+            && unit_count == 87
+            && neutral_sub_count == 14
+            && total_canonical == 149
+            && sub_cmdr_ids.len() == 9
+            && doctrine_count == 9
+            && registry.global_general_powers.len() == 8
+            && manifest.atlases.len() == 10
+            && manifest.entities.len() == 149
+            && missing_manifest.is_empty()
+            && lut_overflow.is_empty()
+            && active_missing == 0;
+
+        out.set("ok", all_ok);
+        out.set("faction_count", registry.factions.len() as i32);
+        out.set("structure_count", structure_count);
+        out.set("unit_count", unit_count);
+        out.set("neutral_sub_count", neutral_sub_count);
+        out.set("total_canonical_entities", total_canonical);
+        out.set("sub_commander_count", sub_cmdr_ids.len() as i32);
+        out.set("sub_commander_ids", &sub_cmdr_ids);
+        out.set("doctrine_count", doctrine_count);
+        out.set(
+            "general_power_count",
+            registry.global_general_powers.len() as i32,
+        );
+        out.set("manifest_atlas_count", manifest.atlases.len() as i32);
+        out.set("manifest_entity_count", manifest.entities.len() as i32);
+        out.set("loaded_atlas_count", self.loaded_atlas_count());
+        out.set(
+            "all_10_atlases_spec_vram_bytes",
+            all_10_plan.total_entity_atlas_vram_bytes() as i64,
+        );
+        out.set("missing_manifest_entities", &missing_manifest);
+        out.set("lut_overflow_entities", &lut_overflow);
+        out
+    }
+
+    /// Headlessly verifies in a scratch `SimWorld` that all `48` structures, `87` units,
+    /// `14` neutral/sub-entities (`149/149`), and all `9` Sub-Commanders register, spawn,
+    /// resolve valid `AssetManifest` entries (`<= 2047`), and step deterministically.
+    #[func]
+    pub fn verify_all_9_sub_commanders_and_149_spawns(&self) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Ok(report) = Self::run_149_entity_and_9_sub_commander_audit() else {
+            out.set("ok", false);
+            return out;
+        };
+        out.set("ok", report.ok);
+        out.set("verified_structures", report.verified_structures);
+        out.set("verified_units", report.verified_units);
+        out.set("verified_neutral_sub", report.verified_neutral_sub);
+        out.set("verified_sub_commanders", report.verified_sub_commanders);
+        out.set("verified_atlases", report.verified_atlases);
+        out.set("max_lut_frame_idx", report.max_lut_frame_idx);
+        out
     }
 
     #[func]
@@ -1705,6 +1926,73 @@ impl IronHorizonSimBridge {
                 );
             }
         }
+
+        // Also mirror `SimWorld::register_neutral_and_sub_entities_json` (`next_arch = 4000..`)
+        if let Ok(doc) = parse_pure_int_json(NEUTRAL_SUB_JSON) {
+            let mut neutral_arch: u16 = 4_000;
+            for key in ["sub_entities", "neutral_entities", "entities"] {
+                if let Some(arr) = doc.get_field(key).and_then(PureIntJsonValue::as_array) {
+                    for item in arr {
+                        let Some(id_str) = item.get_field("id").and_then(PureIntJsonValue::as_str)
+                        else {
+                            continue;
+                        };
+                        let arch = neutral_arch;
+                        neutral_arch = neutral_arch.saturating_add(1);
+                        let proto_hash = prototype_hash_id_from_str(id_str);
+                        self.proto_hash_by_name
+                            .insert(String::from(id_str), proto_hash);
+                        let mf_rec = manifest.entities.get(id_str);
+                        let f_slot =
+                            mf_rec.and_then(|r| FactionVisualSlot::from_id_prefix(&r.atlas_id));
+                        let category = item
+                            .get_field("category")
+                            .and_then(PureIntJsonValue::as_str)
+                            .unwrap_or("");
+                        let is_structure =
+                            matches!(category, "SupplyNode" | "NeutralStructure" | "CivGarrison");
+                        let domain_str = item
+                            .get_field("domain")
+                            .and_then(PureIntJsonValue::as_str)
+                            .unwrap_or("Ground");
+                        let is_aircraft = domain_str == "Air";
+                        let is_naval_only = domain_str == "Naval";
+                        let hull_dirs = mf_rec.map(|r| r.hull_directions).unwrap_or(1);
+                        let frame_wh = mf_rec.map(|r| r.frame_size_px).unwrap_or((64, 64));
+                        let base_frame = mf_rec.map(|r| r.resolved_base_frame_idx).unwrap_or(0);
+
+                        self.archetypes.insert(
+                            arch,
+                            ArchetypeVisualEntry {
+                                archetype_id: arch,
+                                prototype_id: String::from(id_str),
+                                prototype_hash_id: proto_hash,
+                                faction: f_slot,
+                                is_structure,
+                                is_naval_only,
+                                is_infantry_or_hero: false,
+                                is_aircraft,
+                                is_strike_jet: false,
+                                has_turret: false,
+                                hull_directions: hull_dirs,
+                                turret_directions: 0,
+                                base_frame_idx: base_frame,
+                                turret_base_frame_idx: 0,
+                                barrel_droop_frame_idx: 0,
+                                frame_size_px: frame_wh,
+                                turret_pivot_offset_m: Vector3::ZERO,
+                                pick_profile: ArchetypePickProfile {
+                                    is_structure,
+                                    is_aircraft,
+                                    half_extents_m: Vector3::new(1.5, 1.5, 1.5),
+                                    ground_disc_radius_m: if is_aircraft { 1.4 } else { 1.2 },
+                                },
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn advance_single_sim_tick(&mut self) {
@@ -1873,7 +2161,8 @@ impl IronHorizonSimBridge {
             };
 
             let w_m = (arch.frame_size_px.0 as f32) * METERS_PER_PIXEL;
-            let faction = arch.faction.unwrap_or(FactionVisualSlot::Atc);
+            let faction_opt = arch.faction;
+            let faction = faction_opt.unwrap_or(FactionVisualSlot::Atc);
 
             if arch.is_structure {
                 let dmg_offset = if ent.hp_ratio_bps == 0 {
@@ -1887,7 +2176,9 @@ impl IronHorizonSimBridge {
                 };
                 let frame_idx = arch.base_frame_idx.saturating_add(dmg_offset);
                 let custom = pack_entity_instance_custom_fp16_safe(frame_idx, &ent, true);
-                let body_key = if arch.is_naval_only {
+                let body_key = if faction_opt.is_none() {
+                    MultiMeshBucketKey::NeutralProps
+                } else if arch.is_naval_only {
                     MultiMeshBucketKey::NavalHull(faction)
                 } else {
                     MultiMeshBucketKey::BuildingsBody(faction)
@@ -1970,7 +2261,9 @@ impl IronHorizonSimBridge {
                     arch.base_frame_idx + (dir as u16)
                 };
                 let custom = pack_entity_instance_custom_fp16_safe(frame_idx, &ent, false);
-                let hull_key = if arch.is_naval_only {
+                let hull_key = if faction_opt.is_none() {
+                    MultiMeshBucketKey::NeutralProps
+                } else if arch.is_naval_only {
                     MultiMeshBucketKey::NavalHull(faction)
                 } else {
                     MultiMeshBucketKey::UnitsHull(faction)
@@ -2261,6 +2554,36 @@ impl IronHorizonSimBridge {
         map_hash_sha256: String,
         preset_id: String,
     ) {
+        let has_naval =
+            has_navigable_water || world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
+        let plan =
+            MatchAtlasLoadPlan::new(&[FactionVisualSlot::Atc, FactionVisualSlot::Vid], has_naval);
+        self.finalize_world_boot_with_plan(
+            world,
+            registry,
+            manifest,
+            player_count,
+            has_naval,
+            map_id,
+            map_hash_sha256,
+            preset_id,
+            plan,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_world_boot_with_plan(
+        &mut self,
+        world: Box<SimWorld>,
+        registry: FactionRegistry,
+        manifest: AssetManifest,
+        player_count: u8,
+        has_navigable_water: bool,
+        map_id: String,
+        map_hash_sha256: String,
+        preset_id: String,
+        plan: MatchAtlasLoadPlan,
+    ) {
         let width = world.map_width();
         let height = world.map_height();
 
@@ -2297,8 +2620,6 @@ impl IronHorizonSimBridge {
         let has_naval =
             has_navigable_water || world.terrain_tiles().iter().any(|t| t.is_deep_naval_only());
         self.loaded_has_navigable_water = has_naval;
-        let plan =
-            MatchAtlasLoadPlan::new(&[FactionVisualSlot::Atc, FactionVisualSlot::Vid], has_naval);
 
         self.terrain_chunks.teardown();
         if let Some(mut old_pools) = self.multimesh_pools.take() {
@@ -2566,6 +2887,508 @@ impl IronHorizonSimBridge {
             sub_commander_hash: 0,
         }
     }
+
+    fn load_full_canonical_faction_registry() -> Result<FactionRegistry, &'static str> {
+        let mut registry = FactionRegistry::new();
+        registry
+            .load_full_canonical_bundle(
+                ATC_FACTION_JSON,
+                VID_FACTION_JSON,
+                HFS_FACTION_JSON,
+                NEUTRAL_SUB_JSON,
+                GENERAL_POWERS_JSON,
+            )
+            .map_err(|_| "load_full_canonical_bundle_failed")?;
+        Ok(registry)
+    }
+
+    fn check_manifest_entry_bounds(
+        manifest: &AssetManifest,
+        entity_id: &str,
+        missing_out: &mut VarArray,
+        overflow_out: &mut VarArray,
+    ) {
+        let Some(rec) = manifest.entities.get(entity_id) else {
+            let gs = GString::from(entity_id);
+            missing_out.push(&gs.to_variant());
+            return;
+        };
+        if !manifest.atlases.contains_key(&rec.atlas_id) {
+            let gs = GString::from(entity_id);
+            missing_out.push(&gs.to_variant());
+            return;
+        }
+        let max_idx = rec
+            .resolved_base_frame_idx
+            .max(rec.turret_base_frame_idx)
+            .max(rec.barrel_droop_frame_idx);
+        if max_idx > 2_047 {
+            let gs = GString::from(entity_id);
+            overflow_out.push(&gs.to_variant());
+        }
+    }
+
+    fn build_full_roster_showcase_world(
+        map_w: u16,
+        map_h: u16,
+        seed: u64,
+        sub_cmdr_slot0: &str,
+        sub_cmdr_slot1: &str,
+        sub_cmdr_slot2: &str,
+    ) -> Result<BuiltOfficialMapState, &'static str> {
+        let balance = BalanceMatrix::from_json_str(BALANCE_JSON).map_err(|_| "bad_balance")?;
+        let sockets = SocketTables::from_json_str(SOCKETS_JSON).map_err(|_| "bad_sockets")?;
+        let registry = Self::load_full_canonical_faction_registry()?;
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).map_err(|_| "bad_mf")?;
+
+        let mut world = Box::new(SimWorld::new(map_w, map_h, seed, true, balance, sockets));
+        world
+            .register_faction_registry(&registry)
+            .map_err(|_| "register_factions_failed")?;
+        world
+            .register_neutral_and_sub_entities_json(NEUTRAL_SUB_JSON)
+            .map_err(|_| "register_neutral_failed")?;
+
+        // Sculpt coastal water strip starting at y = 36 so land bases, cliffs, and naval fleets
+        // across ALL 3 factions (`ATC`, `VID`, `HFS`) sit cleanly in view and within sensor range.
+        let water_y0 = (map_h / 2).clamp(32, 36);
+        for ty in water_y0..map_h {
+            for tx in 0..map_w {
+                let tile = if ty <= water_y0 + 1 {
+                    TilePacked4B::shallow_amphib_water(0, 0)
+                } else {
+                    TilePacked4B::deep_naval_water(0, 0)
+                };
+                world.terrain.set_tile(tx, ty, tile, 0);
+            }
+        }
+        for ty in 16..=21_u16 {
+            for tx in 24..=32_u16 {
+                world
+                    .terrain
+                    .set_tile(tx, ty, TilePacked4B::flat_dry_land(1, 1), 0);
+            }
+        }
+
+        world.economy.configure_player(
+            0,
+            0,
+            10_000,
+            prototype_hash_id_from_str("atc_command_hq"),
+            prototype_hash_id_from_str("atc_command_mcr"),
+        );
+        world.economy.configure_player(
+            1,
+            1,
+            10_000,
+            prototype_hash_id_from_str("vid_command_hq"),
+            prototype_hash_id_from_str("vid_command_mcr"),
+        );
+        world.economy.configure_player(
+            2,
+            2,
+            10_000,
+            prototype_hash_id_from_str("hfs_command_hq"),
+            prototype_hash_id_from_str("hfs_command_mcr"),
+        );
+
+        // Slot 0: ATC showcase (west)
+        let _ =
+            world.spawn_starting_structure(0, prototype_hash_id_from_str("atc_command_hq"), 12, 14);
+        let _ = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_fusion_plant"),
+            17,
+            14,
+        );
+        let _ = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_war_factory"),
+            12,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_solaris_orbital_lance"),
+            17,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            0,
+            prototype_hash_id_from_str("atc_naval_shipyard"),
+            14,
+            water_y0 + 2,
+        );
+        for (idx, uid) in [
+            "atc_sentinel_squad",
+            "atc_pathfinder_squad",
+            "atc_cmdr_solis",
+            "atc_vanguard_mbt",
+            "atc_vanguard_prism_mbt",
+            "atc_helios_citadel_tank",
+            "atc_riptide_hover_ifv",
+            "atc_pegasus_drone_carrier",
+            "atc_talon_strike_jet",
+            "atc_owl_recon_uav",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x_cm = ((12 + (idx as i32) * 2) * TILE_SIZE_CM) + 150;
+            let y_cm = (25 * TILE_SIZE_CM) + 150;
+            let _ = world.spawn_unit(
+                0,
+                prototype_hash_id_from_str(uid),
+                x_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            );
+        }
+        // Recon UAVs illuminating VID/HFS bases and southern naval strait for viewer 0
+        for (ux, uy) in [
+            (28_i32, (water_y0 + 6) as i32),
+            (38_i32, 18_i32),
+            (38_i32, 30_i32),
+            (38_i32, (water_y0 + 2) as i32),
+        ] {
+            let _ = world.spawn_unit(
+                0,
+                prototype_hash_id_from_str("atc_owl_recon_uav"),
+                ux * TILE_SIZE_CM,
+                uy * TILE_SIZE_CM,
+                INVALID_ENTITY_ID,
+            );
+        }
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("atc_trident_laser_corvette"),
+            18 * TILE_SIZE_CM,
+            ((water_y0 + 6) as i32) * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+
+        // Slot 1: VID showcase (center)
+        let _ =
+            world.spawn_starting_structure(1, prototype_hash_id_from_str("vid_command_hq"), 24, 14);
+        let _ = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_reactor_core"),
+            29,
+            14,
+        );
+        let _ = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_war_factory"),
+            24,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_tremor_siege_salvo"),
+            29,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            1,
+            prototype_hash_id_from_str("vid_naval_shipyard"),
+            26,
+            water_y0 + 2,
+        );
+        for (idx, uid) in [
+            "vid_shock_guards",
+            "vid_pyro_assault_guards",
+            "vid_marshal_volkov",
+            "vid_ursus_era_mbt",
+            "vid_magnetar_arc_colossus",
+            "vid_wolfhound_emp_rover",
+            "vid_kraken_amphib_apc",
+            "vid_korsar_air_cruiser",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x_cm = ((20 + (idx as i32) * 2) * TILE_SIZE_CM) + 150;
+            let y_cm = (28 * TILE_SIZE_CM) + 150;
+            let _ = world.spawn_unit(
+                1,
+                prototype_hash_id_from_str(uid),
+                x_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            );
+        }
+        let _ = world.spawn_unit(
+            1,
+            prototype_hash_id_from_str("vid_storm_arc_frigate"),
+            26 * TILE_SIZE_CM,
+            ((water_y0 + 6) as i32) * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+
+        // Slot 2: HFS showcase (east)
+        let _ =
+            world.spawn_starting_structure(2, prototype_hash_id_from_str("hfs_command_hq"), 36, 14);
+        let _ = world.spawn_starting_structure(
+            2,
+            prototype_hash_id_from_str("hfs_tbm_tunnel_hub"),
+            41,
+            14,
+        );
+        let _ = world.spawn_starting_structure(
+            2,
+            prototype_hash_id_from_str("hfs_war_factory"),
+            36,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            2,
+            prototype_hash_id_from_str("hfs_eclipse_tectonic_swarm"),
+            41,
+            20,
+        );
+        let _ = world.spawn_starting_structure(
+            2,
+            prototype_hash_id_from_str("hfs_naval_shipyard"),
+            36,
+            water_y0 + 2,
+        );
+        for (idx, uid) in [
+            "hfs_raider_cell",
+            "hfs_sapper_raider_cell",
+            "hfs_zero_trace",
+            "hfs_hyena_ambush_tank",
+            "hfs_eclipse_holo_tank",
+            "hfs_termite_assault_borer",
+            "hfs_barracuda_hover_skiff",
+            "hfs_shrike_rocket_jet",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let x_cm = ((30 + (idx as i32) * 2) * TILE_SIZE_CM) + 150;
+            let y_cm = (31 * TILE_SIZE_CM) + 150;
+            let _ = world.spawn_unit(
+                2,
+                prototype_hash_id_from_str(uid),
+                x_cm,
+                y_cm,
+                INVALID_ENTITY_ID,
+            );
+        }
+        let _ = world.spawn_unit(
+            2,
+            prototype_hash_id_from_str("hfs_hydra_drone_barge"),
+            34 * TILE_SIZE_CM,
+            ((water_y0 + 6) as i32) * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+
+        // Neutral & sub-entities showcase
+        let _ = world.spawn_supply_node(20, 22, 36_000, false);
+        let _ = world.spawn_supply_node(22, 22, 45_000, true);
+        let _ = world.spawn_unit(
+            0,
+            prototype_hash_id_from_str("sub_pegasus_micro_drone"),
+            24 * TILE_SIZE_CM,
+            24 * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            2,
+            prototype_hash_id_from_str("sub_eclipse_holo_decoy"),
+            32 * TILE_SIZE_CM,
+            27 * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+        let _ = world.spawn_unit(
+            8,
+            prototype_hash_id_from_str("sub_salvage_crate"),
+            26 * TILE_SIZE_CM,
+            24 * TILE_SIZE_CM,
+            INVALID_ENTITY_ID,
+        );
+
+        for (slot, fid, sc_str) in [
+            (0_u8, "atc", sub_cmdr_slot0),
+            (1_u8, "vid", sub_cmdr_slot1),
+            (2_u8, "hfs", sub_cmdr_slot2),
+        ] {
+            if slot == 0 && sc_str.trim().is_empty() {
+                continue;
+            }
+            let sc_hash = if sc_str.trim().is_empty() {
+                0
+            } else {
+                prototype_hash_id_from_str(sc_str.trim())
+            };
+            let _ = world.configure_ai_player_from_registry(
+                slot,
+                &registry,
+                Some(fid),
+                AiPlayerConfig {
+                    difficulty: AiDifficulty::Standard,
+                    personality: AiPersonality::Balanced,
+                    weather: AiWeatherModifiers::default(),
+                    sub_commander_hash: sc_hash,
+                },
+            );
+        }
+
+        world.refresh_sensors_now();
+
+        Ok(BuiltOfficialMapState {
+            world,
+            registry,
+            manifest,
+            player_count: 3,
+            has_navigable_water: true,
+            map_id: String::from("m07a_full_roster_showcase"),
+            map_hash_sha256: String::new(),
+            preset_id: String::from("3faction_naval"),
+            first_spawn_cm: (26 * TILE_SIZE_CM, 28 * TILE_SIZE_CM),
+        })
+    }
+
+    fn run_149_entity_and_9_sub_commander_audit() -> Result<FullRosterAuditReport, &'static str> {
+        let balance = BalanceMatrix::from_json_str(BALANCE_JSON).map_err(|_| "bad_balance")?;
+        let sockets = SocketTables::from_json_str(SOCKETS_JSON).map_err(|_| "bad_sockets")?;
+        let registry = Self::load_full_canonical_faction_registry()?;
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).map_err(|_| "bad_mf")?;
+
+        let mut world = Box::new(SimWorld::new(128, 128, 77_070, false, balance, sockets));
+        world
+            .register_faction_registry(&registry)
+            .map_err(|_| "register_factions_failed")?;
+        let neutral_cnt = world
+            .register_neutral_and_sub_entities_json(NEUTRAL_SUB_JSON)
+            .map_err(|_| "register_neutral_failed")?;
+
+        for ty in 96..128_u16 {
+            for tx in 0..128_u16 {
+                world
+                    .terrain
+                    .set_tile(tx, ty, TilePacked4B::deep_naval_water(0, 0), 0);
+            }
+        }
+
+        let mut verified_structures = 0_i32;
+        let mut verified_units = 0_i32;
+        let mut verified_sub_commanders = 0_i32;
+        let mut max_lut_frame_idx = 0_i32;
+
+        for (f_idx, fb) in registry.factions.values().enumerate() {
+            let slot = f_idx as u8;
+            let hq_id = format!("{}_command_hq", fb.faction_id);
+            let mcr_id = format!("{}_command_mcr", fb.faction_id);
+            world.economy.configure_player(
+                slot,
+                slot,
+                50_000,
+                prototype_hash_id_from_str(&hq_id),
+                prototype_hash_id_from_str(&mcr_id),
+            );
+
+            for sc in &fb.sub_commanders {
+                let ok_sc = world.configure_ai_player_from_registry(
+                    slot,
+                    &registry,
+                    Some(&fb.faction_id),
+                    AiPlayerConfig {
+                        difficulty: AiDifficulty::Standard,
+                        personality: AiPersonality::Balanced,
+                        weather: AiWeatherModifiers::default(),
+                        sub_commander_hash: prototype_hash_id_from_str(&sc.id),
+                    },
+                );
+                if ok_sc {
+                    verified_sub_commanders += 1;
+                }
+            }
+
+            for (si, s) in fb.structures.values().enumerate() {
+                let Some(rec) = manifest.entities.get(&s.id) else {
+                    return Err("missing_structure_manifest");
+                };
+                max_lut_frame_idx = max_lut_frame_idx.max(
+                    rec.resolved_base_frame_idx
+                        .max(rec.turret_base_frame_idx)
+                        .max(rec.barrel_droop_frame_idx) as i32,
+                );
+                let tx = 4 + ((si as u16) % 8) * 6 + (f_idx as u16) * 2;
+                let ty = 4 + ((si as u16) / 8) * 6 + (f_idx as u16) * 18;
+                if world
+                    .spawn_starting_structure(slot, s.prototype_hash_id, tx, ty)
+                    .is_some()
+                {
+                    verified_structures += 1;
+                }
+            }
+
+            for (ui, u) in fb.units.values().enumerate() {
+                let Some(rec) = manifest.entities.get(&u.id) else {
+                    return Err("missing_unit_manifest");
+                };
+                max_lut_frame_idx = max_lut_frame_idx.max(
+                    rec.resolved_base_frame_idx
+                        .max(rec.turret_base_frame_idx)
+                        .max(rec.barrel_droop_frame_idx) as i32,
+                );
+                let x_cm = (6 + ((ui as i32) % 10) * 3) * TILE_SIZE_CM;
+                let y_cm = if u.domain == NavDomain::Naval {
+                    (104 + (f_idx as i32) * 3) * TILE_SIZE_CM
+                } else {
+                    (58 + (f_idx as i32) * 8 + ((ui as i32) / 10) * 2) * TILE_SIZE_CM
+                };
+                if world
+                    .spawn_unit(slot, u.prototype_hash_id, x_cm, y_cm, INVALID_ENTITY_ID)
+                    .is_some()
+                {
+                    verified_units += 1;
+                }
+            }
+        }
+
+        let mut verified_neutral_sub = 0_i32;
+        for nid in registry.neutral_entities.keys() {
+            let Some(rec) = manifest.entities.get(nid) else {
+                return Err("missing_neutral_manifest");
+            };
+            max_lut_frame_idx = max_lut_frame_idx.max(rec.resolved_base_frame_idx as i32);
+            verified_neutral_sub += 1;
+        }
+
+        for _ in 0..4 {
+            world.step_tick(&[]);
+        }
+
+        let ok = verified_structures == 48
+            && verified_units == 87
+            && neutral_cnt == 14
+            && verified_neutral_sub == 14
+            && verified_sub_commanders == 9
+            && manifest.atlases.len() == 10
+            && max_lut_frame_idx <= 2_047;
+
+        Ok(FullRosterAuditReport {
+            ok,
+            verified_structures,
+            verified_units,
+            verified_neutral_sub,
+            verified_sub_commanders,
+            verified_atlases: manifest.atlases.len() as i32,
+            max_lut_frame_idx,
+        })
+    }
+}
+
+struct FullRosterAuditReport {
+    ok: bool,
+    verified_structures: i32,
+    verified_units: i32,
+    verified_neutral_sub: i32,
+    verified_sub_commanders: i32,
+    verified_atlases: i32,
+    max_lut_frame_idx: i32,
 }
 
 struct BuiltOfficialMapState {
@@ -2723,5 +3546,111 @@ mod tests {
         assert_eq!(m2.width, 256);
 
         assert!(IronHorizonSimBridge::resolve_official_map_data("nonexistent_map_xyz").is_none());
+    }
+
+    #[test]
+    fn full_149_roster_and_9_sub_commanders_bake_all_10_atlases_without_lut_overflow() {
+        let audit = IronHorizonSimBridge::run_149_entity_and_9_sub_commander_audit()
+            .expect("149-entity + 9-sub-commander audit");
+        assert!(audit.ok, "audit failed");
+        assert_eq!(audit.verified_structures, 48);
+        assert_eq!(audit.verified_units, 87);
+        assert_eq!(audit.verified_neutral_sub, 14);
+        assert_eq!(audit.verified_sub_commanders, 9);
+        assert_eq!(audit.verified_atlases, 10);
+        assert!(audit.max_lut_frame_idx <= 2_047);
+
+        let manifest = AssetManifest::from_json_str(ASSET_MANIFEST_JSON).expect("manifest");
+        for faction in FactionVisualSlot::ALL {
+            let units_id = format!("{}_units_atlas", faction.code());
+            let (uw, uh) = (
+                manifest.atlases[&units_id].logical_size_px.0 as u32,
+                manifest.atlases[&units_id].logical_size_px.1 as u32,
+            );
+            let units_bundle = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &units_id, faction, false, uw, uh,
+            )
+            .expect("bake units atlas");
+            assert!(units_bundle.frame_count <= 2_048);
+
+            let bldgs_id = format!("{}_buildings_atlas", faction.code());
+            let (bw, bh) = (
+                manifest.atlases[&bldgs_id].logical_size_px.0 as u32,
+                manifest.atlases[&bldgs_id].logical_size_px.1 as u32,
+            );
+            let bldgs_bundle = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &bldgs_id, faction, true, bw, bh,
+            )
+            .expect("bake buildings atlas");
+            assert!(bldgs_bundle.frame_count <= 2_048);
+
+            let naval_id = format!("{}_naval_atlas", faction.code());
+            let (nw, nh) = (
+                manifest.atlases[&naval_id].logical_size_px.0 as u32,
+                manifest.atlases[&naval_id].logical_size_px.1 as u32,
+            );
+            let naval_bundle = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &naval_id, faction, false, nw, nh,
+            )
+            .expect("bake naval atlas");
+            assert!(naval_bundle.frame_count <= 2_048);
+
+            // Also assert exact procedural binder sizes (`2048x1280`, `1536x1024`, `1024x512`) succeed!
+            let u_tight = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &units_id, faction, false, 2_048, 1_280,
+            )
+            .expect("tight units atlas");
+            assert!(u_tight.frame_count <= 2_048);
+            let b_tight = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &bldgs_id, faction, true, 1_536, 1_024,
+            )
+            .expect("tight buildings atlas");
+            assert!(b_tight.frame_count <= 2_048);
+            let n_tight = crate::visual_material_binder::bake_faction_atlas_from_manifest(
+                &manifest, &naval_id, faction, false, 1_024, 512,
+            )
+            .expect("tight naval atlas");
+            assert!(n_tight.frame_count <= 2_048);
+            assert_eq!(
+                (n_tight.entries[0].width_px, n_tight.entries[0].height_px),
+                (208, 192),
+                "{naval_id} frame 0 shipyard must be 208x192"
+            );
+            assert_eq!(
+                (n_tight.entries[4].width_px, n_tight.entries[4].height_px),
+                (64, 64),
+                "{naval_id} frame 4 ship must be 64x64 (not overwritten by shipyard!)"
+            );
+        }
+
+        let neutral_bundle =
+            crate::greybox_pixel_atlas_factory::bake_neutral_and_projectile_atlas_from_manifest(
+                &manifest,
+            )
+            .expect("bake neutral atlas");
+        assert!(neutral_bundle.frame_count >= 44);
+
+        let plan_all_10 = MatchAtlasLoadPlan::new(
+            &[
+                FactionVisualSlot::Atc,
+                FactionVisualSlot::Vid,
+                FactionVisualSlot::Hfs,
+            ],
+            true,
+        );
+        assert_eq!(plan_all_10.loaded_atlas_count(), 10);
+        assert!(plan_all_10.total_entity_atlas_vram_bytes() < 256 * 1024 * 1024);
+
+        let built = IronHorizonSimBridge::build_full_roster_showcase_world(
+            96,
+            96,
+            420_701,
+            "atc_sterling_helion_def",
+            "vid_chen_arc_emp",
+            "hfs_nyx_ew_chameleon",
+        )
+        .expect("build showcase world");
+        assert_eq!(built.player_count, 3);
+        assert!(built.has_navigable_water);
     }
 }

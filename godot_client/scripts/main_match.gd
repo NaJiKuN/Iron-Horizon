@@ -65,6 +65,38 @@ func boot_official_map(
 	)
 	return _bind_post_boot(w, h, spawn_cm)
 
+func boot_full_roster_showcase(
+	map_w: int = 96,
+	map_h: int = 96,
+	seed_val: int = 420701,
+	sub_cmdr_slot0: String = "atc_sterling_helion_def",
+	sub_cmdr_slot1: String = "vid_chen_arc_emp",
+	sub_cmdr_slot2: String = "hfs_nyx_ew_chameleon"
+) -> bool:
+	if sim_bridge == null:
+		return false
+	var ok: bool = bool(
+		sim_bridge.call(
+			"boot_full_roster_showcase",
+			map_w,
+			map_h,
+			seed_val,
+			sub_cmdr_slot0,
+			sub_cmdr_slot1,
+			sub_cmdr_slot2
+		)
+	)
+	if not ok:
+		return false
+	var w: int = int(sim_bridge.call("map_width"))
+	var h: int = int(sim_bridge.call("map_height"))
+	var meta: Dictionary = sim_bridge.call("get_official_map_metadata")
+	var spawn_cm := Vector2i(
+		int(meta.get("first_spawn_x_cm", 7800)),
+		int(meta.get("first_spawn_y_cm", 6600))
+	)
+	return _bind_post_boot(w, h, spawn_cm)
+
 func cycle_next_map() -> bool:
 	var next_idx := (current_map_cycle_index + 1) % MAP_CYCLE_ENTRIES.size()
 	var entry: Dictionary = MAP_CYCLE_ENTRIES[next_idx]

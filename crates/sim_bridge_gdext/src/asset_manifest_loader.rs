@@ -323,7 +323,7 @@ pub fn upload_baked_bundle_to_godot(
         bundle.atlas_height as i32,
         &bundle.diffuse_rgba,
     );
-    let normal_tex = create_rgba8_texture_no_mipmaps(
+    let normal_tex = create_rg8_normal_texture_no_mipmaps(
         bundle.atlas_width as i32,
         bundle.atlas_height as i32,
         &bundle.normal_rgba,
@@ -346,6 +346,20 @@ pub fn upload_baked_bundle_to_godot(
         frame_rect_lut_tex,
         loaded_from_external_bundle: from_external,
     }
+}
+
+fn create_rg8_normal_texture_no_mipmaps(w: i32, h: i32, normal_rgba: &[u8]) -> Gd<Texture2D> {
+    let px_count = (w.max(0) as usize) * (h.max(0) as usize);
+    let mut rg_bytes = Vec::with_capacity(px_count * 2);
+    for px in normal_rgba.as_chunks::<4>().0.iter().take(px_count) {
+        rg_bytes.push(px[0]);
+        rg_bytes.push(px[1]);
+    }
+    let packed = PackedByteArray::from(rg_bytes.as_slice());
+    let img = Image::create_from_data(w, h, false, ImageFormat::RG8, &packed)
+        .expect("valid RG8 normal atlas buffer");
+    let tex = ImageTexture::create_from_image(&img).expect("ImageTexture from RG8 normal Image");
+    tex.upcast::<Texture2D>()
 }
 
 fn create_rgba8_texture_no_mipmaps(w: i32, h: i32, rgba: &[u8]) -> Gd<Texture2D> {
@@ -672,7 +686,7 @@ fn parse_triple_i16(val: Option<&PureIntJsonValue>) -> Option<[i16; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::greybox_pixel_atlas_factory::bake_neutral_and_projectile_atlas;
+    use crate::greybox_pixel_atlas_factory::bake_neutral_and_projectile_atlas_from_manifest;
 
     #[test]
     fn asset_manifest_parses_pure_int_and_resolves_extends_visual_hull_rules() {
@@ -682,20 +696,38 @@ mod tests {
         assert_eq!(manifest.tile_diamond_px, (48, 24));
         assert_eq!(manifest.elevation_step_px, 24);
         assert_eq!(manifest.atlases.len(), 10);
-        assert_eq!(manifest.entities.len(), 32);
+        assert_eq!(manifest.entities.len(), 149);
 
-        // Composite infantry variant with its OWN explicit `base_frame_idx` MUST keep its own slice!
-        let pathfinder = &manifest.entities["atc_pathfinder_squad"];
-        let sentinel = &manifest.entities["atc_sentinel_squad"];
+        for rec in manifest.entities.values() {
+            assert!(
+                manifest.atlases.contains_key(&rec.atlas_id),
+                "entity '{}' references unknown atlas '{}'",
+                rec.entity_id,
+                rec.atlas_id
+            );
+            assert!(rec.resolved_base_frame_idx <= 2_047);
+            assert!(rec.turret_base_frame_idx <= 2_047);
+            assert!(rec.barrel_droop_frame_idx <= 2_047);
+        }
+
+        // Composite infantry variants with their OWN explicit `base_frame_idx` MUST keep their own slices!
+        for (child_id, parent_id) in [
+            ("atc_pathfinder_squad", "atc_sentinel_squad"),
+            ("vid_pyro_assault_guards", "vid_shock_guards"),
+            ("hfs_sapper_raider_cell", "hfs_raider_cell"),
+        ] {
+            let child = &manifest.entities[child_id];
+            let parent = &manifest.entities[parent_id];
+            assert_eq!(child.extends_visual_hull.as_deref(), Some(parent_id));
+            assert_ne!(
+                child.resolved_base_frame_idx,
+                parent.resolved_base_frame_idx
+            );
+        }
         assert_eq!(
-            pathfinder.extends_visual_hull.as_deref(),
-            Some("atc_sentinel_squad")
+            manifest.entities["atc_pathfinder_squad"].resolved_base_frame_idx,
+            193
         );
-        assert_ne!(
-            pathfinder.resolved_base_frame_idx,
-            sentinel.resolved_base_frame_idx
-        );
-        assert_eq!(pathfinder.resolved_base_frame_idx, 193);
 
         // Vehicle variant omitting `base_frame_idx` MUST inherit parent's `base_frame_idx`!
         let synthetic = r#"{
@@ -737,7 +769,8 @@ mod tests {
         let manifest = AssetManifest::from_json_str(raw).expect("manifest");
         let rec = &manifest.atlases["map_neutral_props_atlas"];
 
-        let baked = bake_neutral_and_projectile_atlas().expect("bake neutral atlas");
+        let baked = bake_neutral_and_projectile_atlas_from_manifest(&manifest)
+            .expect("bake neutral atlas from manifest");
         let workspace_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(Path::parent)

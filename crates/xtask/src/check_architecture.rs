@@ -966,20 +966,34 @@ fn validate_data_cross_references(
     let mut known_units = BTreeSet::new();
     let mut known_structures = BTreeSet::new();
     let mut known_all_entities = BTreeSet::new();
+    let mut canonical_structures = BTreeSet::new();
+    let mut canonical_units = BTreeSet::new();
+    let mut canonical_neutral_sub = BTreeSet::new();
+    let mut canonical_amphibious_units: Vec<(String, String)> = Vec::new();
+    let mut canonical_extends_variants: Vec<(String, String, bool)> = Vec::new();
     let mut extends_refs: Vec<(String, String, String)> = Vec::new();
     let mut producer_refs: Vec<(String, String, String)> = Vec::new();
 
     #[allow(clippy::too_many_arguments)]
     fn collect_faction_obj(
         rel: &str,
+        is_canonical_faction: bool,
         fdoc: &PureIntJsonValue,
         known_structures: &mut BTreeSet<String>,
         known_units: &mut BTreeSet<String>,
         known_all_entities: &mut BTreeSet<String>,
+        canonical_structures: &mut BTreeSet<String>,
+        canonical_units: &mut BTreeSet<String>,
+        canonical_amphibious_units: &mut Vec<(String, String)>,
+        canonical_extends_variants: &mut Vec<(String, String, bool)>,
         extends_refs: &mut Vec<(String, String, String)>,
         producer_refs: &mut Vec<(String, String, String)>,
         violations: &mut Vec<ArchViolation>,
     ) {
+        let fid = fdoc
+            .get_field("faction_id")
+            .and_then(PureIntJsonValue::as_str)
+            .unwrap_or("");
         if let Some(structures) = fdoc
             .get_field("structures")
             .and_then(PureIntJsonValue::as_array)
@@ -988,18 +1002,51 @@ fn validate_data_cross_references(
                 if let Some(id) = item.get_field("id").and_then(PureIntJsonValue::as_str) {
                     known_structures.insert(id.to_string());
                     known_all_entities.insert(id.to_string());
+                    if is_canonical_faction {
+                        canonical_structures.insert(id.to_string());
+                    }
                 }
             }
         }
         if let Some(units) = fdoc.get_field("units").and_then(PureIntJsonValue::as_array) {
+            let mut armor_by_id: BTreeMap<String, String> = BTreeMap::new();
+            for item in units {
+                if let Some(id) = item.get_field("id").and_then(PureIntJsonValue::as_str)
+                    && let Some(ac) = item
+                        .get_field("armor_class")
+                        .and_then(PureIntJsonValue::as_str)
+                {
+                    armor_by_id.insert(id.to_string(), ac.to_string());
+                }
+            }
             for item in units {
                 if let Some(id) = item.get_field("id").and_then(PureIntJsonValue::as_str) {
                     known_units.insert(id.to_string());
                     known_all_entities.insert(id.to_string());
+                    if is_canonical_faction {
+                        canonical_units.insert(id.to_string());
+                        if item.get_field("domain").and_then(PureIntJsonValue::as_str)
+                            == Some("Amphibious")
+                        {
+                            canonical_amphibious_units.push((fid.to_string(), id.to_string()));
+                        }
+                    }
                     let has_extends = if let Some(parent) =
                         item.get_field("extends").and_then(PureIntJsonValue::as_str)
                     {
                         extends_refs.push((rel.to_string(), id.to_string(), parent.to_string()));
+                        if is_canonical_faction {
+                            let effective_ac = item
+                                .get_field("armor_class")
+                                .and_then(PureIntJsonValue::as_str)
+                                .or_else(|| armor_by_id.get(parent).map(String::as_str));
+                            let is_infantry = effective_ac == Some("Infantry_Unarmored");
+                            canonical_extends_variants.push((
+                                id.to_string(),
+                                parent.to_string(),
+                                is_infantry,
+                            ));
+                        }
                         true
                     } else {
                         false
@@ -1037,6 +1084,10 @@ fn validate_data_cross_references(
     }
 
     for (rel, doc) in &parsed_docs {
+        let is_canonical_faction = matches!(
+            rel.as_str(),
+            "data/factions/atc.json" | "data/factions/vid.json" | "data/factions/hfs.json"
+        );
         if rel.starts_with("data/factions/") || rel == "data/neutral_and_sub_entities.json" {
             if let Some(factions_arr) = doc
                 .get_field("factions")
@@ -1045,10 +1096,15 @@ fn validate_data_cross_references(
                 for fdoc in factions_arr {
                     collect_faction_obj(
                         rel,
+                        is_canonical_faction,
                         fdoc,
                         &mut known_structures,
                         &mut known_units,
                         &mut known_all_entities,
+                        &mut canonical_structures,
+                        &mut canonical_units,
+                        &mut canonical_amphibious_units,
+                        &mut canonical_extends_variants,
                         &mut extends_refs,
                         &mut producer_refs,
                         violations,
@@ -1057,10 +1113,15 @@ fn validate_data_cross_references(
             } else {
                 collect_faction_obj(
                     rel,
+                    is_canonical_faction,
                     doc,
                     &mut known_structures,
                     &mut known_units,
                     &mut known_all_entities,
+                    &mut canonical_structures,
+                    &mut canonical_units,
+                    &mut canonical_amphibious_units,
+                    &mut canonical_extends_variants,
                     &mut extends_refs,
                     &mut producer_refs,
                     violations,
@@ -1073,6 +1134,9 @@ fn validate_data_cross_references(
                 for item in neutrals {
                     if let Some(id) = item.get_field("id").and_then(PureIntJsonValue::as_str) {
                         known_all_entities.insert(id.to_string());
+                        if rel == "data/neutral_and_sub_entities.json" {
+                            canonical_neutral_sub.insert(id.to_string());
+                        }
                     }
                 }
             }
@@ -1171,6 +1235,195 @@ fn validate_data_cross_references(
                             "asset_manifest.json entity '{entity_id}' references unknown extends_visual_hull '{visual_parent}'"
                         ),
                     });
+                }
+            }
+
+            if full_149_roster_present {
+                let canonical_all: BTreeSet<String> = canonical_structures
+                    .iter()
+                    .chain(canonical_units.iter())
+                    .chain(canonical_neutral_sub.iter())
+                    .cloned()
+                    .collect();
+
+                if canonical_structures.len() != 48
+                    || canonical_units.len() != 87
+                    || canonical_neutral_sub.len() != 14
+                    || canonical_all.len() != 149
+                {
+                    violations.push(ArchViolation {
+                        kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                        detail: format!(
+                            "canonical 149-roster count mismatch: structures={} (exp 48), units={} (exp 87), neutral_sub={} (exp 14), total={} (exp 149)",
+                            canonical_structures.len(),
+                            canonical_units.len(),
+                            canonical_neutral_sub.len(),
+                            canonical_all.len()
+                        ),
+                    });
+                }
+
+                for cid in &canonical_all {
+                    if !entries.contains_key(cid) {
+                        violations.push(ArchViolation {
+                            kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                            detail: format!(
+                                "asset_manifest.json is missing canonical entity ID '{cid}'"
+                            ),
+                        });
+                    }
+                }
+
+                for (fid, uid) in &canonical_amphibious_units {
+                    if let Some(eval) = entries.get(uid) {
+                        let expected_atlas = format!("{fid}_units_atlas");
+                        let actual_atlas = eval
+                            .get_field("atlas_id")
+                            .and_then(PureIntJsonValue::as_str)
+                            .unwrap_or("");
+                        if actual_atlas != expected_atlas {
+                            violations.push(ArchViolation {
+                                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                                detail: format!(
+                                    "amphibious unit '{uid}' must belong to '{expected_atlas}', got '{actual_atlas}'"
+                                ),
+                            });
+                        }
+                    }
+                }
+
+                // Track per-atlas frame index ranges `[start..end)` to detect any LUT overlap or `> 2047` overflow
+                let mut used_ranges_by_atlas: BTreeMap<String, Vec<(String, i64, i64)>> =
+                    BTreeMap::new();
+                for (eid, eval) in entries {
+                    let atlas_id = eval
+                        .get_field("atlas_id")
+                        .and_then(PureIntJsonValue::as_str)
+                        .unwrap_or("");
+                    let owns_hull = eval.get_field("base_frame_idx").is_some()
+                        || eval.get_field("extends_visual_hull").is_none();
+                    if owns_hull
+                        && let Some(base_idx) = eval
+                            .get_field("base_frame_idx")
+                            .and_then(PureIntJsonValue::as_i64)
+                    {
+                        let is_inf = eval
+                            .get_field("greybox_pixel_profile")
+                            .and_then(|p| p.get_field("infantry_paper_doll"))
+                            .and_then(PureIntJsonValue::as_bool)
+                            .unwrap_or(false);
+                        let hull_dirs = eval
+                            .get_field("hull_directions")
+                            .and_then(PureIntJsonValue::as_i64)
+                            .unwrap_or(16);
+                        let roll_states = eval
+                            .get_field("roll_bank_states")
+                            .and_then(PureIntJsonValue::as_i64)
+                            .unwrap_or(1);
+                        let hull_count = if is_inf {
+                            128
+                        } else if atlas_id.ends_with("_buildings_atlas")
+                            || atlas_id == "map_neutral_props_atlas"
+                            || eid.ends_with("_shipyard")
+                        {
+                            if eid.starts_with("neutral_ore_") || eid.starts_with("sub_") {
+                                1
+                            } else {
+                                4
+                            }
+                        } else {
+                            hull_dirs * roll_states
+                        };
+                        let end_idx = base_idx + hull_count;
+                        if base_idx < 0 || end_idx > 2_048 {
+                            violations.push(ArchViolation {
+                                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                                detail: format!(
+                                    "asset_manifest.json entity '{eid}' hull frame range [{base_idx}..{end_idx}) exceeds 2048 LUT cap"
+                                ),
+                            });
+                        }
+                        used_ranges_by_atlas
+                            .entry(atlas_id.to_string())
+                            .or_default()
+                            .push((eid.clone(), base_idx, end_idx));
+                    }
+                    let t_dirs = eval
+                        .get_field("turret_directions")
+                        .and_then(PureIntJsonValue::as_i64)
+                        .unwrap_or(0);
+                    if t_dirs > 0
+                        && let Some(t_base) = eval
+                            .get_field("turret_base_frame_idx")
+                            .and_then(PureIntJsonValue::as_i64)
+                    {
+                        let t_end = t_base + t_dirs + 1; // +1 barrel_droop frame
+                        if t_base < 0 || t_end > 2_048 {
+                            violations.push(ArchViolation {
+                                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                                detail: format!(
+                                    "asset_manifest.json entity '{eid}' turret frame range [{t_base}..{t_end}) exceeds 2048 LUT cap"
+                                ),
+                            });
+                        }
+                        used_ranges_by_atlas
+                            .entry(atlas_id.to_string())
+                            .or_default()
+                            .push((format!("{eid}#turret"), t_base, t_end));
+                    }
+                }
+                for (atlas_id, mut ranges) in used_ranges_by_atlas {
+                    ranges.sort_by_key(|r| r.1);
+                    for pair in ranges.windows(2) {
+                        let a = &pair[0];
+                        let b = &pair[1];
+                        if a.2 > b.1 {
+                            violations.push(ArchViolation {
+                                kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                                detail: format!(
+                                    "atlas '{atlas_id}' LUT overlap between '{}' [{}, {}) and '{}' [{}, {})",
+                                    a.0, a.1, a.2, b.0, b.1, b.2
+                                ),
+                            });
+                        }
+                    }
+                }
+
+                for (vid, parent_id, is_infantry) in &canonical_extends_variants {
+                    let Some(eval) = entries.get(vid) else {
+                        continue;
+                    };
+                    let visual_parent = eval
+                        .get_field("extends_visual_hull")
+                        .and_then(PureIntJsonValue::as_str);
+                    if visual_parent != Some(parent_id.as_str()) {
+                        violations.push(ArchViolation {
+                            kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                            detail: format!(
+                                "variant '{vid}' must declare extends_visual_hull='{parent_id}' in asset_manifest.json"
+                            ),
+                        });
+                    }
+                    if *is_infantry {
+                        let child_base = eval
+                            .get_field("base_frame_idx")
+                            .and_then(PureIntJsonValue::as_i64);
+                        let parent_base = entries
+                            .get(parent_id)
+                            .and_then(|pv| pv.get_field("base_frame_idx"))
+                            .and_then(PureIntJsonValue::as_i64);
+                        match (child_base, parent_base) {
+                            (Some(cb), Some(pb)) if cb != pb => {}
+                            _ => {
+                                violations.push(ArchViolation {
+                                    kind: ArchViolationKind::DataJsonParseOrIdMismatch,
+                                    detail: format!(
+                                        "infantry variant '{vid}' must bind its own distinct 128-frame base_frame_idx slice in asset_manifest.json"
+                                    ),
+                                });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1537,6 +1790,41 @@ fn run_self_tests() -> Result<String, String> {
                     }]
                 }"#
                 .to_string(),
+            );
+        },
+    )?;
+    probes_passed += 1;
+
+    // 17. Full-149 parity: missing entity or amphibious unit in naval atlas must fail
+    assert_probe_rejected(
+        "full_149_missing_manifest_and_amphibious_atlas",
+        ArchViolationKind::DataJsonParseOrIdMismatch,
+        |s| {
+            s.data_json_files.insert(
+                "data/factions/atc.json".to_string(),
+                r#"{
+                    "faction_id": "atc",
+                    "structures": [{"id": "atc_war_factory"}],
+                    "units": [{"id": "atc_riptide_hover_ifv", "domain": "Amphibious", "produced_by": ["atc_war_factory"]}]
+                }"#
+                .to_string(),
+            );
+            s.data_json_files.insert(
+                "data/factions/vid.json".to_string(),
+                r#"{"faction_id": "vid", "structures": [], "units": []}"#.to_string(),
+            );
+            s.data_json_files.insert(
+                "data/factions/hfs.json".to_string(),
+                r#"{"faction_id": "hfs", "structures": [], "units": []}"#.to_string(),
+            );
+            s.data_json_files.insert(
+                "data/neutral_and_sub_entities.json".to_string(),
+                r#"{"entities": [{"id": "neutral_ore_standard"}]}"#.to_string(),
+            );
+            s.data_json_files.insert(
+                "data/asset_manifest.json".to_string(),
+                r#"{"entities": {"atc_riptide_hover_ifv": {"atlas_id": "atc_naval_atlas", "base_frame_idx": 0}}}"#
+                    .to_string(),
             );
         },
     )?;

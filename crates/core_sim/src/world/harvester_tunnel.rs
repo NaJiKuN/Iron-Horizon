@@ -474,13 +474,23 @@ impl LogisticsAndTunnelArena {
         let Some(unit) = entities.get(unit_id) else {
             return false;
         };
-        if unit.owner_slot != owner_slot || unit.hp_current <= 0 {
+        if unit.owner_slot != owner_slot
+            || unit.hp_current <= 0
+            || (unit.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) != 0
+        {
             return false;
         }
         let Some(weight) = tunnel_unit_slot_weight(unit) else {
             return false;
         };
         let pocket = &mut self.tunnel_pockets[owner_slot as usize];
+        let mut dup_i: u32 = 0;
+        while dup_i < (pocket.unit_count as u32) {
+            if pocket.unit_ids[dup_i as usize] == unit_id {
+                return false;
+            }
+            dup_i += 1;
+        }
         if (pocket.unit_count as u32) >= MAX_TUNNEL_POCKET_UNITS
             || pocket.used_weight_slots.saturating_add(weight) > max_cap
         {

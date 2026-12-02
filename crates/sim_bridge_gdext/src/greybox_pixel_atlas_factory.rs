@@ -875,12 +875,31 @@ pub fn shelf_pack_frames_into_atlas(
         normal_rgba[i * 4..i * 4 + 4].copy_from_slice(&NEUTRAL_NORMAL_RGBA);
     }
 
-    let mut entries = Vec::with_capacity(frames.len());
+    let placeholder_entry = FrameRectLutEntry {
+        atlas_x_px: 0,
+        atlas_y_px: 0,
+        width_px: 0,
+        height_px: 0,
+        pivot_offset_x_px: 0,
+        pivot_offset_y_px: 0,
+    };
+    let mut entries = vec![placeholder_entry; frames.len()];
+    let mut order: Vec<usize> = (0..frames.len()).collect();
+    order.sort_by_key(|&idx| {
+        let f = &frames[idx];
+        (
+            std::cmp::Reverse(f.height_px),
+            std::cmp::Reverse(f.width_px),
+            idx,
+        )
+    });
+
     let mut cur_x: u32 = SHELF_PADDING_PX as u32;
     let mut cur_y: u32 = SHELF_PADDING_PX as u32;
     let mut row_h: u32 = 0;
 
-    for (idx, f) in frames.iter().enumerate() {
+    for orig_idx in order {
+        let f = &frames[orig_idx];
         let fw = f.width_px as u32;
         let fh = f.height_px as u32;
         if cur_x + fw + (SHELF_PADDING_PX as u32) > atlas_width {
@@ -892,7 +911,7 @@ pub fn shelf_pack_frames_into_atlas(
             return Err(AtlasFactoryError::ShelfOverflow {
                 atlas_width,
                 atlas_height,
-                failed_frame_idx: idx,
+                failed_frame_idx: orig_idx,
             });
         }
 
@@ -908,14 +927,14 @@ pub fn shelf_pack_frames_into_atlas(
                 .copy_from_slice(&f.mask_rgba[src_off..src_off + row_bytes]);
         }
 
-        entries.push(FrameRectLutEntry {
+        entries[orig_idx] = FrameRectLutEntry {
             atlas_x_px: cur_x as u16,
             atlas_y_px: cur_y as u16,
             width_px: f.width_px,
             height_px: f.height_px,
             pivot_offset_x_px: f.pivot_offset_x_px,
             pivot_offset_y_px: f.pivot_offset_y_px,
-        });
+        };
 
         cur_x += fw + (SHELF_PADDING_PX as u32);
         row_h = row_h.max(fh);
@@ -936,10 +955,25 @@ pub fn shelf_pack_frames_into_atlas(
 
 /// Synthesizes neutral ore & projectile frames for `map_neutral_props_atlas` (`0` = standard ore, `1` = rich ore, `2..18` = 16-dir projectile).
 pub fn bake_neutral_and_projectile_atlas() -> Result<BakedPixelAtlasBundle, AtlasFactoryError> {
-    let mut frames = Vec::with_capacity(20);
+    bake_neutral_and_projectile_atlas_inner(None)
+}
+
+/// Synthesizes ALL `map_neutral_props_atlas` frames (`0` = standard ore, `1` = rich ore,
+/// `2..18` = 16-dir projectiles, `18..` = all neutral structures & sub-entities in `manifest`).
+pub fn bake_neutral_and_projectile_atlas_from_manifest(
+    manifest: &crate::asset_manifest_loader::AssetManifest,
+) -> Result<BakedPixelAtlasBundle, AtlasFactoryError> {
+    bake_neutral_and_projectile_atlas_inner(Some(manifest))
+}
+
+fn bake_neutral_and_projectile_atlas_inner(
+    manifest: Option<&crate::asset_manifest_loader::AssetManifest>,
+) -> Result<BakedPixelAtlasBundle, AtlasFactoryError> {
+    let mut slot_frames: BTreeMap<u16, BakedFrameSprite> = BTreeMap::new();
+    let mut max_frame_idx: u16 = 18;
 
     // Frame 0: Standard Ore Node (`64x64`), Frame 1: Rich Ore Node (`64x64`)
-    for is_rich in [false, true] {
+    for (idx, is_rich) in [(0_u16, false), (1_u16, true)] {
         let mut vox = Vec::new();
         for z in 0_i32..=8 {
             let rad: i32 = (6 - z / 2).max(1);
@@ -961,7 +995,7 @@ pub fn bake_neutral_and_projectile_atlas() -> Result<BakedPixelAtlasBundle, Atla
                 }
             }
         }
-        frames.push(rasterize_voxels_to_sprite_frame(&vox, 64, 64, 32, 38));
+        slot_frames.insert(idx, rasterize_voxels_to_sprite_frame(&vox, 64, 64, 32, 38));
     }
 
     // Frames 2..18: 16-direction ordnance / missile / AP tracer sprites (`24x24`)
@@ -976,10 +1010,84 @@ pub fn bake_neutral_and_projectile_atlas() -> Result<BakedPixelAtlasBundle, Atla
     }
     for dir_16 in 0_u8..16 {
         let rot = rotate_voxels_hull(&base_proj, dir_16, 16, 0);
-        frames.push(rasterize_voxels_to_sprite_frame(&rot, 24, 24, 12, 12));
+        slot_frames.insert(
+            2 + (dir_16 as u16),
+            rasterize_voxels_to_sprite_frame(&rot, 24, 24, 12, 12),
+        );
     }
 
-    shelf_pack_frames_into_atlas(&frames, 256, 128)
+    if let Some(mf) = manifest {
+        for rec in mf.entities.values() {
+            if rec.atlas_id != "map_neutral_props_atlas" || rec.resolved_base_frame_idx < 18 {
+                continue;
+            }
+            let is_sub_prop = rec.entity_id.starts_with("sub_");
+            let spec = ProceduralVehicleOrStructureSpec {
+                prototype_id: rec.entity_id.clone(),
+                faction: None,
+                is_structure: !is_sub_prop,
+                is_strike_jet: false,
+                frame_width_px: rec.frame_size_px.0.min(255) as u8,
+                frame_height_px: rec.frame_size_px.1.min(255) as u8,
+                hull_half_vox: rec.hull_half_vox,
+                has_turret: false,
+                turret_directions: 0,
+                turret_frame_size_px: 0,
+                turret_half_vox: [0, 0, 0],
+                barrel_len_vox: 0,
+                turret_pivot_vox: [0, 0, 0],
+            };
+            if is_sub_prop {
+                let vox = synthesize_hull_voxels(&spec);
+                let cx = (spec.frame_width_px as i32) / 2;
+                let cy = (spec.frame_height_px as i32) / 2 + 2;
+                let idx = rec.resolved_base_frame_idx;
+                max_frame_idx = max_frame_idx.max(idx + 1);
+                slot_frames.insert(
+                    idx,
+                    rasterize_voxels_to_sprite_frame(
+                        &vox,
+                        spec.frame_width_px,
+                        spec.frame_height_px,
+                        cx,
+                        cy,
+                    ),
+                );
+            } else {
+                let (hulls, _) = bake_vehicle_or_structure_frames(&spec);
+                for (i, f) in hulls.into_iter().enumerate() {
+                    let idx = rec.resolved_base_frame_idx + (i as u16);
+                    max_frame_idx = max_frame_idx.max(idx + 1);
+                    slot_frames.insert(idx, f);
+                }
+            }
+        }
+    }
+
+    let placeholder = BakedFrameSprite {
+        width_px: 8,
+        height_px: 8,
+        pivot_offset_x_px: 0,
+        pivot_offset_y_px: 0,
+        diffuse_rgba: vec![0_u8; 8 * 8 * 4],
+        normal_rgba: vec![128_u8; 8 * 8 * 4],
+        mask_rgba: vec![0_u8; 8 * 8 * 4],
+    };
+    let mut dense = Vec::with_capacity(max_frame_idx as usize);
+    for idx in 0..max_frame_idx {
+        dense.push(
+            slot_frames
+                .remove(&idx)
+                .unwrap_or_else(|| placeholder.clone()),
+        );
+    }
+
+    let (aw, ah) = if manifest.is_some() {
+        (1_024, 640)
+    } else {
+        (256, 128)
+    };
+    shelf_pack_frames_into_atlas(&dense, aw, ah)
 }
 
 #[cfg(test)]

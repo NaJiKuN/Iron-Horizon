@@ -3,12 +3,13 @@ use crate::combat::sensor_grid_4hz::SensorGrid4Hz;
 use crate::data::balance_matrix::{
     ArmorClass, BPS_SCALE, BalanceMatrix, CoverState, ImpactArc, WeaponDamageType,
 };
-use crate::data::faction_registry::AltitudeBand;
+use crate::data::faction_registry::{AltitudeBand, prototype_hash_id_from_str};
 use crate::math::lut_trig::{angle_delta_cdeg, atan2_cm};
 use crate::pathfinding::terrain_grid::TerrainGrid;
 use crate::pathfinding::tile_packed::{NavDomain, TileCoverKind, TileSlopeKind};
 use crate::serialization::codec::DeterministicXxh64;
 use crate::serialization::lz4_snapshot::{SnapshotError, SnapshotReader, SnapshotWriter};
+use crate::traits::trait_registry::{PendingSuperweaponSalvoShot, TraitBits, TraitRegistry};
 use crate::world::economy_production::{MAX_PLAYERS, PowerGridTier};
 use crate::world::entity::{
     BuildingUpgradeFlags, EntityKind, EntityState, EntityStatusFlags, NEUTRAL_OWNER_SLOT,
@@ -55,6 +56,7 @@ impl ProjectileFlags {
     pub const ANTI_RADIATION_ARM: u8 = 1 << 4;
     pub const SUPERWEAPON_OR_SELF_DETONATE: u8 = 1 << 5;
     pub const CLEARS_COVER: u8 = 1 << 6;
+    pub const HAZMAT_ZONE: u8 = 1 << 7;
 }
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -65,6 +67,7 @@ pub struct ProjectileSlot {
     pub damage_type: WeaponDamageType,
     pub flags: u8,
     pub shooter_entity_id: u32,
+    pub shooter_proto_hash: u32,
     pub shooter_owner_slot: u8,
     pub shooter_team_id: u8,
     pub shooter_elev_tier: u8,
@@ -107,6 +110,7 @@ impl ProjectileSlot {
         w.write_u8(self.damage_type as u8)?;
         w.write_u8(self.flags)?;
         w.write_u32_le(self.shooter_entity_id)?;
+        w.write_u32_le(self.shooter_proto_hash)?;
         w.write_u8(self.shooter_owner_slot)?;
         w.write_u8(self.shooter_team_id)?;
         w.write_u8(self.shooter_elev_tier)?;
@@ -149,6 +153,7 @@ impl ProjectileSlot {
             WeaponDamageType::from_u8(r.read_u8()?).ok_or(SnapshotError::InvalidData)?;
         let flags = r.read_u8()?;
         let shooter_entity_id = r.read_u32_le()?;
+        let shooter_proto_hash = r.read_u32_le()?;
         let shooter_owner_slot = r.read_u8()?;
         let shooter_team_id = r.read_u8()?;
         let shooter_elev_tier = r.read_u8()?;
@@ -183,6 +188,7 @@ impl ProjectileSlot {
             damage_type,
             flags,
             shooter_entity_id,
+            shooter_proto_hash,
             shooter_owner_slot,
             shooter_team_id,
             shooter_elev_tier,
@@ -223,6 +229,7 @@ impl ProjectileSlot {
         h.write_u8(self.damage_type as u8);
         h.write_u8(self.flags);
         h.write_u32_le(self.shooter_entity_id);
+        h.write_u32_le(self.shooter_proto_hash);
         h.write_u8(self.shooter_owner_slot);
         h.write_u8(self.shooter_team_id);
         h.write_u8(self.shooter_elev_tier);
@@ -262,6 +269,7 @@ pub struct DelayedHitscanEntry {
     pub damage_type: WeaponDamageType,
     pub flags: u8,
     pub shooter_entity_id: u32,
+    pub shooter_proto_hash: u32,
     pub shooter_owner_slot: u8,
     pub shooter_team_id: u8,
     pub origin_x_cm: i32,
@@ -288,6 +296,7 @@ impl DelayedHitscanEntry {
         w.write_u8(self.damage_type as u8)?;
         w.write_u8(self.flags)?;
         w.write_u32_le(self.shooter_entity_id)?;
+        w.write_u32_le(self.shooter_proto_hash)?;
         w.write_u8(self.shooter_owner_slot)?;
         w.write_u8(self.shooter_team_id)?;
         w.write_i32_le(self.origin_x_cm)?;
@@ -315,6 +324,7 @@ impl DelayedHitscanEntry {
             WeaponDamageType::from_u8(r.read_u8()?).ok_or(SnapshotError::InvalidData)?;
         let flags = r.read_u8()?;
         let shooter_entity_id = r.read_u32_le()?;
+        let shooter_proto_hash = r.read_u32_le()?;
         let shooter_owner_slot = r.read_u8()?;
         let shooter_team_id = r.read_u8()?;
         let origin_x_cm = r.read_i32_le()?;
@@ -335,6 +345,7 @@ impl DelayedHitscanEntry {
             damage_type,
             flags,
             shooter_entity_id,
+            shooter_proto_hash,
             shooter_owner_slot,
             shooter_team_id,
             origin_x_cm,
@@ -361,6 +372,7 @@ impl DelayedHitscanEntry {
         h.write_u8(self.damage_type as u8);
         h.write_u8(self.flags);
         h.write_u32_le(self.shooter_entity_id);
+        h.write_u32_le(self.shooter_proto_hash);
         h.write_u8(self.shooter_owner_slot);
         h.write_u8(self.shooter_team_id);
         h.write_i32_le(self.origin_x_cm);
@@ -426,6 +438,7 @@ impl BallisticsArena384 {
                 damage_type: WeaponDamageType::SmallArmsMg,
                 flags: 0,
                 shooter_entity_id: INVALID_ENTITY_ID,
+                shooter_proto_hash: 0,
                 shooter_owner_slot: 0,
                 shooter_team_id: 0,
                 shooter_elev_tier: 0,
@@ -460,6 +473,7 @@ impl BallisticsArena384 {
                 damage_type: WeaponDamageType::SmallArmsMg,
                 flags: 0,
                 shooter_entity_id: INVALID_ENTITY_ID,
+                shooter_proto_hash: 0,
                 shooter_owner_slot: 0,
                 shooter_team_id: 0,
                 origin_x_cm: 0,
@@ -521,6 +535,20 @@ impl BallisticsArena384 {
         balance: &BalanceMatrix,
         entities: &SparseSet<EntityState>,
     ) -> Option<u32> {
+        Self::select_autonomous_target_with_doctrines(
+            attacker, weapon, terrain, sensors, balance, None, entities,
+        )
+    }
+
+    pub fn select_autonomous_target_with_doctrines(
+        attacker: &EntityState,
+        weapon: &NativeWeaponSlot,
+        terrain: &TerrainGrid,
+        sensors: &SensorGrid4Hz,
+        balance: &BalanceMatrix,
+        researched_doctrines_opt: Option<&[u32; 8]>,
+        entities: &SparseSet<EntityState>,
+    ) -> Option<u32> {
         if !weapon.active
             || attacker.hp_current <= 0
             || attacker.emp_disabled_ticks > 0
@@ -528,18 +556,39 @@ impl BallisticsArena384 {
         {
             return None;
         }
+        let doc_range_bps: i64 = if let Some(docs) = researched_doctrines_opt {
+            let doc_id = docs[attacker.owner_slot as usize];
+            if weapon.damage_type == WeaponDamageType::HelionArcEnergy
+                && doc_id == prototype_hash_id_from_str("Optic_Overdrive")
+            {
+                11_500
+            } else if matches!(
+                weapon.damage_type,
+                WeaponDamageType::ArtilleryHeSiege | WeaponDamageType::ThermobaricHazmat
+            ) && doc_id == prototype_hash_id_from_str("Siege_Calibration")
+            {
+                11_000
+            } else {
+                BPS_SCALE as i64
+            }
+        } else {
+            BPS_SCALE as i64
+        };
+        let doc_base_range_cm =
+            (((weapon.range_cm as i64) * doc_range_bps) / (BPS_SCALE as i64)) as i32;
+
         let atk_tile = terrain.world_cm_to_clamped_tile(attacker.pos_x_cm, attacker.pos_y_cm);
         let atk_elev = terrain.tile_at(atk_tile.x, atk_tile.y).base_elevation();
-        let base_range_sq = (weapon.range_cm as i64) * (weapon.range_cm as i64);
+        let base_range_sq = (doc_base_range_cm as i64) * (doc_base_range_cm as i64);
         let max_possible_range_cm = if !matches!(attacker.domain, NavDomain::Air) && atk_elev > 0 {
             SensorGrid4Hz::apply_high_ground_weapon_range_cm(
-                weapon.range_cm,
+                doc_base_range_cm,
                 atk_elev,
                 0,
                 attacker.domain,
             ) as i64
         } else {
-            weapon.range_cm as i64
+            doc_base_range_cm as i64
         };
         let max_range_sq = max_possible_range_cm * max_possible_range_cm;
 
@@ -584,7 +633,7 @@ impl BallisticsArena384 {
                 let cand_tile = terrain.world_cm_to_clamped_tile(cand.pos_x_cm, cand.pos_y_cm);
                 let cand_elev = terrain.tile_at(cand_tile.x, cand_tile.y).base_elevation();
                 let eff_range_cm = SensorGrid4Hz::apply_high_ground_weapon_range_cm(
-                    weapon.range_cm,
+                    doc_base_range_cm,
                     atk_elev,
                     cand_elev,
                     attacker.domain,
@@ -639,6 +688,32 @@ impl BallisticsArena384 {
         entities: &mut SparseSet<EntityState>,
         out_report: &mut BallisticsTickReport,
     ) -> bool {
+        self.fire_weapon_with_context(
+            params,
+            power_tiers,
+            terrain,
+            sensors,
+            balance,
+            None,
+            None,
+            entities,
+            out_report,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fire_weapon_with_context(
+        &mut self,
+        params: FireWeaponParams,
+        power_tiers: &[PowerGridTier; 8],
+        terrain: &TerrainGrid,
+        sensors: &SensorGrid4Hz,
+        balance: &BalanceMatrix,
+        traits_opt: Option<&mut TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
+        entities: &mut SparseSet<EntityState>,
+        out_report: &mut BallisticsTickReport,
+    ) -> bool {
         let Some(shooter_snap) = entities.get(params.shooter_id).copied() else {
             return false;
         };
@@ -667,6 +742,16 @@ impl BallisticsArena384 {
         if shooter_snap.ammo_max > 0 && shooter_snap.ammo_current == 0 {
             return false;
         }
+
+        let shooter_doc_id = if (shooter_snap.owner_slot as u32) < MAX_PLAYERS {
+            researched_doctrines_opt.map_or(0, |d| d[shooter_snap.owner_slot as usize])
+        } else {
+            0
+        };
+        let shooter_spec_opt = traits_opt
+            .as_deref()
+            .and_then(|t| t.find_spec(shooter_snap.prototype_hash_id));
+        let shooter_trait_mask = shooter_spec_opt.map_or(0, |s| s.trait_mask);
 
         let shooter_tile =
             terrain.world_cm_to_clamped_tile(shooter_snap.pos_x_cm, shooter_snap.pos_y_cm);
@@ -711,8 +796,23 @@ impl BallisticsArena384 {
             (t.pos_x_cm, t.pos_y_cm, t.pos_z_cm, t_elev, Some(t))
         };
 
+        let doc_range_bps: i64 = if weapon.damage_type == WeaponDamageType::HelionArcEnergy
+            && shooter_doc_id == prototype_hash_id_from_str("Optic_Overdrive")
+        {
+            11_500
+        } else if matches!(
+            weapon.damage_type,
+            WeaponDamageType::ArtilleryHeSiege | WeaponDamageType::ThermobaricHazmat
+        ) && shooter_doc_id == prototype_hash_id_from_str("Siege_Calibration")
+        {
+            11_000
+        } else {
+            BPS_SCALE as i64
+        };
+        let ranged_weapon_cm =
+            (((weapon.range_cm as i64) * doc_range_bps) / (BPS_SCALE as i64)) as i32;
         let eff_range_cm = SensorGrid4Hz::apply_high_ground_weapon_range_cm(
-            weapon.range_cm,
+            ranged_weapon_cm,
             shooter_elev,
             target_elev,
             shooter_snap.domain,
@@ -724,8 +824,6 @@ impl BallisticsArena384 {
             return false;
         }
 
-        // Apply cooldown (doubled on `LowPower` -> `50%` RoF for `is_energy_defense`!), decrement ammo,
-        // orient turret toward target, and trigger `60t`/`40t` stealth fire reveal!
         let muzzle_world = weapon.muzzle_local_cm.to_world_cm(
             shooter_snap.pos_x_cm,
             shooter_snap.pos_y_cm,
@@ -736,11 +834,18 @@ impl BallisticsArena384 {
             goal_y_cm - shooter_snap.pos_y_cm,
             goal_x_cm - shooter_snap.pos_x_cm,
         );
-        let next_cd = if shooter_snap.is_energy_defense && owner_power == PowerGridTier::LowPower {
-            weapon.base_cooldown_ticks.saturating_mul(2).max(1)
-        } else {
-            weapon.base_cooldown_ticks.max(1)
-        };
+        let mut next_cd =
+            if shooter_snap.is_energy_defense && owner_power == PowerGridTier::LowPower {
+                weapon.base_cooldown_ticks.saturating_mul(2).max(1)
+            } else {
+                weapon.base_cooldown_ticks.max(1)
+            };
+        if traits_opt
+            .as_deref()
+            .is_some_and(|t| t.is_unit_under_iron_bastion_stim(&shooter_snap))
+        {
+            next_cd = ((next_cd as i64) * 10_000 / 12_000).max(1) as u16;
+        }
         if let Some(shooter_mut) = entities.get_mut(params.shooter_id) {
             shooter_mut.native_weapons[params.weapon_slot_index as usize]
                 .cooldown_remaining_ticks = next_cd;
@@ -752,10 +857,26 @@ impl BallisticsArena384 {
             shooter_mut.trigger_weapon_fire_stealth_reveal();
         }
 
-        let raw_scaled_damage_hp = (((weapon.base_damage_hp as i64)
-            * (shooter_snap.effective_dps_multiplier_bps() as i64))
-            / (BPS_SCALE as i64))
-            .max(1) as i32;
+        let mut dps_bps = shooter_snap.effective_dps_multiplier_bps() as i64;
+        if weapon.damage_type == WeaponDamageType::HelionArcEnergy
+            && shooter_doc_id == prototype_hash_id_from_str("Optic_Overdrive")
+        {
+            dps_bps = (dps_bps * 11_000) / (BPS_SCALE as i64);
+        }
+        if (shooter_trait_mask & TraitBits::AMBUSH_FIRST_STRIKE) != 0
+            && (shooter_snap.status_flags & EntityStatusFlags::STEALTHED) != 0
+        {
+            dps_bps = (dps_bps * 12_000) / (BPS_SCALE as i64);
+        }
+        let salvage_tier = traits_opt
+            .as_deref()
+            .map_or(0, |t| t.salvage_tier_for(shooter_snap.entity_id));
+        if salvage_tier > 0 {
+            dps_bps = (dps_bps * ((BPS_SCALE + (salvage_tier as i32) * 1_000) as i64))
+                / (BPS_SCALE as i64);
+        }
+        let raw_scaled_damage_hp =
+            (((weapon.base_damage_hp as i64) * dps_bps) / (BPS_SCALE as i64)).max(1) as i32;
 
         let archetype = classify_weapon_ballistic_archetype(&weapon);
         let mut pflags = ProjectileFlags::NONE;
@@ -787,14 +908,26 @@ impl BallisticsArena384 {
         if (weapon.flags & WeaponSlotFlags::CLEARS_COVER) != 0 {
             pflags |= ProjectileFlags::CLEARS_COVER;
         }
+        if (shooter_trait_mask & TraitBits::HAZMAT_ZONE) != 0 {
+            pflags |= ProjectileFlags::HAZMAT_ZONE;
+        }
 
-        let splash_cm = if weapon.splash_radius_cm > 0 {
+        let mut splash_cm = if weapon.splash_radius_cm > 0 {
             weapon.splash_radius_cm
         } else if weapon.damage_type == WeaponDamageType::AtKineticAp {
             AT_KINETIC_INFANTRY_MINI_SPLASH_CM
         } else {
             0
         };
+        if splash_cm > 0
+            && matches!(
+                weapon.damage_type,
+                WeaponDamageType::ArtilleryHeSiege | WeaponDamageType::ThermobaricHazmat
+            )
+            && shooter_doc_id == prototype_hash_id_from_str("Siege_Calibration")
+        {
+            splash_cm = ((splash_cm as i64) * 11_500 / (BPS_SCALE as i64)) as i32;
+        }
 
         // Instantaneous Hitscan resolves immediately with `0` slot pressure!
         if archetype == ProjectileArchetype::Hitscan {
@@ -804,6 +937,7 @@ impl BallisticsArena384 {
                     damage_type: weapon.damage_type,
                     flags: pflags,
                     shooter_entity_id: shooter_snap.entity_id,
+                    shooter_proto_hash: shooter_snap.prototype_hash_id,
                     shooter_owner_slot: shooter_snap.owner_slot,
                     shooter_team_id: shooter_snap.team_id,
                     origin_x_cm: muzzle_world.x_cm,
@@ -823,6 +957,8 @@ impl BallisticsArena384 {
                 },
                 terrain,
                 balance,
+                traits_opt,
+                researched_doctrines_opt,
                 entities,
                 out_report,
             );
@@ -905,6 +1041,7 @@ impl BallisticsArena384 {
                 damage_type: weapon.damage_type,
                 flags: pflags,
                 shooter_entity_id: shooter_snap.entity_id,
+                shooter_proto_hash: shooter_snap.prototype_hash_id,
                 shooter_owner_slot: shooter_snap.owner_slot,
                 shooter_team_id: shooter_snap.team_id,
                 shooter_elev_tier: shooter_elev,
@@ -948,6 +1085,7 @@ impl BallisticsArena384 {
                 damage_type: weapon.damage_type,
                 flags: pflags,
                 shooter_entity_id: shooter_snap.entity_id,
+                shooter_proto_hash: shooter_snap.prototype_hash_id,
                 shooter_owner_slot: shooter_snap.owner_slot,
                 shooter_team_id: shooter_snap.team_id,
                 origin_x_cm: muzzle_world.x_cm,
@@ -978,6 +1116,7 @@ impl BallisticsArena384 {
                 damage_type: weapon.damage_type,
                 flags: pflags,
                 shooter_entity_id: shooter_snap.entity_id,
+                shooter_proto_hash: shooter_snap.prototype_hash_id,
                 shooter_owner_slot: shooter_snap.owner_slot,
                 shooter_team_id: shooter_snap.team_id,
                 origin_x_cm: muzzle_world.x_cm,
@@ -997,9 +1136,68 @@ impl BallisticsArena384 {
             },
             terrain,
             balance,
+            traits_opt,
+            researched_doctrines_opt,
             entities,
             out_report,
         );
+        true
+    }
+
+    pub fn spawn_superweapon_warhead(&mut self, shot: PendingSuperweaponSalvoShot) -> bool {
+        let Some(slot_idx) = self.find_free_projectile_slot() else {
+            return false;
+        };
+        let uid = self.next_projectile_uid;
+        self.next_projectile_uid = self.next_projectile_uid.wrapping_add(1).max(1);
+        let origin_x_cm = shot.target_x_cm - 1_800;
+        let origin_y_cm = shot.target_y_cm - 1_200;
+        let mut flags = ProjectileFlags::UNGUIDED_ATTACK_GROUND
+            | ProjectileFlags::HIGH_ALT_ORDNANCE
+            | ProjectileFlags::SUPERWEAPON_OR_SELF_DETONATE;
+        if shot.interceptable {
+            flags |= ProjectileFlags::INTERCEPTABLE_ORDNANCE;
+        }
+        if shot.spawn_hazmat_on_impact {
+            flags |= ProjectileFlags::HAZMAT_ZONE;
+        }
+        let intercept_hp: i16 = if shot.interceptable { 40 } else { 0 };
+        self.slots[slot_idx as usize] = ProjectileSlot {
+            active: true,
+            projectile_uid: uid,
+            archetype: ProjectileArchetype::BallisticArc,
+            damage_type: WeaponDamageType::ArtilleryHeSiege,
+            flags,
+            shooter_entity_id: INVALID_ENTITY_ID,
+            shooter_proto_hash: 0,
+            shooter_owner_slot: shot.owner_slot,
+            shooter_team_id: shot.team_id,
+            shooter_elev_tier: 0,
+            target_entity_id: INVALID_ENTITY_ID,
+            reserved_target_id: INVALID_ENTITY_ID,
+            reserved_damage: 0,
+            origin_x_cm,
+            origin_y_cm,
+            origin_z_cm: 1_500,
+            pos_x_cm: origin_x_cm,
+            pos_y_cm: origin_y_cm,
+            pos_z_cm: 1_500,
+            goal_x_cm: shot.target_x_cm,
+            goal_y_cm: shot.target_y_cm,
+            goal_z_cm: 0,
+            speed_cm_per_tick: 300,
+            arc_apex_z_cm: 400,
+            raw_scaled_damage_hp: shot.damage_hp,
+            splash_radius_cm: shot.splash_radius_cm,
+            intercept_hp_current: intercept_hp,
+            intercept_hp_max: intercept_hp,
+            emp_pulse_disable_ticks: 0,
+            emp_slow_bps: 0,
+            emp_slow_ticks: 0,
+            elapsed_ticks: 0,
+            total_flight_ticks: 8,
+            ttl_ticks: 24,
+        };
         true
     }
 
@@ -1012,6 +1210,18 @@ impl BallisticsArena384 {
         power_tiers: &[PowerGridTier; 8],
         terrain: &TerrainGrid,
         balance: &BalanceMatrix,
+        entities: &mut SparseSet<EntityState>,
+    ) -> BallisticsTickReport {
+        self.step_tick_with_context(power_tiers, terrain, balance, None, None, entities)
+    }
+
+    pub fn step_tick_with_context(
+        &mut self,
+        power_tiers: &[PowerGridTier; 8],
+        terrain: &TerrainGrid,
+        balance: &BalanceMatrix,
+        mut traits_opt: Option<&mut TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
         entities: &mut SparseSet<EntityState>,
     ) -> BallisticsTickReport {
         let mut report = BallisticsTickReport::default();
@@ -1029,7 +1239,15 @@ impl BallisticsArena384 {
                 s += 1;
                 continue;
             }
-            self.step_single_projectile_slot(s, terrain, balance, entities, &mut report);
+            self.step_single_projectile_slot(
+                s,
+                terrain,
+                balance,
+                traits_opt.as_deref_mut(),
+                researched_doctrines_opt,
+                entities,
+                &mut report,
+            );
             s += 1;
         }
 
@@ -1057,6 +1275,7 @@ impl BallisticsArena384 {
                         damage_type: entry.damage_type,
                         flags: entry.flags,
                         shooter_entity_id: entry.shooter_entity_id,
+                        shooter_proto_hash: entry.shooter_proto_hash,
                         shooter_owner_slot: entry.shooter_owner_slot,
                         shooter_team_id: entry.shooter_team_id,
                         origin_x_cm: entry.origin_x_cm,
@@ -1072,6 +1291,8 @@ impl BallisticsArena384 {
                     },
                     terrain,
                     balance,
+                    traits_opt.as_deref_mut(),
+                    researched_doctrines_opt,
                     entities,
                     &mut report,
                 );
@@ -1262,11 +1483,14 @@ impl BallisticsArena384 {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_single_projectile_slot(
         &mut self,
         slot_idx: u32,
         terrain: &TerrainGrid,
         balance: &BalanceMatrix,
+        traits_opt: Option<&mut TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
         entities: &mut SparseSet<EntityState>,
         report: &mut BallisticsTickReport,
     ) {
@@ -1401,6 +1625,7 @@ impl BallisticsArena384 {
                     damage_type: p.damage_type,
                     flags: p.flags,
                     shooter_entity_id: p.shooter_entity_id,
+                    shooter_proto_hash: p.shooter_proto_hash,
                     shooter_owner_slot: p.shooter_owner_slot,
                     shooter_team_id: p.shooter_team_id,
                     origin_x_cm: p.origin_x_cm,
@@ -1416,6 +1641,8 @@ impl BallisticsArena384 {
                 },
                 terrain,
                 balance,
+                traits_opt,
+                researched_doctrines_opt,
                 entities,
                 report,
             );
@@ -1496,19 +1723,32 @@ impl BallisticsArena384 {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn resolve_impact(
         &self,
         ctx: ImpactContext,
         terrain: &TerrainGrid,
         balance: &BalanceMatrix,
+        traits_opt: Option<&mut TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
         entities: &mut SparseSet<EntityState>,
         report: &mut BallisticsTickReport,
     ) {
         report.impacts_resolved += 1;
         let is_unguided_ground = (ctx.flags & ProjectileFlags::UNGUIDED_ATTACK_GROUND) != 0;
+        let shooter_spec = traits_opt
+            .as_deref()
+            .and_then(|t| t.find_spec(ctx.shooter_proto_hash));
+        let shooter_doc_id = if (ctx.shooter_owner_slot as u32) < MAX_PLAYERS {
+            researched_doctrines_opt.map_or(0, |d| d[ctx.shooter_owner_slot as usize])
+        } else {
+            0
+        };
 
         // 1. Direct primary target application (when entity-locked and target is within generous hit tolerance).
         let mut primary_hit_id = INVALID_ENTITY_ID;
+        let mut primary_hit_x = ctx.impact_x_cm;
+        let mut primary_hit_y = ctx.impact_y_cm;
         if !is_unguided_ground
             && ctx.direct_target_id != INVALID_ENTITY_ID
             && let Some(target_snap) = entities.get(ctx.direct_target_id).copied()
@@ -1525,15 +1765,205 @@ impl BallisticsArena384 {
                 || dx * dx + dy * dy <= hit_tol_cm * hit_tol_cm
             {
                 primary_hit_id = target_snap.entity_id;
+                primary_hit_x = target_snap.pos_x_cm;
+                primary_hit_y = target_snap.pos_y_cm;
                 Self::apply_damage_to_victim(
                     &ctx,
                     target_snap.entity_id,
                     BPS_SCALE,
                     terrain,
                     balance,
+                    traits_opt.as_deref(),
+                    researched_doctrines_opt,
                     entities,
                     report,
                 );
+                if let Some(spec) = shooter_spec
+                    && (spec.trait_mask & TraitBits::TARGET_MARK) != 0
+                    && let Some(t_mut) = entities.get_mut(primary_hit_id)
+                    && t_mut.hp_current > 0
+                {
+                    t_mut.target_mark_ticks = t_mut.target_mark_ticks.max(80);
+                }
+            }
+        }
+
+        // 1b. Signature Trait: `BeamCascade` (`atc_helion_beam_tank`, `atc_vanguard_prism_mbt`,
+        //     `atc_helios_citadel_tank`) + `Optic_Overdrive` (`+1` cascade hop).
+        if let Some(spec) = shooter_spec
+            && (spec.trait_mask & TraitBits::BEAM_CASCADE) != 0
+            && primary_hit_id != INVALID_ENTITY_ID
+        {
+            let extra_hop: u8 = if shooter_doc_id == prototype_hash_id_from_str("Optic_Overdrive") {
+                1
+            } else {
+                0
+            };
+            let max_hops = (spec.beam_cascade_hops.max(2).saturating_add(extra_hop)).min(8);
+            let cascade_bps = spec.beam_cascade_bps.max(2_500);
+            let hop_r_sq = 600_i64 * 600_i64;
+            let mut chosen_ids = [INVALID_ENTITY_ID; 8];
+            let mut chosen_dists = [0_i64; 8];
+            let mut chosen_count: u32 = 0;
+
+            let dense = entities.as_slice();
+            let ent_len = dense.len() as u32;
+            let mut ei: u32 = 0;
+            while ei < ent_len {
+                let cand = &dense[ei as usize];
+                if cand.hp_current > 0
+                    && cand.entity_id != primary_hit_id
+                    && cand.entity_id != ctx.shooter_entity_id
+                    && cand.kind != EntityKind::NeutralSupplyNode
+                    && (cand.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) == 0
+                    && cand.owner_slot != NEUTRAL_OWNER_SLOT
+                    && cand.owner_slot != ctx.shooter_owner_slot
+                    && cand.team_id != ctx.shooter_team_id
+                    && cand.domain != NavDomain::Air
+                {
+                    let dx = (cand.pos_x_cm - primary_hit_x) as i64;
+                    let dy = (cand.pos_y_cm - primary_hit_y) as i64;
+                    let d_sq = dx * dx + dy * dy;
+                    if d_sq <= hop_r_sq {
+                        let mut ins: Option<u32> = None;
+                        let mut k: u32 = 0;
+                        while k < (max_hops as u32) {
+                            if k >= chosen_count
+                                || d_sq < chosen_dists[k as usize]
+                                || (d_sq == chosen_dists[k as usize]
+                                    && cand.entity_id < chosen_ids[k as usize])
+                            {
+                                ins = Some(k);
+                                break;
+                            }
+                            k += 1;
+                        }
+                        if let Some(pos) = ins {
+                            let new_len = (chosen_count + 1).min(max_hops as u32);
+                            let mut sh = new_len - 1;
+                            while sh > pos {
+                                chosen_ids[sh as usize] = chosen_ids[(sh - 1) as usize];
+                                chosen_dists[sh as usize] = chosen_dists[(sh - 1) as usize];
+                                sh -= 1;
+                            }
+                            chosen_ids[pos as usize] = cand.entity_id;
+                            chosen_dists[pos as usize] = d_sq;
+                            chosen_count = new_len;
+                        }
+                    }
+                }
+                ei += 1;
+            }
+
+            if let Some(sh_mut) = entities.get_mut(ctx.shooter_entity_id) {
+                sh_mut.beam_cascade_stacks = chosen_count as u8;
+                sh_mut.beam_cascade_target_id = primary_hit_id;
+            }
+            let mut h: u32 = 0;
+            while h < chosen_count {
+                Self::apply_damage_to_victim(
+                    &ctx,
+                    chosen_ids[h as usize],
+                    cascade_bps,
+                    terrain,
+                    balance,
+                    traits_opt.as_deref(),
+                    researched_doctrines_opt,
+                    entities,
+                    report,
+                );
+                h += 1;
+            }
+        }
+
+        // 1c. Signature Trait: `ChainJump` (`vid_magnetar_arc_colossus`, `vid_wolfhound_emp_rover`)
+        //     + `Grid_Overclock` (`+1` jump).
+        if let Some(spec) = shooter_spec
+            && (spec.trait_mask & TraitBits::CHAIN_JUMP) != 0
+            && primary_hit_id != INVALID_ENTITY_ID
+        {
+            let extra_jump: u8 = if shooter_doc_id == prototype_hash_id_from_str("Grid_Overclock") {
+                1
+            } else {
+                0
+            };
+            let max_jumps = (spec.chain_jump_hops.max(1).saturating_add(extra_jump)).min(8);
+            let jump_decay_bps = spec.chain_jump_bps.max(5_000) as i64;
+            let jump_r_sq = 600_i64 * 600_i64;
+            let mut visited = [INVALID_ENTITY_ID; 9];
+            visited[0] = primary_hit_id;
+            let mut visited_count: u32 = 1;
+            let mut cur_x = primary_hit_x;
+            let mut cur_y = primary_hit_y;
+            let mut cur_scale_bps: i64 = BPS_SCALE as i64;
+
+            let mut j: u8 = 0;
+            while j < max_jumps {
+                cur_scale_bps = ((cur_scale_bps * jump_decay_bps) / (BPS_SCALE as i64)).max(1_000);
+                let mut next_target: Option<(i64, u32, i32, i32)> = None;
+                let dense = entities.as_slice();
+                let ent_len = dense.len() as u32;
+                let mut ei: u32 = 0;
+                while ei < ent_len {
+                    let cand = &dense[ei as usize];
+                    if cand.hp_current > 0
+                        && cand.entity_id != ctx.shooter_entity_id
+                        && cand.kind != EntityKind::NeutralSupplyNode
+                        && (cand.status_flags & EntityStatusFlags::GARRISONED_OR_EMBARKED) == 0
+                        && cand.owner_slot != NEUTRAL_OWNER_SLOT
+                        && cand.owner_slot != ctx.shooter_owner_slot
+                        && cand.team_id != ctx.shooter_team_id
+                    {
+                        let mut seen = false;
+                        let mut vk: u32 = 0;
+                        while vk < visited_count {
+                            if visited[vk as usize] == cand.entity_id {
+                                seen = true;
+                                break;
+                            }
+                            vk += 1;
+                        }
+                        if !seen {
+                            let dx = (cand.pos_x_cm - cur_x) as i64;
+                            let dy = (cand.pos_y_cm - cur_y) as i64;
+                            let d_sq = dx * dx + dy * dy;
+                            if d_sq <= jump_r_sq {
+                                let better = match next_target {
+                                    None => true,
+                                    Some((bd, bid, _, _)) => {
+                                        d_sq < bd || (d_sq == bd && cand.entity_id < bid)
+                                    }
+                                };
+                                if better {
+                                    next_target =
+                                        Some((d_sq, cand.entity_id, cand.pos_x_cm, cand.pos_y_cm));
+                                }
+                            }
+                        }
+                    }
+                    ei += 1;
+                }
+                let Some((_, next_id, nx, ny)) = next_target else {
+                    break;
+                };
+                if visited_count < (visited.len() as u32) {
+                    visited[visited_count as usize] = next_id;
+                    visited_count += 1;
+                }
+                Self::apply_damage_to_victim(
+                    &ctx,
+                    next_id,
+                    cur_scale_bps as i32,
+                    terrain,
+                    balance,
+                    traits_opt.as_deref(),
+                    researched_doctrines_opt,
+                    entities,
+                    report,
+                );
+                cur_x = nx;
+                cur_y = ny;
+                j += 1;
             }
         }
 
@@ -1572,7 +2002,7 @@ impl BallisticsArena384 {
                     let is_allied_or_self = victim.owner_slot != NEUTRAL_OWNER_SLOT
                         && (victim.owner_slot == ctx.shooter_owner_slot
                             || victim.team_id == ctx.shooter_team_id);
-                    let splash_scale_bps = if is_allied_or_self {
+                    let mut splash_scale_bps = if is_allied_or_self {
                         if (ctx.flags & ProjectileFlags::SUPERWEAPON_OR_SELF_DETONATE) != 0 {
                             SUPERWEAPON_SELF_SPLASH_BPS
                         } else if matches!(
@@ -1588,6 +2018,16 @@ impl BallisticsArena384 {
                         // `SPEC.md` §4.2: `AttackGround` / splash hits stealthed enemy units at 100% normal damage!
                         BPS_SCALE
                     };
+                    if splash_scale_bps > 0
+                        && !is_allied_or_self
+                        && traits_opt
+                            .as_deref()
+                            .is_some_and(|t| t.has_allied_shield_aura_near(&victim, entities))
+                    {
+                        // `ShieldAura` (`atc_warden_shield_ifv`): `-25%` incoming splash damage.
+                        splash_scale_bps =
+                            ((splash_scale_bps as i64) * 7_500 / (BPS_SCALE as i64)).max(1) as i32;
+                    }
                     if splash_scale_bps > 0 {
                         Self::apply_damage_to_victim(
                             &ctx,
@@ -1595,6 +2035,8 @@ impl BallisticsArena384 {
                             splash_scale_bps,
                             terrain,
                             balance,
+                            traits_opt.as_deref(),
+                            researched_doctrines_opt,
                             entities,
                             report,
                         );
@@ -1603,14 +2045,40 @@ impl BallisticsArena384 {
                 idx += 1;
             }
         }
+
+        // 3. Signature Trait: `HazmatZone` lingering chemical/thermobaric pool upon impact!
+        if (ctx.flags & ProjectileFlags::HAZMAT_ZONE) != 0
+            && let Some(traits) = traits_opt
+        {
+            let is_sw = (ctx.flags & ProjectileFlags::SUPERWEAPON_OR_SELF_DETONATE) != 0;
+            let dur = if is_sw {
+                240
+            } else {
+                shooter_spec.map_or(180, |s| s.hazmat_duration_ticks.max(180))
+            };
+            let dps = if is_sw { 60 } else { 40 };
+            traits.spawn_hazmat_zone(
+                ctx.shooter_owner_slot,
+                ctx.shooter_team_id,
+                ctx.impact_x_cm,
+                ctx.impact_y_cm,
+                ctx.splash_radius_cm.max(300),
+                dps,
+                dur,
+                is_sw,
+            );
+        }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_damage_to_victim(
         ctx: &ImpactContext,
         victim_id: u32,
         splash_scale_bps: i32,
         terrain: &TerrainGrid,
         balance: &BalanceMatrix,
+        traits_opt: Option<&TraitRegistry>,
+        researched_doctrines_opt: Option<&[u32; 8]>,
         entities: &mut SparseSet<EntityState>,
         report: &mut BallisticsTickReport,
     ) {
@@ -1618,6 +2086,9 @@ impl BallisticsArena384 {
             return;
         };
         if victim_snap.hp_current <= 0 || victim_snap.kind == EntityKind::NeutralSupplyNode {
+            return;
+        }
+        if traits_opt.is_some_and(|t| t.is_loiter_warhead_intercept_capped(victim_id)) {
             return;
         }
 
@@ -1650,6 +2121,42 @@ impl BallisticsArena384 {
             // `TargetMark` (`SPEC.md` §5): +15% (`11500 bps`) incoming damage vulnerability.
             final_damage = (((final_damage as i64) * 11_500) / (BPS_SCALE as i64)).max(1) as i32;
         }
+
+        // `ReactivePlating` frontal ERA (`ImpactArc::Front`, ready APS, non-EMP): `-25%` (`7500 bps`) + triggers ERA CD.
+        let mut triggered_frontal_era = false;
+        if final_damage > 0
+            && impact_arc == ImpactArc::Front
+            && victim_snap.emp_disabled_ticks == 0
+            && victim_snap.aps_cooldown_max_ticks > 0
+            && victim_snap.aps_cooldown_remaining_ticks == 0
+            && traits_opt.is_some_and(|t| {
+                (t.trait_mask_for(victim_snap.prototype_hash_id) & TraitBits::REACTIVE_PLATING) != 0
+            })
+        {
+            final_damage = (((final_damage as i64) * 7_500) / (BPS_SCALE as i64)).max(1) as i32;
+            triggered_frontal_era = true;
+        }
+
+        // `Reactive_Glacis` (`-1500 bps` frontal damage taken on `Heavy_Armor`).
+        if final_damage > 0
+            && impact_arc == ImpactArc::Front
+            && victim_snap.armor_class == ArmorClass::HeavyArmor
+            && (victim_snap.owner_slot as u32) < MAX_PLAYERS
+            && researched_doctrines_opt.is_some_and(|docs| {
+                docs[victim_snap.owner_slot as usize]
+                    == prototype_hash_id_from_str("Reactive_Glacis")
+            })
+        {
+            final_damage = (((final_damage as i64) * 8_500) / (BPS_SCALE as i64)).max(1) as i32;
+        }
+
+        // `IronBastionStim` (`vid_marshal_volkov` `120t` `6t` aura): `-3500 bps` damage taken.
+        if final_damage > 0
+            && traits_opt.is_some_and(|t| t.is_unit_under_iron_bastion_stim(&victim_snap))
+        {
+            final_damage = (((final_damage as i64) * 6_500) / (BPS_SCALE as i64)).max(1) as i32;
+        }
+
         if final_damage <= 0 {
             return;
         }
@@ -1662,6 +2169,9 @@ impl BallisticsArena384 {
         let mut killed = false;
         let victim_cost = victim_snap.base_cost_credits;
         if let Some(v_mut) = entities.get_mut(victim_id) {
+            if triggered_frontal_era {
+                v_mut.aps_cooldown_remaining_ticks = v_mut.aps_cooldown_max_ticks;
+            }
             let mut rem = final_damage;
             if v_mut.shield_current > 0 {
                 let absorbed = v_mut.shield_current.min(rem);
@@ -1818,6 +2328,7 @@ struct ImpactContext {
     damage_type: WeaponDamageType,
     flags: u8,
     shooter_entity_id: u32,
+    shooter_proto_hash: u32,
     shooter_owner_slot: u8,
     shooter_team_id: u8,
     origin_x_cm: i32,
