@@ -4,6 +4,7 @@ extends Control
 ## M08 Non-Blocking Scenario HUD Overlay & Campaign/Challenge Mission Select Modal.
 ## Consumes RenderFrameBuffer::scenario_hud (via IronHorizonSimBridge::get_scenario_hud_dictionary)
 ## and PlayerHudTelemetry::match_outcome with ZERO per-unit GDScript loops.
+## Unified dark-steel tactical styling via IronHorizonUiTheme & data-driven key-unit chips via IronHorizonEntityCatalog.
 
 const LOC_EN: Dictionary = {
 	"missions_title": "CAMPAIGN & TACTICAL CHALLENGES",
@@ -28,6 +29,11 @@ const LOC_EN: Dictionary = {
 	"map_label": "MAP",
 	"faction_label": "FACTION",
 	"obj_count_label": "OBJ",
+	"mission_faction": "Faction",
+	"mission_map": "Map",
+	"mission_objectives": "Objectives",
+	"mission_key_units": "Key Units",
+	"mission_tap_for_info": "Tap a unit for intel",
 	# Scenario Titles & Briefings (All 7 Scenarios)
 	"SCEN_TUTORIAL_00_TITLE": "00. Iron Horizon Boot Camp",
 	"SCEN_TUTORIAL_00_BRIEFING": "Deploy your MCR, establish Power & Refinery, train Sentinel & Vanguard forces, form up, and neutralize the HFS outpost.",
@@ -117,6 +123,11 @@ const LOC_AR: Dictionary = {
 	"map_label": "الخريطة",
 	"faction_label": "الفصيل",
 	"obj_count_label": "الأهداف",
+	"mission_faction": "الفصيل",
+	"mission_map": "الخريطة",
+	"mission_objectives": "الأهداف",
+	"mission_key_units": "الوحدات الرئيسية",
+	"mission_tap_for_info": "اضغط على وحدة للمعلومات",
 	# Scenario Titles & Briefings (All 7 Scenarios)
 	"SCEN_TUTORIAL_00_TITLE": "00. معسكر تدريب أفق الحديد",
 	"SCEN_TUTORIAL_00_BRIEFING": "انشر مركبة القيادة، ابنِ محطة الطاقة والمصفاة، درّب المشاة والدبابات، شكّل الصفوف ودمّر موقع العدو.",
@@ -185,6 +196,7 @@ const LOC_AR: Dictionary = {
 
 var hud_owner: IronHorizonHudController = null
 var sim_bridge: Node = null
+var _catalog: IronHorizonEntityCatalog = null
 
 var _arabic_rtl: bool = false
 var _left_handed: bool = false
@@ -194,7 +206,6 @@ var _top_bar_h: float = 60.0
 
 var _panel_style: StyleBoxFlat = null
 var _modal_style: StyleBoxFlat = null
-var _accent_btn_style: StyleBoxFlat = null
 
 # Gameplay steady-state widgets (counted inside <= 0.28 viewport coverage)
 var _objectives_panel: PanelContainer = null
@@ -218,13 +229,20 @@ var _mission_modal_panel: PanelContainer = null
 var _mission_modal_vbox: VBoxContainer = null
 var _mission_modal_title: Label = null
 var _mission_list_col: VBoxContainer = null
+var _mission_detail_panel: PanelContainer = null
+var _mission_briefing_faction_badge: Label = null
 var _mission_briefing_title: Label = null
 var _mission_briefing_meta: Label = null
 var _mission_briefing_body: Label = null
+var _mission_key_units_hdr: Label = null
+var _mission_key_units_hint: Label = null
+var _mission_key_units_flow: HFlowContainer = null
 var _btn_launch_mission: Button = null
 var _btn_close_missions: Button = null
 var _mission_catalog: Array[Dictionary] = []
-var _mission_buttons: Array[Button] = []
+var _mission_card_panels: Array[PanelContainer] = []
+var _mission_select_buttons: Array[Button] = []
+var _scenario_key_units_cache: Dictionary = {} # scenario_id -> PackedStringArray
 var _selected_scenario_id: String = "tutorial_00"
 
 # Mission Victory / Defeat Summary Modal
@@ -256,6 +274,11 @@ func _ready() -> void:
 func bind_owner(owner: IronHorizonHudController, bridge: Node) -> void:
 	hud_owner = owner
 	sim_bridge = bridge
+	if hud_owner != null and hud_owner.has_method("get_entity_catalog"):
+		_catalog = hud_owner.get_entity_catalog()
+	else:
+		_catalog = IronHorizonEntityCatalog.get_shared(bridge)
+		_catalog.ensure_loaded(bridge)
 	_ensure_i18n_loaded()
 	_refresh_mission_catalog()
 
@@ -282,6 +305,19 @@ func open_mission_select() -> void:
 func close_mission_select() -> void:
 	if _mission_modal_backdrop != null:
 		_mission_modal_backdrop.visible = false
+	# Release off-faction portrait TextureRects so inactive faction atlases can be freed from VRAM
+	if _mission_list_col != null:
+		for ch in _mission_list_col.get_children():
+			_mission_list_col.remove_child(ch)
+			ch.free()
+	_mission_card_panels.clear()
+	_mission_select_buttons.clear()
+	if _mission_key_units_flow != null:
+		for ch in _mission_key_units_flow.get_children():
+			_mission_key_units_flow.remove_child(ch)
+			ch.free()
+	if hud_owner != null and hud_owner.has_method("_clear_catalog_portrait_caches"):
+		hud_owner.call("_clear_catalog_portrait_caches")
 
 func is_mission_select_open() -> bool:
 	return _mission_modal_backdrop != null and _mission_modal_backdrop.visible
@@ -292,6 +328,11 @@ func is_outcome_modal_open() -> bool:
 func get_mission_catalog() -> Array[Dictionary]:
 	return _mission_catalog
 
+func get_key_units_for_scenario(scenario_id: String) -> PackedStringArray:
+	if _scenario_key_units_cache.has(scenario_id):
+		return _scenario_key_units_cache[scenario_id] as PackedStringArray
+	return PackedStringArray()
+
 func select_mission_by_id(scenario_id: String) -> void:
 	_selected_scenario_id = scenario_id
 	_update_mission_briefing_panel()
@@ -300,6 +341,8 @@ func launch_selected_mission() -> bool:
 	if _selected_scenario_id.is_empty():
 		return false
 	close_mission_select()
+	if hud_owner != null:
+		hud_owner.hide_entity_info()
 	_outcome_dismissed = false
 	_last_seen_cue_tick = -1
 	_last_seen_cue_key = ""
@@ -390,26 +433,8 @@ func _set_scenario_inactive() -> void:
 		_outcome_backdrop.visible = false
 
 func _build_ui() -> void:
-	_panel_style = StyleBoxFlat.new()
-	_panel_style.bg_color = Color(0.06, 0.09, 0.14, 0.86)
-	_panel_style.border_color = Color(0.24, 0.62, 0.90, 0.90)
-	_panel_style.set_border_width_all(2)
-	_panel_style.set_corner_radius_all(4)
-	_panel_style.set_content_margin_all(6)
-
-	_modal_style = StyleBoxFlat.new()
-	_modal_style.bg_color = Color(0.07, 0.10, 0.16, 0.96)
-	_modal_style.border_color = Color(0.32, 0.72, 0.98, 0.96)
-	_modal_style.set_border_width_all(2)
-	_modal_style.set_corner_radius_all(6)
-	_modal_style.set_content_margin_all(14)
-
-	_accent_btn_style = StyleBoxFlat.new()
-	_accent_btn_style.bg_color = Color(0.14, 0.36, 0.56, 0.96)
-	_accent_btn_style.border_color = Color(0.38, 0.84, 1.0, 0.96)
-	_accent_btn_style.set_border_width_all(2)
-	_accent_btn_style.set_corner_radius_all(4)
-	_accent_btn_style.set_content_margin_all(8)
+	_panel_style = IronHorizonUiTheme.panel_style("panel", "atc")
+	_modal_style = IronHorizonUiTheme.panel_style("modal", "atc")
 
 	# 1. Compact Objectives Tracker (non-blocking top-right in RH, top-left in LH)
 	_objectives_panel = PanelContainer.new()
@@ -426,7 +451,8 @@ func _build_ui() -> void:
 
 	_objectives_header = Label.new()
 	_objectives_header.text = "OBJECTIVES"
-	_objectives_header.modulate = Color(0.45, 0.88, 1.0, 1.0)
+	_objectives_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_objectives_header.modulate = IronHorizonUiTheme.faction_color("atc")
 	_objectives_header.add_theme_font_size_override("font_size", 13)
 	_objectives_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_objectives_col.add_child(_objectives_header)
@@ -439,14 +465,14 @@ func _build_ui() -> void:
 	# 2. Compact Non-Blocking TAC-COM Banner
 	_taccom_banner = PanelContainer.new()
 	_taccom_banner.name = "ScenarioTacComBanner"
-	_taccom_banner.add_theme_stylebox_override("panel", _panel_style)
+	_taccom_banner.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("header", "atc"))
 	_taccom_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_taccom_banner.visible = false
 	add_child(_taccom_banner)
 
 	_taccom_lbl = Label.new()
 	_taccom_lbl.text = ""
-	_taccom_lbl.modulate = Color(1.0, 0.88, 0.36, 1.0)
+	_taccom_lbl.modulate = IronHorizonUiTheme.COLOR_TEXT_COST
 	_taccom_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_taccom_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_taccom_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -465,7 +491,7 @@ func _build_ui() -> void:
 	_mission_modal_backdrop = ColorRect.new()
 	_mission_modal_backdrop.name = "MissionSelectBackdrop"
 	_mission_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_mission_modal_backdrop.color = Color(0.02, 0.04, 0.07, 0.72)
+	_mission_modal_backdrop.color = Color(0.02, 0.04, 0.07, 0.76)
 	_mission_modal_backdrop.visible = false
 	add_child(_mission_modal_backdrop)
 
@@ -476,7 +502,7 @@ func _build_ui() -> void:
 	_mission_modal_panel = PanelContainer.new()
 	_mission_modal_panel.name = "MissionSelectPanel"
 	_mission_modal_panel.add_theme_stylebox_override("panel", _modal_style)
-	_mission_modal_panel.custom_minimum_size = Vector2(760.0, 460.0)
+	_mission_modal_panel.custom_minimum_size = Vector2(820.0, 500.0)
 	mission_center.add_child(_mission_modal_panel)
 
 	_mission_modal_vbox = VBoxContainer.new()
@@ -489,14 +515,15 @@ func _build_ui() -> void:
 
 	_mission_modal_title = Label.new()
 	_mission_modal_title.text = _loc("missions_title")
-	_mission_modal_title.modulate = Color(0.42, 0.88, 1.0, 1.0)
+	_mission_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_modal_title.modulate = IronHorizonUiTheme.faction_color("atc").lerp(Color.WHITE, 0.20)
 	_mission_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mission_modal_title.add_theme_font_size_override("font_size", 20)
+	_mission_modal_title.add_theme_font_size_override("font_size", IronHorizonUiTheme.title_font_size(1.0))
 	top_hdr.add_child(_mission_modal_title)
 
 	_btn_close_missions = _make_modal_button(_loc("close"), func():
 		close_mission_select()
-	)
+	, "atc", "normal")
 	top_hdr.add_child(_btn_close_missions)
 
 	var split := HBoxContainer.new()
@@ -507,55 +534,86 @@ func _build_ui() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(360.0, 320.0)
+	scroll.custom_minimum_size = Vector2(400.0, 340.0)
 	split.add_child(scroll)
 
 	_mission_list_col = VBoxContainer.new()
 	_mission_list_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mission_list_col.add_theme_constant_override("separation", 6)
+	_mission_list_col.add_theme_constant_override("separation", 8)
 	scroll.add_child(_mission_list_col)
 
-	var detail_panel := PanelContainer.new()
-	detail_panel.add_theme_stylebox_override("panel", _panel_style)
-	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	detail_panel.custom_minimum_size = Vector2(320.0, 320.0)
-	split.add_child(detail_panel)
+	_mission_detail_panel = PanelContainer.new()
+	_mission_detail_panel.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("card", "atc"))
+	_mission_detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mission_detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_mission_detail_panel.custom_minimum_size = Vector2(340.0, 340.0)
+	split.add_child(_mission_detail_panel)
 
 	var detail_col := VBoxContainer.new()
-	detail_col.add_theme_constant_override("separation", 10)
-	detail_panel.add_child(detail_col)
+	detail_col.add_theme_constant_override("separation", 8)
+	_mission_detail_panel.add_child(detail_col)
+
+	_mission_briefing_faction_badge = Label.new()
+	_mission_briefing_faction_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_briefing_faction_badge.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(1.0))
+	detail_col.add_child(_mission_briefing_faction_badge)
 
 	_mission_briefing_title = Label.new()
-	_mission_briefing_title.modulate = Color(1.0, 0.88, 0.36, 1.0)
+	_mission_briefing_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_briefing_title.modulate = IronHorizonUiTheme.COLOR_TEXT_COST
 	_mission_briefing_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_mission_briefing_title.add_theme_font_size_override("font_size", 18)
+	_mission_briefing_title.add_theme_font_size_override("font_size", IronHorizonUiTheme.header_font_size(1.1))
 	detail_col.add_child(_mission_briefing_title)
 
 	_mission_briefing_meta = Label.new()
-	_mission_briefing_meta.modulate = Color(0.68, 0.88, 0.98, 1.0)
+	_mission_briefing_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_briefing_meta.modulate = IronHorizonUiTheme.COLOR_TEXT_MUTED
 	_mission_briefing_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_mission_briefing_meta.add_theme_font_size_override("font_size", 14)
+	_mission_briefing_meta.add_theme_font_size_override("font_size", IronHorizonUiTheme.body_font_size(1.0))
 	detail_col.add_child(_mission_briefing_meta)
 
 	_mission_briefing_body = Label.new()
-	_mission_briefing_body.modulate = Color(0.92, 0.95, 0.98, 1.0)
+	_mission_briefing_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_briefing_body.modulate = IronHorizonUiTheme.COLOR_TEXT_PRIMARY
 	_mission_briefing_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mission_briefing_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_mission_briefing_body.add_theme_font_size_override("font_size", 15)
+	_mission_briefing_body.add_theme_font_size_override("font_size", IronHorizonUiTheme.body_font_size(1.0))
 	detail_col.add_child(_mission_briefing_body)
+
+	var ku_hdr_row := HBoxContainer.new()
+	ku_hdr_row.add_theme_constant_override("separation", 8)
+	detail_col.add_child(ku_hdr_row)
+
+	_mission_key_units_hdr = Label.new()
+	_mission_key_units_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_key_units_hdr.text = _loc("mission_key_units")
+	_mission_key_units_hdr.modulate = IronHorizonUiTheme.faction_color("atc")
+	_mission_key_units_hdr.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(1.05))
+	ku_hdr_row.add_child(_mission_key_units_hdr)
+
+	_mission_key_units_hint = Label.new()
+	_mission_key_units_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_mission_key_units_hint.text = _loc("mission_tap_for_info")
+	_mission_key_units_hint.modulate = IronHorizonUiTheme.COLOR_TEXT_MUTED
+	_mission_key_units_hint.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(0.95))
+	ku_hdr_row.add_child(_mission_key_units_hint)
+
+	_mission_key_units_flow = HFlowContainer.new()
+	_mission_key_units_flow.name = "MissionKeyUnitsFlow"
+	_mission_key_units_flow.add_theme_constant_override("h_separation", 6)
+	_mission_key_units_flow.add_theme_constant_override("v_separation", 6)
+	detail_col.add_child(_mission_key_units_flow)
 
 	_btn_launch_mission = _make_modal_button(_loc("launch"), func():
 		launch_selected_mission()
-	)
-	_btn_launch_mission.add_theme_stylebox_override("normal", _accent_btn_style)
+	, "atc", "active")
 	detail_col.add_child(_btn_launch_mission)
 
 	# 5. Mission Victory / Defeat Summary Modal
 	_outcome_backdrop = ColorRect.new()
 	_outcome_backdrop.name = "MissionOutcomeBackdrop"
 	_outcome_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_outcome_backdrop.color = Color(0.02, 0.04, 0.07, 0.68)
+	_outcome_backdrop.color = Color(0.02, 0.04, 0.07, 0.72)
 	_outcome_backdrop.visible = false
 	add_child(_outcome_backdrop)
 
@@ -599,16 +657,16 @@ func _build_ui() -> void:
 		if not sid.is_empty():
 			_selected_scenario_id = sid
 			launch_selected_mission()
-	)
+	, "atc", "active")
 	_btn_outcome_missions = _make_modal_button(_loc("mission_select"), func():
 		_outcome_dismissed = true
 		_outcome_backdrop.visible = false
 		open_mission_select()
-	)
+	, "atc", "normal")
 	_btn_outcome_dismiss = _make_modal_button(_loc("dismiss"), func():
 		_outcome_dismissed = true
 		_outcome_backdrop.visible = false
-	)
+	, "atc", "normal")
 	for ob in [_btn_outcome_restart, _btn_outcome_missions, _btn_outcome_dismiss]:
 		out_btn_row.add_child(ob)
 
@@ -617,10 +675,16 @@ func _refresh_mission_catalog() -> void:
 		return
 	var raw_arr: Array = sim_bridge.call("list_scenarios_metadata")
 	_mission_catalog.clear()
+	_scenario_key_units_cache.clear()
 	for item in raw_arr:
 		if typeof(item) == TYPE_DICTIONARY:
-			_mission_catalog.append(item)
-	_rebuild_mission_list_buttons()
+			var m: Dictionary = item
+			_mission_catalog.append(m)
+			var sid := str(m.get("scenario_id", ""))
+			var slug := str(m.get("slug", sid))
+			var fc := str(m.get("player_faction", "atc")).to_lower()
+			_scenario_key_units_cache[sid] = _extract_key_units_for_scenario(slug, fc)
+	_rebuild_mission_list_cards()
 	if _mission_catalog.size() > 0:
 		var found := false
 		for m in _mission_catalog:
@@ -631,12 +695,55 @@ func _refresh_mission_catalog() -> void:
 			_selected_scenario_id = str(_mission_catalog[0].get("scenario_id", "tutorial_00"))
 		_update_mission_briefing_panel()
 
-func _rebuild_mission_list_buttons() -> void:
+func _extract_key_units_for_scenario(slug: String, faction_code: String) -> PackedStringArray:
+	var result := PackedStringArray()
+	var seen: Dictionary = {}
+	if _catalog == null:
+		_catalog = IronHorizonEntityCatalog.get_shared(sim_bridge)
+		_catalog.ensure_loaded(sim_bridge)
+
+	# 1. Read player slot 0's starting units/structures directly from scenario JSON (100% data-driven)
+	var doc := _load_json_file("data/scenarios/" + slug + ".json")
+	if not doc.is_empty():
+		var players: Variant = doc.get("players", null)
+		if typeof(players) == TYPE_ARRAY:
+			for p_raw in (players as Array):
+				if typeof(p_raw) != TYPE_DICTIONARY:
+					continue
+				var p: Dictionary = p_raw
+				if int(p.get("slot", -1)) != 0:
+					continue
+				var s_units: Variant = p.get("starting_units", null)
+				if typeof(s_units) == TYPE_ARRAY:
+					for u_raw in (s_units as Array):
+						if typeof(u_raw) == TYPE_DICTIONARY:
+							var uid := str((u_raw as Dictionary).get("unit_id", ""))
+							if not uid.is_empty() and not seen.has(uid) and _catalog.has_entity(uid):
+								seen[uid] = true
+								result.append(uid)
+								if result.size() >= 4:
+									return result
+				break
+
+	# 2. Fill remaining slots (up to 4) from the player's faction buildable units in catalog
+	if _catalog != null:
+		for cat in ["vehicles", "infantry", "air_naval"]:
+			var ids := _catalog.list_buildable(faction_code, cat)
+			for eid in ids:
+				if not seen.has(eid):
+					seen[eid] = true
+					result.append(eid)
+					if result.size() >= 4:
+						return result
+	return result
+
+func _rebuild_mission_list_cards() -> void:
 	if _mission_list_col == null:
 		return
 	for ch in _mission_list_col.get_children():
 		ch.queue_free()
-	_mission_buttons.clear()
+	_mission_card_panels.clear()
+	_mission_select_buttons.clear()
 
 	var categories := ["tutorial", "campaign", "challenge"]
 	var cat_keys := {
@@ -647,8 +754,9 @@ func _rebuild_mission_list_buttons() -> void:
 	for cat in categories:
 		var cat_lbl := Label.new()
 		cat_lbl.text = _loc(str(cat_keys[cat]))
-		cat_lbl.modulate = Color(0.45, 0.88, 1.0, 1.0)
-		cat_lbl.add_theme_font_size_override("font_size", 14)
+		cat_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		cat_lbl.modulate = IronHorizonUiTheme.faction_color("atc")
+		cat_lbl.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(1.1))
 		_mission_list_col.add_child(cat_lbl)
 
 		for m in _mission_catalog:
@@ -656,12 +764,131 @@ func _rebuild_mission_list_buttons() -> void:
 				continue
 			var sid := str(m.get("scenario_id", ""))
 			var tkey := str(m.get("title_key", sid))
-			var btn := _make_modal_button(_loc(tkey), select_mission_by_id.bind(sid))
-			btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT if _arabic_rtl else HORIZONTAL_ALIGNMENT_LEFT
+			var fc := str(m.get("player_faction", "atc")).to_lower()
+			var map_id := str(m.get("map_id", ""))
+			var obj_cnt := int(m.get("objective_count", 0))
+			var is_sel := (sid == _selected_scenario_id)
+
+			var card := PanelContainer.new()
+			card.name = "MissionCard_" + sid
+			card.set_meta("scenario_id", sid)
+			card.set_meta("faction_code", fc)
+			card.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("header" if is_sel else "card", fc))
+			_mission_list_col.add_child(card)
+			_mission_card_panels.append(card)
+
+			var card_vbox := VBoxContainer.new()
+			card_vbox.add_theme_constant_override("separation", 4)
+			card.add_child(card_vbox)
+
+			# Main selectable mission header button (>= 48dp height)
+			var btn := _make_modal_button(_loc(tkey), select_mission_by_id.bind(sid), fc, "active" if is_sel else "normal")
+			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.set_meta("scenario_id", sid)
 			btn.set_meta("title_key", tkey)
-			_mission_list_col.add_child(btn)
-			_mission_buttons.append(btn)
+			btn.set_meta("faction_code", fc)
+			card_vbox.add_child(btn)
+			_mission_select_buttons.append(btn)
+
+			# Metadata + Faction Badge + Key Unit Portrait Chips row
+			var meta_row := HBoxContainer.new()
+			meta_row.add_theme_constant_override("separation", 6)
+			card_vbox.add_child(meta_row)
+
+			var fbadge := Label.new()
+			fbadge.text = "[%s]" % fc.to_upper()
+			fbadge.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			fbadge.modulate = IronHorizonUiTheme.faction_color(fc)
+			fbadge.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(0.95))
+			meta_row.add_child(fbadge)
+
+			var meta_lbl := Label.new()
+			meta_lbl.text = "%s  |  %s: %d" % [_loc_map_name(map_id), _loc("mission_objectives"), obj_cnt]
+			meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			meta_lbl.clip_text = true
+			meta_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			meta_lbl.modulate = IronHorizonUiTheme.COLOR_TEXT_MUTED
+			meta_lbl.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(0.95))
+			meta_row.add_child(meta_lbl)
+
+			# Small clickable key-unit portrait chips
+			var key_units := get_key_units_for_scenario(sid)
+			if not key_units.is_empty():
+				var chips_row := HBoxContainer.new()
+				chips_row.name = "KeyUnitChips_" + sid
+				chips_row.add_theme_constant_override("separation", 4)
+				card_vbox.add_child(chips_row)
+				for uid in key_units:
+					var chip := _make_unit_portrait_chip(uid, fc, true)
+					chips_row.add_child(chip)
+
+func _make_unit_portrait_chip(entity_id: String, faction_code: String, mini_chip: bool) -> Button:
+	var btn := Button.new()
+	btn.name = "UnitChip_" + entity_id
+	btn.text = ""
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.clip_contents = true
+	btn.set_meta("entity_id", entity_id)
+	btn.custom_minimum_size = Vector2(48.0, 48.0) if mini_chip else Vector2(138.0, 48.0)
+	IronHorizonUiTheme.apply_button(btn, faction_code, "normal")
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 4)
+	margin.add_theme_constant_override("margin_right", 4)
+	margin.add_theme_constant_override("margin_top", 4)
+	margin.add_theme_constant_override("margin_bottom", 4)
+	btn.add_child(margin)
+
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER if mini_chip else BoxContainer.ALIGNMENT_BEGIN
+	margin.add_child(row)
+
+	var p_sz := Vector2(34.0, 34.0) if mini_chip else Vector2(36.0, 36.0)
+	var pbox := Control.new()
+	pbox.custom_minimum_size = p_sz
+	pbox.size = p_sz
+	pbox.clip_contents = true
+	pbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pbox)
+
+	var hull_rect := TextureRect.new()
+	hull_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pbox.add_child(hull_rect)
+	var turret_rect := TextureRect.new()
+	turret_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	turret_rect.visible = false
+	pbox.add_child(turret_rect)
+
+	if _catalog != null:
+		var layers := _catalog.get_portrait_layers(entity_id)
+		IronHorizonUiTheme.apply_portrait_layers(p_sz, hull_rect, turret_rect, layers, 2)
+
+	if not mini_chip:
+		var nlbl := Label.new()
+		nlbl.text = _catalog.get_name_for(entity_id, _arabic_rtl) if _catalog != null else entity_id
+		nlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		nlbl.clip_text = true
+		nlbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		nlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nlbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		nlbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nlbl.add_theme_font_size_override("font_size", IronHorizonUiTheme.small_font_size(1.0))
+		nlbl.modulate = IronHorizonUiTheme.COLOR_TEXT_PRIMARY
+		row.add_child(nlbl)
+
+	var captured_uid := entity_id
+	btn.pressed.connect(func():
+		if hud_owner != null:
+			hud_owner.show_entity_info(captured_uid, btn.get_global_rect())
+	)
+	return btn
 
 func _update_mission_briefing_panel() -> void:
 	var selected_entry: Dictionary = {}
@@ -673,12 +900,18 @@ func _update_mission_briefing_panel() -> void:
 		selected_entry = _mission_catalog[0]
 		_selected_scenario_id = str(selected_entry.get("scenario_id", ""))
 
-	for btn in _mission_buttons:
+	for card in _mission_card_panels:
+		var c_sid := str(card.get_meta("scenario_id", ""))
+		var c_fc := str(card.get_meta("faction_code", "atc"))
+		card.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("header" if c_sid == _selected_scenario_id else "card", c_fc))
+
+	for btn in _mission_select_buttons:
 		var b_sid := str(btn.get_meta("scenario_id", ""))
 		var b_tkey := str(btn.get_meta("title_key", b_sid))
+		var b_fc := str(btn.get_meta("faction_code", "atc"))
 		btn.text = _loc(b_tkey)
-		btn.modulate = Color(1.0, 0.90, 0.42, 1.0) if b_sid == _selected_scenario_id else Color(0.90, 0.94, 0.98, 1.0)
-		btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT if _arabic_rtl else HORIZONTAL_ALIGNMENT_LEFT
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		IronHorizonUiTheme.apply_button(btn, b_fc, "active" if b_sid == _selected_scenario_id else "normal")
 
 	if selected_entry.is_empty():
 		return
@@ -689,16 +922,31 @@ func _update_mission_briefing_panel() -> void:
 	var faction_disp := _loc_faction_name(faction_code)
 	var map_disp := _loc_map_name(map_id)
 	var obj_cnt := int(selected_entry.get("objective_count", 0))
+
+	if _mission_detail_panel != null:
+		_mission_detail_panel.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("card", faction_code))
+	if _mission_briefing_faction_badge != null:
+		_mission_briefing_faction_badge.text = "%s: %s" % [_loc("mission_faction"), faction_disp]
+		_mission_briefing_faction_badge.modulate = IronHorizonUiTheme.faction_color(faction_code)
 	_mission_briefing_title.text = _loc(title_k)
-	_mission_briefing_meta.text = "%s: %s  |  %s: %s  |  %s: %d" % [
-		_loc("faction_label"),
-		faction_disp,
-		_loc("map_label"),
+	_mission_briefing_meta.text = "%s: %s  |  %s: %d" % [
+		_loc("mission_map"),
 		map_disp,
-		_loc("obj_count_label"),
+		_loc("mission_objectives"),
 		obj_cnt,
 	]
 	_mission_briefing_body.text = _loc(brief_k)
+	if _btn_launch_mission != null:
+		IronHorizonUiTheme.apply_button(_btn_launch_mission, faction_code, "active")
+
+	# Populate detailed key-unit portrait chips
+	if _mission_key_units_flow != null:
+		for ch in _mission_key_units_flow.get_children():
+			ch.queue_free()
+		var key_units := get_key_units_for_scenario(_selected_scenario_id)
+		for uid in key_units:
+			var chip := _make_unit_portrait_chip(uid, faction_code, false)
+			_mission_key_units_flow.add_child(chip)
 
 func _populate_objectives_panel(sh: Dictionary) -> void:
 	if _objectives_rows == null or _objectives_panel == null:
@@ -738,17 +986,18 @@ func _populate_objectives_panel(sh: Dictionary) -> void:
 		var p_tgt := maxi(1, int(obj.get("progress_target", 1)))
 		var tkey := str(obj.get("title_key", obj.get("objective_id", "OBJ")))
 		var badge := "▶"
-		var col := Color(0.92, 0.96, 1.0, 1.0)
+		var col := IronHorizonUiTheme.COLOR_TEXT_PRIMARY
 		if st == 2:
 			badge = "✓"
-			col = Color(0.36, 0.96, 0.58, 1.0)
+			col = IronHorizonUiTheme.COLOR_SUCCESS
 		elif st == 3:
 			badge = "✗"
-			col = Color(1.0, 0.36, 0.32, 1.0)
+			col = IronHorizonUiTheme.COLOR_DANGER
 		var prefix := ("[%s] " % _loc("bonus")) if is_bonus else ""
 		var prog := (" (%d/%d)" % [p_cur, p_tgt]) if p_tgt > 1 else ""
 		var lbl := Label.new()
 		lbl.text = "%s %s%s%s" % [badge, prefix, _loc(tkey), prog]
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		lbl.modulate = col
 		lbl.add_theme_font_size_override("font_size", font_px)
 		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -778,13 +1027,13 @@ func _populate_outcome_modal(sh: Dictionary, outcome: int) -> void:
 
 	if outcome == 1:
 		_outcome_title_lbl.text = _loc("victory_title")
-		_outcome_title_lbl.modulate = Color(0.36, 0.98, 0.58, 1.0)
+		_outcome_title_lbl.modulate = IronHorizonUiTheme.COLOR_SUCCESS
 	elif outcome == 2:
 		_outcome_title_lbl.text = _loc("defeat_title")
-		_outcome_title_lbl.modulate = Color(1.0, 0.36, 0.32, 1.0)
+		_outcome_title_lbl.modulate = IronHorizonUiTheme.COLOR_DANGER
 	else:
 		_outcome_title_lbl.text = _loc("draw_title")
-		_outcome_title_lbl.modulate = Color(1.0, 0.84, 0.30, 1.0)
+		_outcome_title_lbl.modulate = IronHorizonUiTheme.COLOR_WARNING
 
 	var tkey := str(sh.get("title_key", ""))
 	_outcome_summary_lbl.text = _loc(tkey) if not tkey.is_empty() else _last_scenario_id
@@ -797,12 +1046,12 @@ func _populate_outcome_modal(sh: Dictionary, outcome: int) -> void:
 		var is_bonus := bool(obj.get("is_bonus", false))
 		var otkey := str(obj.get("title_key", obj.get("objective_id", "")))
 		var badge := "✓" if st == 2 else ("✗" if st == 3 else "•")
-		var col := Color(0.36, 0.96, 0.58, 1.0) if st == 2 else (Color(1.0, 0.36, 0.32, 1.0) if st == 3 else Color(0.75, 0.82, 0.90, 1.0))
+		var col := IronHorizonUiTheme.COLOR_SUCCESS if st == 2 else (IronHorizonUiTheme.COLOR_DANGER if st == 3 else IronHorizonUiTheme.COLOR_TEXT_MUTED)
 		var prefix := ("[%s] " % _loc("bonus")) if is_bonus else ""
 		var lbl := Label.new()
 		lbl.text = "%s %s%s" % [badge, prefix, _loc(otkey)]
 		lbl.modulate = col
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if _arabic_rtl else HORIZONTAL_ALIGNMENT_LEFT
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		lbl.add_theme_font_size_override("font_size", 15)
 		_outcome_objs_col.add_child(lbl)
 
@@ -842,6 +1091,10 @@ func _apply_layout_and_localization() -> void:
 
 	if _mission_modal_title != null:
 		_mission_modal_title.text = _loc("missions_title")
+	if _mission_key_units_hdr != null:
+		_mission_key_units_hdr.text = _loc("mission_key_units")
+	if _mission_key_units_hint != null:
+		_mission_key_units_hint.text = _loc("mission_tap_for_info")
 	if _btn_launch_mission != null:
 		_btn_launch_mission.text = _loc("launch")
 	if _btn_close_missions != null:
@@ -854,7 +1107,7 @@ func _apply_layout_and_localization() -> void:
 		_btn_outcome_dismiss.text = _loc("dismiss")
 
 	if _mission_modal_backdrop != null and _mission_modal_backdrop.visible:
-		_rebuild_mission_list_buttons()
+		_rebuild_mission_list_cards()
 		_update_mission_briefing_panel()
 	_last_objectives_sig = ""
 	_last_outcome_sig = ""
@@ -909,8 +1162,8 @@ func _apply_modal_rects() -> void:
 	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
 		return
 	if _mission_modal_panel != null:
-		var mw := clampf(vp_sz.x * 0.72, 640.0, 1080.0)
-		var mh := clampf(vp_sz.y * 0.74, 420.0, 680.0)
+		var mw := clampf(vp_sz.x * 0.74, 680.0, 1140.0)
+		var mh := clampf(vp_sz.y * 0.78, 440.0, 720.0)
 		_mission_modal_panel.custom_minimum_size = Vector2(mw, mh)
 
 	if _outcome_panel != null:
@@ -927,11 +1180,11 @@ func _ensure_i18n_loaded() -> void:
 		if typeof(ar_d) == TYPE_DICTIONARY and not (ar_d as Dictionary).is_empty():
 			_i18n_ar = ar_d as Dictionary
 	if _i18n_en.is_empty():
-		_i18n_en = _load_i18n_file("data/i18n/en.json")
+		_i18n_en = _load_json_file("data/i18n/en.json")
 	if _i18n_ar.is_empty():
-		_i18n_ar = _load_i18n_file("data/i18n/ar.json")
+		_i18n_ar = _load_json_file("data/i18n/ar.json")
 
-func _load_i18n_file(rel_path: String) -> Dictionary:
+func _load_json_file(rel_path: String) -> Dictionary:
 	var raw := ""
 	if sim_bridge != null and sim_bridge.has_method("get_embedded_data_json"):
 		raw = str(sim_bridge.call("get_embedded_data_json", rel_path))
@@ -983,12 +1236,13 @@ func _loc(key: String) -> String:
 		return str(table[key])
 	return key
 
-static func _make_modal_button(text: String, on_pressed: Callable) -> Button:
+static func _make_modal_button(text: String, on_pressed: Callable, faction: String = "atc", state: String = "normal") -> Button:
 	var btn := Button.new()
 	btn.text = text
 	btn.custom_minimum_size = Vector2(96.0, 48.0) # Strict >= 48dp touch target
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.add_theme_font_size_override("font_size", 15)
+	IronHorizonUiTheme.apply_button(btn, faction, state)
 	btn.pressed.connect(on_pressed)
 	return btn
 

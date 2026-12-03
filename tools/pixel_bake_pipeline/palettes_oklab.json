@@ -12,8 +12,11 @@
     ],
     "diffuse_neutral_grayscale": true,
     "mask_r_value": 255,
-    "outline_hex": "#12161E",
-    "outline_rgba": [
+    "outline_mode": "tactical_tinted_edge",
+    "outline_luma_pct": 28,
+    "outline_cool_blue_bias": 5,
+    "outline_fallback_hex": "#12161E",
+    "outline_fallback_rgba": [
       18,
       22,
       30,

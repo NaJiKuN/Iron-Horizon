@@ -151,8 +151,10 @@ void fragment() {
 	NORMAL = normalize(vec3(nxy, sqrt(max(0.0, 1.0 - dot(nxy, nxy)))));
 
 	// Apply Okabe-Ito / High-Contrast TeamColor from built-in `COLOR` strictly through lossless `mask.r`:
-	vec3 base_albedo = mix(diff.rgb, diff.rgb * COLOR.rgb * 1.4, mask.r);
-	base_albedo *= mix(0.55, 1.0, mask.a); // 3D Voxel AO
+	vec3 base_albedo = mix(diff.rgb, diff.rgb * COLOR.rgb * 1.38, mask.r);
+	// Stronger 3D Voxel cavity/contact AO weight from lossless `mask.a`:
+	float ao_factor = mix(0.42, 1.0, mask.a);
+	base_albedo *= ao_factor;
 
 	if (damage_tier == 1u) {
 		base_albedo *= 0.88;
@@ -202,7 +204,8 @@ void fragment() {
 	}
 
 	ALBEDO = base_albedo;
-	METALLIC = mask.b * 0.75;
-	ROUGHNESS = mix(0.82, 0.32, mask.b);
+	METALLIC = mask.b * 0.72;
+	ROUGHNESS = mix(0.84, 0.28, mask.b);
+	SPECULAR = mix(0.28, 0.68, mask.b) * mix(0.35, 1.0, mask.a);
 	EMISSION = emit_col * fow_shade;
 }

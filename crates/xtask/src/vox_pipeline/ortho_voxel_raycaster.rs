@@ -16,8 +16,16 @@ use super::procedural_vox_gen::{
 };
 use super::vox_format::{VoxFile, VoxMatlType};
 
-/// Mandatory `1px` outer silhouette outline color `#12161E` (`SPEC.md` §3.1).
-pub const OUTLINE_RGBA: [u8; 4] = [0x12, 0x16, 0x1E, 0xFF];
+/// Tactically tinted `1px` dark outer silhouette outline helper (`SPEC.md` §3.1):
+/// derived per-pixel from the adjacent solid pixel (~25-31% luminance with slight cool bias,
+/// clamped dark enough for crisp silhouette separation across all biomes).
+#[inline]
+pub fn compute_tactical_outline_rgba(adj_rgb: [u8; 3]) -> [u8; 4] {
+    let r = ((adj_rgb[0] as u32 * 25) / 100).clamp(10, 48) as u8;
+    let g = ((adj_rgb[1] as u32 * 27) / 100).clamp(12, 52) as u8;
+    let b = (((adj_rgb[2] as u32 * 31) / 100) + 5).clamp(16, 60) as u8;
+    [r, g, b, 0xFF]
+}
 
 /// Compression-safe neutral View-Space normal `(128, 128, 255, 255)` -> `(0, 0, +1)` for transparent pixels.
 pub const NEUTRAL_NORMAL_RGBA: [u8; 4] = [128, 128, 255, 255];
@@ -118,7 +126,7 @@ impl std::fmt::Display for RaycasterError {
                 frame_h,
             } => write!(
                 f,
-                "voxel bounds clipped for entity='{entity_id}' branch='{branch}' dir='{dir}': projected pixel ({px}, {py}) outside [1..{}]x[1..{}] in {frame_w}x{frame_h} frame (1px #12161E outline requires >=1px margin)",
+                "voxel bounds clipped for entity='{entity_id}' branch='{branch}' dir='{dir}': projected pixel ({px}, {py}) outside [1..{}]x[1..{}] in {frame_w}x{frame_h} frame (1px dark silhouette outline requires >=1px margin)",
                 frame_w.saturating_sub(2),
                 frame_h.saturating_sub(2),
             ),
@@ -184,7 +192,7 @@ pub fn resolve_vox_material_channels(vox: &VoxFile, color_index: u8) -> ([u8; 3]
     let rgba = vox.rgba_for_color_index(color_index);
     if is_team_color_index(color_index) {
         let lum = rgba[0].max(rgba[1]).max(rgba[2]);
-        return ([lum, lum, lum], 255, 0, 96);
+        return ([lum, lum, lum], 255, 0, 28);
     }
 
     let mat = vox.material_for_color_index(color_index);
@@ -201,24 +209,121 @@ pub fn resolve_vox_material_channels(vox: &VoxFile, color_index: u8) -> ([u8; 3]
         0
     };
 
-    let metal_b = if mat.matl_type == VoxMatlType::Metal
+    let metal_b = if emit_g > 0 {
+        0
+    } else if mat.matl_type == VoxMatlType::Metal
         || mat.metal_milli > 0
         || (METALLIC_PALETTE_MIN..=METALLIC_PALETTE_MAX).contains(&color_index)
     {
         if mat.metal_milli > 0 {
-            ((mat.metal_milli as u32 * 255) / 1000).clamp(160, 255) as u8
+            ((mat.metal_milli as u32 * 255) / 1000).clamp(180, 255) as u8
         } else {
             224
         }
     } else {
-        108
+        24
     };
 
     ([rgba[0], rgba[1], rgba[2]], 0, emit_g, metal_b)
 }
 
+enum VoxelOccupancy {
+    Dense {
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        sx: usize,
+        sy: usize,
+        sz: usize,
+        cells: Vec<u8>,
+    },
+    Sparse(BTreeMap<(i16, i16, i16), u8>),
+}
+
+impl VoxelOccupancy {
+    fn from_samples(voxels: &[VoxelHitSample]) -> Self {
+        if voxels.is_empty() {
+            return Self::Sparse(BTreeMap::new());
+        }
+        let mut min_x = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        let mut min_z = i32::MAX;
+        let mut max_z = i32::MIN;
+        for v in voxels {
+            min_x = min_x.min(v.x);
+            max_x = max_x.max(v.x);
+            min_y = min_y.min(v.y);
+            max_y = max_y.max(v.y);
+            min_z = min_z.min(v.z);
+            max_z = max_z.max(v.z);
+        }
+        let sx = (max_x - min_x + 1) as i64;
+        let sy = (max_y - min_y + 1) as i64;
+        let sz = (max_z - min_z + 1) as i64;
+        let vol = sx.saturating_mul(sy).saturating_mul(sz);
+        if vol > 0 && vol <= 2_000_000 {
+            let sx_u = sx as usize;
+            let sy_u = sy as usize;
+            let sz_u = sz as usize;
+            let mut cells = vec![0_u8; vol as usize];
+            for v in voxels {
+                let lx = (v.x - min_x) as usize;
+                let ly = (v.y - min_y) as usize;
+                let lz = (v.z - min_z) as usize;
+                cells[(lz * sy_u + ly) * sx_u + lx] = v.color_index;
+            }
+            Self::Dense {
+                min_x,
+                min_y,
+                min_z,
+                sx: sx_u,
+                sy: sy_u,
+                sz: sz_u,
+                cells,
+            }
+        } else {
+            let mut map = BTreeMap::new();
+            for v in voxels {
+                map.insert((v.x as i16, v.y as i16, v.z as i16), v.color_index);
+            }
+            Self::Sparse(map)
+        }
+    }
+
+    #[inline]
+    fn get(&self, vx: i32, vy: i32, vz: i32) -> Option<u8> {
+        match self {
+            Self::Dense {
+                min_x,
+                min_y,
+                min_z,
+                sx,
+                sy,
+                sz,
+                cells,
+            } => {
+                let lx = vx - *min_x;
+                let ly = vy - *min_y;
+                let lz = vz - *min_z;
+                if lx < 0 || ly < 0 || lz < 0 {
+                    return None;
+                }
+                let (lx, ly, lz) = (lx as usize, ly as usize, lz as usize);
+                if lx >= *sx || ly >= *sy || lz >= *sz {
+                    return None;
+                }
+                let c = cells[(lz * *sy + ly) * *sx + lx];
+                if c == 0 { None } else { Some(c) }
+            }
+            Self::Sparse(map) => map.get(&(vx as i16, vy as i16, vz as i16)).copied(),
+        }
+    }
+}
+
 /// Raycasts `voxels` into `(frame_w, frame_h)` around `(origin_x_px, origin_y_px)` producing
-/// `Diffuse` (`1px #12161E` outline), `3x3x3` View-Space Bevel `Normal`, and `Lossless RGBA8 Mask`.
+/// `Diffuse` (`1px` tactically tinted dark outline), `3x3x3` View-Space Bevel `Normal`, and `Lossless RGBA8 Mask`.
 pub fn rasterize_voxels_to_sprite_frame(
     vox: &VoxFile,
     voxels: &[VoxelHitSample],
@@ -232,10 +337,7 @@ pub fn rasterize_voxels_to_sprite_frame(
     let px_count = w * h;
 
     let mut hit_buf: Vec<Option<HitPixel>> = vec![None; px_count];
-    let mut occupied: BTreeMap<(i16, i16, i16), u8> = BTreeMap::new();
-    for v in voxels {
-        occupied.insert((v.x as i16, v.y as i16, v.z as i16), v.color_index);
-    }
+    let occupied = VoxelOccupancy::from_samples(voxels);
 
     for v in voxels {
         let (du, dv_down, depth_key) = project_micro_voxel_dimetric(v.x, v.y, v.z);
@@ -273,21 +375,26 @@ pub fn rasterize_voxels_to_sprite_frame(
         };
         let (base_rgb, team_r, emit_g, metal_b) =
             resolve_vox_material_channels(vox, hit.color_index);
-        let (bevel_n_rgba, shade_mul_u8, ao_u8) = compute_3x3x3_view_bevel_normal_and_ao(
+        let is_team = team_r == 255;
+        let is_emit = emit_g > 0;
+        let is_metal = metal_b >= 160;
+
+        let (bevel_n_rgba, lit_rgb, ao_u8) = compute_voxel_lighting_and_normal_int(
             &occupied,
-            hit.vx as i16,
-            hit.vy as i16,
-            hit.vz as i16,
+            hit.vx,
+            hit.vy,
+            hit.vz,
+            hit.color_index,
+            base_rgb,
+            is_team,
+            is_emit,
+            is_metal,
         );
 
-        let r = ((base_rgb[0] as u16 * shade_mul_u8 as u16) / 220).min(255) as u8;
-        let g = ((base_rgb[1] as u16 * shade_mul_u8 as u16) / 220).min(255) as u8;
-        let b = ((base_rgb[2] as u16 * shade_mul_u8 as u16) / 220).min(255) as u8;
-
         let p = idx * 4;
-        diffuse_rgba[p] = r;
-        diffuse_rgba[p + 1] = g;
-        diffuse_rgba[p + 2] = b;
+        diffuse_rgba[p] = lit_rgb[0];
+        diffuse_rgba[p + 1] = lit_rgb[1];
+        diffuse_rgba[p + 2] = lit_rgb[2];
         diffuse_rgba[p + 3] = 255;
 
         normal_rgba[p..p + 4].copy_from_slice(&bevel_n_rgba);
@@ -298,20 +405,47 @@ pub fn rasterize_voxels_to_sprite_frame(
         mask_rgba[p + 3] = ao_u8;
     }
 
-    // `1px #12161E` outer silhouette outline with `Mask = (0, 0, 0, 255)`
+    // `1px` tactically tinted dark outer silhouette outline derived from adjacent solid pixel, `Mask = (0, 0, 0, 255)`
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
             if hit_buf[idx].is_some() {
                 continue;
             }
-            let touches_solid = (x > 0 && hit_buf[idx - 1].is_some())
-                || (x + 1 < w && hit_buf[idx + 1].is_some())
-                || (y > 0 && hit_buf[idx - w].is_some())
-                || (y + 1 < h && hit_buf[idx + w].is_some());
-            if touches_solid {
+            let neighbors = [
+                if x > 0 {
+                    hit_buf[idx - 1].map(|h| (idx - 1, h.depth_key))
+                } else {
+                    None
+                },
+                if x + 1 < w {
+                    hit_buf[idx + 1].map(|h| (idx + 1, h.depth_key))
+                } else {
+                    None
+                },
+                if y > 0 {
+                    hit_buf[idx - w].map(|h| (idx - w, h.depth_key))
+                } else {
+                    None
+                },
+                if y + 1 < h {
+                    hit_buf[idx + w].map(|h| (idx + w, h.depth_key))
+                } else {
+                    None
+                },
+            ];
+            let mut best_neighbor: Option<(usize, i32)> = None;
+            for n in neighbors.into_iter().flatten() {
+                if best_neighbor.is_none_or(|b| n.1 > b.1) {
+                    best_neighbor = Some(n);
+                }
+            }
+            if let Some((n_idx, _)) = best_neighbor {
+                let np = n_idx * 4;
+                let adj_rgb = [diffuse_rgba[np], diffuse_rgba[np + 1], diffuse_rgba[np + 2]];
+                let outline = compute_tactical_outline_rgba(adj_rgb);
                 let p = idx * 4;
-                diffuse_rgba[p..p + 4].copy_from_slice(&OUTLINE_RGBA);
+                diffuse_rgba[p..p + 4].copy_from_slice(&outline);
                 normal_rgba[p..p + 4].copy_from_slice(&NEUTRAL_NORMAL_RGBA);
                 mask_rgba[p..p + 4].copy_from_slice(&[0, 0, 0, 255]);
             }
@@ -334,6 +468,267 @@ pub fn rasterize_voxels_to_sprite_frame(
     }
 }
 
+#[inline]
+const fn isqrt_u64(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let shift = (64 - n.leading_zeros()).div_ceil(2);
+    let mut x = if shift >= 32 {
+        u32::MAX as u64 + 1
+    } else {
+        1_u64 << shift
+    };
+    loop {
+        let next = (x + n / x) >> 1;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
+/// Pure integer-math View-Space bevel normal + multi-radius 3D cavity/hemisphere AO
+/// + contact shadow (`z == 0` and under turrets/overhangs) + bevel specular + panel crevice darkening.
+#[allow(clippy::too_many_arguments)]
+fn compute_voxel_lighting_and_normal_int(
+    occupied: &VoxelOccupancy,
+    vx: i32,
+    vy: i32,
+    vz: i32,
+    color_index: u8,
+    base_rgb: [u8; 3],
+    is_team: bool,
+    is_emit: bool,
+    is_metal: bool,
+) -> ([u8; 4], [u8; 3], u8) {
+    let mut gx: i32 = 0;
+    let mut gy: i32 = 0;
+    let mut gz: i32 = 0;
+    let mut r1_upper_occ: i32 = 0;
+    let mut r1_total_occ: i32 = 0;
+    let mut diff_neighbors: i32 = 0;
+    let mut open_x = true;
+    let mut open_y = true;
+    let mut open_z = true;
+
+    for dz in -1_i32..=1 {
+        for dy in -1_i32..=1 {
+            for dx in -1_i32..=1 {
+                if dx == 0 && dy == 0 && dz == 0 {
+                    continue;
+                }
+                if let Some(n_ci) = occupied.get(vx + dx, vy + dy, vz + dz) {
+                    r1_total_occ += 1;
+                    let manhattan = dx.abs() + dy.abs() + dz.abs();
+                    if manhattan == 1 {
+                        if dx == 1 {
+                            open_x = false;
+                        } else if dy == 1 {
+                            open_y = false;
+                        } else if dz == 1 {
+                            open_z = false;
+                        }
+                        if n_ci != color_index {
+                            diff_neighbors += 1;
+                        }
+                    }
+                    if dz >= 0 && (dx + dy + dz) > 0 {
+                        let w = match manhattan {
+                            1 => 12,
+                            2 => 7,
+                            _ => 4,
+                        };
+                        r1_upper_occ += w;
+                    }
+                } else {
+                    gx += dx;
+                    gy += dy;
+                    gz += dz;
+                }
+            }
+        }
+    }
+
+    let (fx, fy, fz): (i32, i32, i32) = if open_z && !open_x && !open_y {
+        (0, 0, 400)
+    } else if open_x && !open_z && !open_y {
+        (400, 0, 0)
+    } else if open_y && !open_z && !open_x {
+        (0, 400, 0)
+    } else {
+        (
+            if open_x { 300 } else { 0 },
+            if open_y { 300 } else { 0 },
+            if open_z { 350 } else { 100 },
+        )
+    };
+
+    // Radius-2 upper/front hemisphere cavity probes (16 deterministic offsets)
+    const R2_HEMI_OFFSETS: [(i32, i32, i32); 16] = [
+        (0, 0, 2),
+        (2, 0, 0),
+        (0, 2, 0),
+        (1, 0, 2),
+        (0, 1, 2),
+        (2, 0, 1),
+        (0, 2, 1),
+        (2, 1, 0),
+        (1, 2, 0),
+        (1, 1, 2),
+        (2, 1, 1),
+        (1, 2, 1),
+        (-1, 0, 2),
+        (0, -1, 2),
+        (2, -1, 1),
+        (-1, 2, 1),
+    ];
+    let mut r2_occ: i32 = 0;
+    for &(dx, dy, dz) in &R2_HEMI_OFFSETS {
+        if occupied.get(vx + dx, vy + dy, vz + dz).is_some() {
+            r2_occ += 1;
+        }
+    }
+
+    // Contact shadow at z==0..=1 and under turrets / roof overhangs (air gap directly above + solid 2..=6 above)
+    let ground_contact_penalty: i32 = if vz <= 0 {
+        44
+    } else if vz == 1 {
+        14
+    } else {
+        0
+    };
+
+    let mut overhang_penalty: i32 = 0;
+    if open_z {
+        for dz in 2_i32..=6 {
+            let under_above = occupied.get(vx, vy, vz + dz).is_some()
+                || occupied.get(vx + 1, vy, vz + dz).is_some()
+                || occupied.get(vx, vy + 1, vz + dz).is_some();
+            if under_above {
+                overhang_penalty = match dz {
+                    2 => 52,
+                    3 => 40,
+                    4 => 30,
+                    5 => 20,
+                    _ => 12,
+                };
+                break;
+            }
+        }
+    }
+
+    let r1_cavity_penalty = (r1_total_occ - 12).max(0) * 3;
+    let ao_penalty = (r1_upper_occ * 2 / 3)
+        + (r2_occ * 3).min(42)
+        + r1_cavity_penalty
+        + ground_contact_penalty
+        + overhang_penalty;
+    let ao_u8 = (255 - ao_penalty).clamp(88, 255) as u8;
+
+    // 3x3x3 Bevel Normal transformed into View Space in Q12 (4096 = 1.0)
+    let nx = fx + gx * 38;
+    let ny = fy + gy * 38;
+    let nz = fz + gz * 38;
+
+    // Q12 projection constants: 1/sqrt(2)=2896, sqrt(3)/2=3547, 0.5/sqrt(2)=1448, sqrt(6)/4=2508, 0.5=2048
+    let vx_64 = (nx as i64 - ny as i64) * 2896;
+    let vy_64 = (nz as i64) * 3547 - (nx as i64 + ny as i64) * 1448;
+    let vz_64 = ((nx as i64 + ny as i64) * 2508 + (nz as i64) * 2048).max(16_384);
+
+    let len_sq = (vx_64 * vx_64 + vy_64 * vy_64 + vz_64 * vz_64) as u64;
+    let len = isqrt_u64(len_sq).max(1) as i64;
+
+    let view_x = ((vx_64 * 4096) / len).clamp(-4096, 4096) as i32;
+    let view_y = ((vy_64 * 4096) / len).clamp(-4096, 4096) as i32;
+    let view_z = (((vz_64 * 4096) / len) as i32).clamp(205, 4096);
+
+    let nr = (((view_x + 4096) * 255 + 4096) / 8192).clamp(0, 255) as u8;
+    let ng = (((view_y + 4096) * 255 + 4096) / 8192).clamp(0, 255) as u8;
+    let nb = (((view_z + 4096) * 255 + 4096) / 8192).clamp(128, 255) as u8;
+    let bevel_n_rgba = [nr, ng, nb, 255];
+
+    if is_emit {
+        // Keep emissive beacons/visors crisp and uncrushed
+        return (bevel_n_rgba, base_rgb, ao_u8);
+    }
+
+    // Crevice darkening (panel lines) where 6-connected solid neighbors differ in color_index
+    let crevice_q10: i32 = 1024 - diff_neighbors.min(3) * 28;
+
+    // Integer Q10 lighting model (1024 = 1.0):
+    // 1. Directional warm sun key from upper-left: L_sun_q12 = (-1966, +2703, +2376)
+    let sun_dot_q12 = ((view_x as i64 * -1966 + view_y as i64 * 2703 + view_z as i64 * 2376) >> 12)
+        .clamp(0, 4096) as i32;
+
+    // 2. Cool sky fill from top: sky_fac in [400..4096]
+    let sky_fac_q12 = ((view_y + 4096) / 2).clamp(400, 4096);
+
+    // 3. Faint warm ground bounce on downward-facing / lower side faces
+    let bounce_fac_q12 = ((-view_y + 1024) * 3 / 4).clamp(0, 4096);
+
+    // AO factor in Q10 (`ao_u8` mapped to ~0.64..1.00 in Diffuse; Mask.A carries full 88..255 for shader)
+    let ao_q10 = ((ao_u8 as i32) * 1024) / 255;
+    let diffuse_ao_q10 = 656 + ((368 * ao_q10) >> 10);
+    let sun_ao_q10 = 512 + ((512 * ao_q10) >> 10);
+
+    // 4. Bevel-edge specular catch on upward/forward edges: H_q12 = (-1106, +1520, +3637)
+    let ndoth_q12 = ((view_x as i64 * -1106 + view_y as i64 * 1520 + view_z as i64 * 3637) >> 12)
+        .clamp(0, 4096) as i32;
+    let p2 = (ndoth_q12 * ndoth_q12) >> 12;
+    let p4 = (p2 * p2) >> 12;
+    let p8 = (p4 * p4) >> 12;
+    let is_convex_bevel = (open_z && (open_x || open_y)) && (gx.abs() + gy.abs() >= 4);
+    let edge_boost_q10: i32 = if is_convex_bevel { 1280 } else { 900 };
+    let spec_strength = if is_metal { 48 } else { 18 };
+    let spec_luma: i32 = (((((p8 * edge_boost_q10) >> 10) * spec_strength) >> 12) * ao_q10) >> 10;
+
+    if is_team {
+        // TeamColor indices 240..=247 MUST stay strictly neutral grayscale (R == G == B) in Diffuse!
+        let indirect_luma_q10 = 450 + ((140 * sky_fac_q12) >> 12) + ((105 * bounce_fac_q12) >> 12);
+        let key_luma_q10 = (520 * sun_dot_q12) >> 12;
+        let total_luma_q10 = (((((indirect_luma_q10 * diffuse_ao_q10) >> 10)
+            + ((key_luma_q10 * sun_ao_q10) >> 10))
+            * crevice_q10)
+            >> 10)
+            .clamp(380, 1220);
+
+        let v = base_rgb[0] as i32;
+        let lit = (((v * total_luma_q10) >> 10) + spec_luma).clamp(0, 255) as u8;
+        return (bevel_n_rgba, [lit, lit, lit], ao_u8);
+    }
+
+    // Per-channel RGB lighting (Q10):
+    // Base indirect [420, 445, 495] + Cool sky [105, 140, 195] + Warm bounce [135, 105, 72] + Warm sun [580, 520, 415]
+    let ind_r = 420 + ((105 * sky_fac_q12) >> 12) + ((135 * bounce_fac_q12) >> 12);
+    let ind_g = 445 + ((140 * sky_fac_q12) >> 12) + ((105 * bounce_fac_q12) >> 12);
+    let ind_b = 495 + ((195 * sky_fac_q12) >> 12) + ((72 * bounce_fac_q12) >> 12);
+
+    let key_r = (580 * sun_dot_q12) >> 12;
+    let key_g = (520 * sun_dot_q12) >> 12;
+    let key_b = (415 * sun_dot_q12) >> 12;
+
+    let mul_r = (((((ind_r * diffuse_ao_q10) >> 10) + ((key_r * sun_ao_q10) >> 10)) * crevice_q10)
+        >> 10)
+        .clamp(340, 1240);
+    let mul_g = (((((ind_g * diffuse_ao_q10) >> 10) + ((key_g * sun_ao_q10) >> 10)) * crevice_q10)
+        >> 10)
+        .clamp(340, 1240);
+    let mul_b = (((((ind_b * diffuse_ao_q10) >> 10) + ((key_b * sun_ao_q10) >> 10)) * crevice_q10)
+        >> 10)
+        .clamp(340, 1240);
+
+    let spec_r = spec_luma;
+    let spec_g = (spec_luma * 96) / 100;
+    let spec_b = (spec_luma * 88) / 100;
+
+    let r = (((base_rgb[0] as i32 * mul_r) >> 10) + spec_r).clamp(0, 255) as u8;
+    let g = (((base_rgb[1] as i32 * mul_g) >> 10) + spec_g).clamp(0, 255) as u8;
+    let b = (((base_rgb[2] as i32 * mul_b) >> 10) + spec_b).clamp(0, 255) as u8;
+
+    (bevel_n_rgba, [r, g, b], ao_u8)
+}
+
 /// Computes `normalize(n_face + k * grad_3x3x3)` in camera View Space (`+X` right, `+Y` up, `+Z >= 0`),
 /// preventing `(0,0,0)` degenerate normals on `1`-voxel-thick fins/wings/barrels.
 pub fn compute_3x3x3_view_bevel_normal_and_ao(
@@ -342,83 +737,20 @@ pub fn compute_3x3x3_view_bevel_normal_and_ao(
     vy: i16,
     vz: i16,
 ) -> ([u8; 4], u8, u8) {
-    let open_z = !occupied.contains_key(&(vx, vy, vz + 1));
-    let open_x = !occupied.contains_key(&(vx + 1, vy, vz));
-    let open_y = !occupied.contains_key(&(vx, vy + 1, vz));
-
-    let (fx, fy, fz): (f32, f32, f32) = if open_z && !open_x && !open_y {
-        (0.0, 0.0, 4.0)
-    } else if open_x && !open_z && !open_y {
-        (4.0, 0.0, 0.0)
-    } else if open_y && !open_z && !open_x {
-        (0.0, 4.0, 0.0)
-    } else {
-        (
-            if open_x { 3.0 } else { 0.0 },
-            if open_y { 3.0 } else { 0.0 },
-            if open_z { 3.5 } else { 1.0 },
-        )
-    };
-
-    let mut gx: i32 = 0;
-    let mut gy: i32 = 0;
-    let mut gz: i32 = 0;
-    let mut upper_occluders: u32 = 0;
-
-    for dz in -1_i16..=1 {
-        for dy in -1_i16..=1 {
-            for dx in -1_i16..=1 {
-                if dx == 0 && dy == 0 && dz == 0 {
-                    continue;
-                }
-                let is_solid = occupied.contains_key(&(vx + dx, vy + dy, vz + dz));
-                if !is_solid {
-                    gx += dx as i32;
-                    gy += dy as i32;
-                    gz += dz as i32;
-                } else if dz >= 0 && (dx + dy + dz) > 0 {
-                    upper_occluders += 1;
-                }
-            }
-        }
-    }
-
-    let nx = fx + (gx as f32) * 0.35;
-    let ny = fy + (gy as f32) * 0.35;
-    let nz = fz + (gz as f32) * 0.35;
-
-    let inv_sqrt2: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let sqrt3_half: f32 = 0.866_025_4;
-    let sqrt6_quarter: f32 = 0.612_372_46;
-
-    let mut view_x = (nx - ny) * inv_sqrt2;
-    let mut view_y = nz * sqrt3_half - (nx + ny) * (0.5 * inv_sqrt2);
-    let mut view_z = ((nx + ny) * sqrt6_quarter + nz * 0.5).max(0.08);
-
-    let len = (view_x * view_x + view_y * view_y + view_z * view_z).sqrt();
-    if len > 1e-5 {
-        view_x /= len;
-        view_y /= len;
-        view_z = (view_z / len).max(0.05);
-    } else {
-        view_x = 0.0;
-        view_y = 0.0;
-        view_z = 1.0;
-    }
-
-    let nr = ((view_x * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-    let ng = ((view_y * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-    let nb = ((view_z * 0.5 + 0.5) * 255.0).round().clamp(128.0, 255.0) as u8;
-
-    let key_dot = (view_x * (-0.28) + view_y * 0.62 + view_z * 0.73).clamp(0.0, 1.0);
-    let shade_mul_u8 = (176.0 + key_dot * 68.0).round().clamp(150.0, 248.0) as u8;
-
-    let ground_ao_penalty: u32 = if vz == 0 { 28 } else { 0 };
-    let ao_u8 = 255_u32
-        .saturating_sub(upper_occluders.saturating_mul(9) + ground_ao_penalty)
-        .clamp(112, 255) as u8;
-
-    ([nr, ng, nb, 255], shade_mul_u8, ao_u8)
+    let color_index = occupied.get(&(vx, vy, vz)).copied().unwrap_or(32);
+    let occ_ref = VoxelOccupancy::Sparse(occupied.clone());
+    let (bevel_n_rgba, lit_rgb, ao_u8) = compute_voxel_lighting_and_normal_int(
+        &occ_ref,
+        vx as i32,
+        vy as i32,
+        vz as i32,
+        color_index,
+        [220, 220, 220],
+        true,
+        false,
+        false,
+    );
+    (bevel_n_rgba, lit_rgb[0], ao_u8)
 }
 
 /// Bakes all `128` unclipped `24x24 px` pose frames (`Idle, Sprint, Fire, KneelProne` x `4` frames x `8` dirs)
@@ -492,7 +824,7 @@ pub fn bake_infantry_128_frames_from_profile(
 }
 
 /// Verifies that every voxel in `voxels` projects strictly inside `[1..frame_w-2] x [1..frame_h-2]`
-/// so the `1px #12161E` outer silhouette outline never clips at frame edges.
+/// so the `1px` dark outer silhouette outline never clips at frame edges.
 pub fn check_voxels_frame_bounds(
     entity_id: &str,
     branch: &str,
@@ -1502,9 +1834,18 @@ mod tests {
                                 "{id} frame {f_idx} violated >=1px transparent perimeter margin at ({x},{y})"
                             );
                         }
-                        if f.diffuse_rgba[p..p + 4] == OUTLINE_RGBA {
+                        let is_outline_px = alpha == 255 && f.mask_rgba[p..p + 4] == [0, 0, 0, 255];
+                        if is_outline_px {
                             outline_px += 1;
-                            assert_eq!(&f.mask_rgba[p..p + 4], &[0, 0, 0, 255]);
+                            assert_eq!(&f.normal_rgba[p..p + 4], &NEUTRAL_NORMAL_RGBA);
+                            let max_rgb = f.diffuse_rgba[p]
+                                .max(f.diffuse_rgba[p + 1])
+                                .max(f.diffuse_rgba[p + 2]);
+                            assert!(
+                                max_rgb <= 64,
+                                "{id} frame {f_idx} outline pixel at ({x},{y}) too bright: {:?}",
+                                &f.diffuse_rgba[p..p + 4]
+                            );
                         }
                         if f.mask_rgba[p] == 255 {
                             team_px += 1;
@@ -1513,12 +1854,15 @@ mod tests {
                         }
                         if alpha == 0 {
                             assert_eq!(&f.normal_rgba[p..p + 4], &NEUTRAL_NORMAL_RGBA);
-                        } else if f.diffuse_rgba[p..p + 4] != OUTLINE_RGBA {
+                        } else if !is_outline_px {
                             assert!(f.normal_rgba[p + 2] >= 128);
                         }
                     }
                 }
-                assert!(outline_px > 8, "{id} frame {f_idx} missing #12161E outline");
+                assert!(
+                    outline_px > 8,
+                    "{id} frame {f_idx} missing 1px dark tactical outline"
+                );
                 assert!(
                     team_px > 0,
                     "{id} frame {f_idx} missing TeamColor 240..=247 mask"
@@ -1820,10 +2164,17 @@ mod tests {
                     frame.diffuse_rgba[off + 2],
                     frame.diffuse_rgba[off + 3],
                 ];
+                let mask_px = [
+                    frame.mask_rgba[off],
+                    frame.mask_rgba[off + 1],
+                    frame.mask_rgba[off + 2],
+                    frame.mask_rgba[off + 3],
+                ];
                 assert_eq!(px_rgba[3], 255, "interior gap at ({px}, {py})");
                 assert_ne!(
-                    px_rgba, OUTLINE_RGBA,
-                    "interior 1px #12161E crack at ({px}, {py})"
+                    mask_px,
+                    [0, 0, 0, 255],
+                    "interior 1px outline crack at ({px}, {py})"
                 );
             }
         }
@@ -1965,5 +2316,224 @@ mod tests {
             matches!(err, RaycasterError::FrameBoundsClipped { .. }),
             "expected FrameBoundsClipped, got {err:?}"
         );
+    }
+
+    #[test]
+    fn integer_lighting_model_key_ao_overhang_crevice_metal_and_tactical_outline() {
+        let root = workspace_root();
+        let palettes = LoadedPalettes::from_workspace(&root).expect("palettes");
+        let vox = VoxFile {
+            palette: palettes.palette_255,
+            materials: palettes.materials,
+            ..Default::default()
+        };
+
+        // 1. Directional key + ground contact (z==0) + overhang shadow + panel crevice + _metal specular
+        let mut occ = BTreeMap::new();
+        for x in -2_i16..=2 {
+            for y in -2_i16..=2 {
+                for z in 0_i16..=2 {
+                    occ.insert((x, y, z), 38);
+                }
+            }
+        }
+        // Upper overhang block above (-1, -1, 2) at z = 4..=5
+        for x in -2_i16..=0 {
+            for y in -2_i16..=0 {
+                occ.insert((x, y, 4), 210);
+                occ.insert((x, y, 5), 210);
+            }
+        }
+        let occ_wrap = VoxelOccupancy::Sparse(occ.clone());
+
+        // Upper-left sunlit side (+Y face) vs shaded right side (+X face)
+        let (_, lit_left, _) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            0,
+            2,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        let (_, lit_right, _) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            2,
+            0,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        assert!(
+            lit_left[0] > lit_right[0] && lit_left[1] > lit_right[1],
+            "upper-left sun key must illuminate +Y face brighter than +X face: left={lit_left:?} right={lit_right:?}"
+        );
+
+        // Ground contact at z==0 must have lower AO than upper exposed rim z==2
+        let (_, _, ao_ground) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            2,
+            2,
+            0,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        let (_, _, ao_rim) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            2,
+            2,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        assert!(
+            ao_ground < ao_rim,
+            "z==0 contact shadow AO ({ao_ground}) must be darker than exposed upper rim ({ao_rim})"
+        );
+
+        // Overhang contact shadow at (-1, -1, 2) under z=4..5 must reduce AO vs open deck (1, 1, 2)
+        let (_, _, ao_under_overhang) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            -1,
+            -1,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        let (_, _, ao_open_deck) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            1,
+            1,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        assert!(
+            ao_under_overhang < ao_open_deck,
+            "overhang AO ({ao_under_overhang}) must be darker than open deck ({ao_open_deck})"
+        );
+
+        // _metal bevel edge must catch stronger specular than _diffuse on identical geometry
+        let (_, lit_diffuse_bevel, _) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            0,
+            2,
+            2,
+            38,
+            [120, 128, 138],
+            false,
+            false,
+            false,
+        );
+        let (_, lit_metal_bevel, _) = compute_voxel_lighting_and_normal_int(
+            &occ_wrap,
+            0,
+            2,
+            2,
+            38,
+            [120, 128, 138],
+            false,
+            false,
+            true,
+        );
+        assert!(
+            lit_metal_bevel[0] > lit_diffuse_bevel[0],
+            "_metal bevel ({lit_metal_bevel:?}) must catch stronger specular than _diffuse ({lit_diffuse_bevel:?})"
+        );
+
+        // Crevice darkening where neighbor color_index differs
+        let mut occ_seam = occ.clone();
+        occ_seam.insert((1, 2, 2), 44);
+        occ_seam.insert((0, 2, 1), 44);
+        let occ_seam_wrap = VoxelOccupancy::Sparse(occ_seam);
+        let (_, lit_seam, _) = compute_voxel_lighting_and_normal_int(
+            &occ_seam_wrap,
+            0,
+            2,
+            2,
+            38,
+            [140, 150, 165],
+            false,
+            false,
+            false,
+        );
+        assert!(
+            lit_seam[0] < lit_left[0],
+            "panel seam crevice ({lit_seam:?}) must darken relative to uniform neighborhood ({lit_left:?})"
+        );
+
+        // 2. Rasterized sprite frame preserves TeamColor grayscale, Emissive Mask.G, and tactical dark outline
+        let samples = vec![
+            VoxelHitSample {
+                x: 0,
+                y: 0,
+                z: 1,
+                color_index: 242, // TeamColor
+            },
+            VoxelHitSample {
+                x: 1,
+                y: 0,
+                z: 1,
+                color_index: 226, // Emit
+            },
+            VoxelHitSample {
+                x: 0,
+                y: 1,
+                z: 1,
+                color_index: 210, // Metal
+            },
+        ];
+        let frame = rasterize_voxels_to_sprite_frame(&vox, &samples, 24, 24, 12, 12);
+        let mut outline_count = 0_u32;
+        let mut team_count = 0_u32;
+        let mut emit_count = 0_u32;
+        let mut metal_count = 0_u32;
+        for i in 0..(24 * 24) {
+            let p = i * 4;
+            let a = frame.diffuse_rgba[p + 3];
+            if a == 0 {
+                continue;
+            }
+            assert_eq!(a, 255, "alpha must be strictly binary");
+            if frame.mask_rgba[p..p + 4] == [0, 0, 0, 255] {
+                outline_count += 1;
+                assert_eq!(&frame.normal_rgba[p..p + 4], &NEUTRAL_NORMAL_RGBA);
+                assert!(frame.diffuse_rgba[p + 2] >= frame.diffuse_rgba[p]);
+                assert!(frame.diffuse_rgba[p + 2] <= 60);
+            } else {
+                if frame.mask_rgba[p] == 255 {
+                    team_count += 1;
+                    assert_eq!(frame.diffuse_rgba[p], frame.diffuse_rgba[p + 1]);
+                    assert_eq!(frame.diffuse_rgba[p + 1], frame.diffuse_rgba[p + 2]);
+                }
+                if frame.mask_rgba[p + 1] > 0 {
+                    emit_count += 1;
+                }
+                if frame.mask_rgba[p + 2] >= 160 {
+                    metal_count += 1;
+                }
+            }
+        }
+        assert!(outline_count > 4);
+        assert!(team_count > 0);
+        assert!(emit_count > 0);
+        assert!(metal_count > 0);
     }
 }

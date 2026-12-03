@@ -5,13 +5,43 @@ extends CanvasLayer
 ## - Open Viewport >= 72% (HUD panels <= 28% of viewport area)
 ## - All interactive buttons >= 48x48dp touch targets
 ## - Full AR RTL / EN LTR decoupled from Left/Right HUD Handedness
-## - Bound live to PlayerHudTelemetry (Cash, 2-tier Power, Unit Cap, XP Powers, Superweapons[8],
-##   Stalemate Warning, Match Outcome, Selected Entity), production_queues[32], tactical_pings[16], radar_blips[600]
-## - North-Up Minimap + 60 FPS Frustum Rect with texture uploads strictly throttled to sensor cadence (4-10 Hz — ZERO 60 FPS re-uploads!)
+## - Categorized, 100% data-driven Production/Command Drawer powered by IronHorizonEntityCatalog
+## - Unified dark-steel faction-accented styling via IronHorizonUiTheme
+## - Integrated IronHorizonEntityInfoCard (hidden by default; opened via (i), hover, long-press, or selected-entity panel)
+## - Bound live to PlayerHudTelemetry, production_queues[32], tactical_pings[16], radar_blips[600]
+## - North-Up Minimap + 60 FPS Frustum Rect with texture uploads strictly throttled to sensor cadence (4-10 Hz)
 ## - p95 Frame-Time Governor (60 / 45 / 30 FPS tiers)
 
 const MINIMAP_UPLOAD_INTERVAL_SEC: float = 0.20 # 5 Hz sensor-rate cap (strictly inside 4-10 Hz)
 const P95_WINDOW_FRAMES: int = 120
+
+const DRAWER_TABS: PackedStringArray = [
+	"buildings",
+	"defenses",
+	"infantry",
+	"vehicles",
+	"air_naval",
+	"commands",
+]
+
+const DRAWER_TAB_I18N_KEYS: Dictionary = {
+	"buildings": "cat_buildings",
+	"defenses": "cat_defenses",
+	"infantry": "cat_infantry",
+	"vehicles": "cat_vehicles",
+	"air_naval": "cat_air_naval",
+	"commands": "cat_commands",
+}
+
+const LEGACY_ROLE_BY_CONTROL_ID: Dictionary = {
+	"btn_pwr": "pwr",
+	"btn_ref": "ref",
+	"btn_bks": "bks",
+	"btn_fac": "fac",
+	"btn_tur": "tur",
+	"btn_inf": "inf",
+	"btn_mbt": "mbt",
+}
 
 const LABELS_EN: Dictionary = {
 	"cash": "CREDITS",
@@ -19,6 +49,7 @@ const LABELS_EN: Dictionary = {
 	"cap": "CAP",
 	"xp": "XP",
 	"missions": "MSN",
+	"codex": "CDX",
 	"map": "MAP",
 	"clarity": "CLR",
 	"drawer_open": "CMD",
@@ -26,13 +57,6 @@ const LABELS_EN: Dictionary = {
 	"lasso": "LASSO",
 	"form": "FORM",
 	"deselect": "X",
-	"train_inf": "INF",
-	"train_tank": "MBT",
-	"build_pwr": "PWR",
-	"build_ref": "REF",
-	"build_bks": "BKS",
-	"build_fac": "FAC",
-	"build_tur": "TUR",
 	"pause_q": "PAUSE",
 	"rally": "RALLY",
 	"ping": "PING",
@@ -50,6 +74,24 @@ const LABELS_EN: Dictionary = {
 	"victory": "VICTORY",
 	"defeat": "DEFEAT",
 	"draw": "DRAW / NO CONTEST",
+	"cat_buildings": "Bldgs",
+	"cat_defenses": "Def",
+	"cat_infantry": "Inf",
+	"cat_vehicles": "Veh",
+	"cat_air_naval": "Air/Sea",
+	"cat_commands": "Cmd",
+	"menu_settings": "Settings",
+	"menu_language": "Language",
+	"menu_handedness": "Handedness",
+	"menu_clarity": "Visual Clarity",
+	"menu_compass": "Compass",
+	"power_ok": "OK",
+	"power_low": "LOW",
+	"power_blackout": "OUT",
+	"superweapon_ready": "SW READY",
+	"locked": "Locked",
+	"insufficient_funds": "No Funds",
+	"insufficient_power": "Low Power",
 }
 
 const LABELS_AR: Dictionary = {
@@ -58,6 +100,7 @@ const LABELS_AR: Dictionary = {
 	"cap": "وحدات",
 	"xp": "خبرة",
 	"missions": "مهمات",
+	"codex": "موسوعة",
 	"map": "خريطة",
 	"clarity": "وضوح",
 	"drawer_open": "أوامر",
@@ -65,13 +108,6 @@ const LABELS_AR: Dictionary = {
 	"lasso": "تحديد",
 	"form": "تشكيل",
 	"deselect": "إلغاء",
-	"train_inf": "مشاة",
-	"train_tank": "دبابة",
-	"build_pwr": "محطة",
-	"build_ref": "مصفاة",
-	"build_bks": "ثكنة",
-	"build_fac": "مصنع",
-	"build_tur": "برج",
 	"pause_q": "إيقاف",
 	"rally": "تجمع",
 	"ping": "إشارة",
@@ -89,6 +125,24 @@ const LABELS_AR: Dictionary = {
 	"victory": "انتصار",
 	"defeat": "هزيمة",
 	"draw": "تعادل",
+	"cat_buildings": "المباني",
+	"cat_defenses": "الدفاعات",
+	"cat_infantry": "المشاة",
+	"cat_vehicles": "المركبات",
+	"cat_air_naval": "جوي وبحري",
+	"cat_commands": "الأوامر",
+	"menu_settings": "الإعدادات",
+	"menu_language": "اللغة",
+	"menu_handedness": "جهة التحكم",
+	"menu_clarity": "وضوح القتال",
+	"menu_compass": "البوصلة",
+	"power_ok": "مستقرة",
+	"power_low": "منخفضة",
+	"power_blackout": "انقطاع",
+	"superweapon_ready": "سلاح جاهز",
+	"locked": "مغلق",
+	"insufficient_funds": "رصيد غير كافٍ",
+	"insufficient_power": "طاقة منخفضة",
 }
 
 const FACTION_PROTO_MAP: Dictionary = {
@@ -139,18 +193,51 @@ var is_left_handed: bool = false
 var is_competitive_clarity_mode: bool = false
 var drawer_expanded: bool = true
 
+# Shared Catalog & Theme
+var _catalog: IronHorizonEntityCatalog = null
+var _built_drawer_faction: String = ""
+var _built_drawer_rtl: bool = false
+var _active_drawer_tab: String = "buildings"
+var _last_owned_check_tick: int = -999
+var _cached_owned_ids: PackedStringArray = PackedStringArray()
+var _proto_hash_to_id: Dictionary = {}
+var _selected_entity_proto: String = ""
+var _compass_snap_index: int = 0
+
 # UI Root & Panels (tracked for exact viewport coverage measurement)
 var _root_ctrl: Control = null
 var _panel_style: StyleBoxFlat = null
 var _top_bar: PanelContainer = null
 var _top_row: HBoxContainer = null
+var _telemetry_group: PanelContainer = null
+var _telemetry_row: HBoxContainer = null
+var _power_meter_wrap: HBoxContainer = null
+var _power_bar_bg: ColorRect = null
+var _power_bar_fill: ColorRect = null
+var _lbl_power_state: Label = null
+var _nav_group: HBoxContainer = null
+var _settings_popover: PanelContainer = null
+var _settings_vbox: VBoxContainer = null
+
 var _minimap_panel: PanelContainer = null
 var _minimap_wrap: Control = null
 var _left_pill_bar: PanelContainer = null
 var _pill_row: HBoxContainer = null
 var _context_drawer: PanelContainer = null
 var _drawer_col: VBoxContainer = null
-var _cmd_grid: GridContainer = null
+var _selected_panel_btn: Button = null
+var _selected_info_badge: Label = null
+var _drawer_meta_row: HBoxContainer = null
+var _drawer_tab_row: HBoxContainer = null
+var _drawer_scroll: ScrollContainer = null
+var _drawer_tab_buttons: Dictionary = {} # tab_id -> Button
+var _drawer_tab_grids: Dictionary = {} # tab_id -> GridContainer
+var _entity_buttons_by_id: Dictionary = {} # entity_id -> Button
+var _entity_tab_by_id: Dictionary = {} # entity_id -> tab_id
+var _control_tab_by_id: Dictionary = {} # control_id -> tab_id
+var _cmd_buttons: Array[Button] = []
+var _cmd_btn_keys: Array[String] = []
+
 var _banner_panel: PanelContainer = null
 var _radial_overlay: Control = null
 var _lasso_overlay: Control = null
@@ -158,9 +245,8 @@ var _lasso_overlay: Control = null
 var _top_labels: Array[Label] = []
 var _drawer_labels: Array[Label] = []
 var _top_buttons: Array[Button] = []
+var _settings_buttons: Array[Button] = []
 var _pill_buttons: Array[Button] = []
-var _drawer_buttons: Array[Button] = []
-var _drawer_btn_keys: Array[String] = []
 
 var _ui_scale: float = 1.0
 var _last_target_ui_scale: float = 1.0
@@ -182,6 +268,7 @@ var _lbl_banner: Label = null
 var _btn_missions: Button = null
 var _btn_codex: Button = null
 var _btn_map: Button = null
+var _btn_settings: Button = null
 var _btn_compass: Button = null
 var _btn_clarity: Button = null
 var _btn_lang: Button = null
@@ -192,6 +279,7 @@ var _btn_form: Button = null
 var _btn_deselect: Button = null
 var _controls_by_id: Dictionary = {}
 var _scenario_overlay: IronHorizonScenarioHudOverlay = null
+var _info_card: IronHorizonEntityInfoCard = null
 var _codex_ctrl: IronHorizonCodexController = null
 var _i18n_en: Dictionary = {}
 var _i18n_ar: Dictionary = {}
@@ -229,6 +317,7 @@ var governor_fps_cap: int = 60
 func _ready() -> void:
 	layer = 10
 	_frame_times_ms.resize(P95_WINDOW_FRAMES)
+	_ensure_catalog_loaded(false)
 	_ensure_i18n_loaded(false)
 	_build_hud_tree()
 	var vp := get_viewport()
@@ -271,7 +360,13 @@ func bind_systems(
 		if not camera_controller.snap_quarter_turn_changed.is_connected(_on_camera_snap_changed):
 			camera_controller.snap_quarter_turn_changed.connect(_on_camera_snap_changed)
 
+	_ensure_catalog_loaded(true)
 	_ensure_i18n_loaded(true)
+	if _info_card != null:
+		_info_card.set_catalog(_catalog)
+	_last_owned_check_tick = -999
+	_clear_catalog_portrait_caches()
+	_rebuild_drawer_for_active_faction(true)
 	_apply_language_and_handedness()
 	if _scenario_overlay != null:
 		_scenario_overlay.bind_owner(self, sim_bridge)
@@ -307,6 +402,11 @@ func _process(delta: float) -> void:
 func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	if sim_bridge == null:
 		return
+	var active_fc := _active_faction_code()
+	if active_fc != _built_drawer_faction:
+		_rebuild_drawer_for_active_faction(true)
+		_apply_faction_theme(active_fc)
+
 	latest_telemetry = sim_bridge.call("get_hud_telemetry")
 
 	var cash := int(latest_telemetry.get("cash", 0))
@@ -323,21 +423,34 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 
 	_lbl_cash.text = "%s: %d" % [_tr_ui("cash"), cash]
 	_lbl_power.text = "%s: %d/%d" % [_tr_ui("power"), pwr_prod, pwr_cons]
-	if pwr_state == 0:
-		_lbl_power.modulate = Color(0.32, 0.96, 0.56, 1.0)
-	elif pwr_state == 1:
-		_lbl_power.modulate = Color(1.0, 0.78, 0.22, 1.0)
-	else:
-		_lbl_power.modulate = Color(1.0, 0.28, 0.24, 1.0)
+	var pwr_col := IronHorizonUiTheme.COLOR_SUCCESS
+	var pwr_state_key := "power_ok"
+	if pwr_state == 1:
+		pwr_col = IronHorizonUiTheme.COLOR_WARNING
+		pwr_state_key = "power_low"
+	elif pwr_state >= 2:
+		pwr_col = IronHorizonUiTheme.COLOR_DANGER
+		pwr_state_key = "power_blackout"
+	_lbl_power.modulate = pwr_col
+	if _lbl_power_state != null:
+		_lbl_power_state.text = _tr_ui(pwr_state_key)
+		_lbl_power_state.modulate = pwr_col
+	if _power_bar_fill != null and _power_bar_bg != null:
+		var ratio := 1.0 if pwr_cons <= 0 else clampf(float(pwr_prod) / float(maxi(1, pwr_cons)), 0.0, 1.0)
+		_power_bar_fill.color = pwr_col
+		_power_bar_fill.anchor_right = ratio
 
 	_lbl_cap.text = "%s: %d/%d" % [_tr_ui("cap"), ent_cnt, ent_cap]
 	_lbl_xp.text = "%s: %d" % [_tr_ui("xp"), xp_pts]
 	if sw_count > 0:
-		_lbl_sw.text = "SW:%d (%ds)" % [sw_count, int(sw_ticks / 20)]
+		if sw_ticks <= 0:
+			_lbl_sw.text = _tr_ui("superweapon_ready")
+		else:
+			_lbl_sw.text = "SW:%d (%ds)" % [sw_count, int(sw_ticks / 20)]
 		_lbl_sw.visible = true
 	else:
 		_lbl_sw.visible = false
-	_lbl_fps.text = "%dHz p95:%.1fms" % [governor_fps_cap, p95_frame_ms]
+	_lbl_fps.text = "%dHz %.1fms" % [governor_fps_cap, p95_frame_ms]
 
 	# Banner: Match Outcome > Stalemate Warning > 2-tier Power Alert
 	if outcome == 1:
@@ -361,11 +474,12 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 	else:
 		_banner_panel.visible = false
 
-	# Selected Entity Inspector (localized via data/i18n/{en,ar}.json)
+	# Selected Entity Inspector (localized via catalog / data/i18n/{en,ar}.json)
 	var sel: Dictionary = latest_telemetry.get("selected_entity", {})
 	var sel_id := int(sel.get("entity_id", 0))
 	if sel_id > 0:
 		var proto := str(sel.get("prototype_id", "unit"))
+		_selected_entity_proto = proto
 		var disp_name := _tr_entity_name(proto)
 		var hp_c := int(sel.get("hp_current", 0))
 		var hp_m := maxi(1, int(sel.get("hp_max", 1)))
@@ -373,7 +487,10 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 		var sq_a := int(sel.get("squad_alive", 0))
 		var sq_m := int(sel.get("squad_max", 0))
 		_lbl_selected.text = "#%d %s | HP %d/%d | V%d | SQ %d/%d" % [sel_id, disp_name, hp_c, hp_m, vet, sq_a, sq_m]
+		if _selected_info_badge != null:
+			_selected_info_badge.visible = true
 	else:
+		_selected_entity_proto = ""
 		var map_lbl := _resolve_current_map_badge()
 		_lbl_selected.text = "%s | %s:%d | %s:%d" % [
 			map_lbl,
@@ -382,6 +499,8 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 			_tr_ui("vis"),
 			int(latest_telemetry.get("visible_entity_count", 0))
 		]
+		if _selected_info_badge != null:
+			_selected_info_badge.visible = false
 
 	# Production Queues (`production_queues[32]`)
 	var queues: Array = latest_telemetry.get("production_queues", [])
@@ -402,16 +521,100 @@ func _refresh_telemetry_and_ui(allow_minimap_upload: bool) -> void:
 		(latest_telemetry.get("radar_blips", PackedInt32Array()) as PackedInt32Array).size()
 	]
 
+	# Update dynamic entity button states (queue badges, prerequisites, funds, power)
+	_refresh_drawer_entity_states(cash, pwr_prod - pwr_cons, pwr_state, queues)
+
 	# Minimap Border Power Color & Sensor-Rate Upload (4-10 Hz strictly!)
 	if pwr_state == 0:
-		_minimap_panel.self_modulate = Color(0.16, 0.24, 0.34, 0.94)
+		_minimap_panel.self_modulate = Color(1.0, 1.0, 1.0, 1.0)
 	elif pwr_state == 1:
-		_minimap_panel.self_modulate = Color(0.76, 0.52, 0.12, 0.95)
+		_minimap_panel.self_modulate = Color(1.0, 0.82, 0.42, 1.0)
 	else:
-		_minimap_panel.self_modulate = Color(0.72, 0.16, 0.14, 0.95)
+		_minimap_panel.self_modulate = Color(1.0, 0.42, 0.38, 1.0)
 
 	if allow_minimap_upload:
 		_upload_minimap_texture_sensor_rate()
+
+func _refresh_drawer_entity_states(cash: int, net_power: int, pwr_state: int, queues: Array) -> void:
+	if _catalog == null or _entity_buttons_by_id.is_empty():
+		return
+	var cur_tick := int(latest_telemetry.get("tick", 0))
+	if abs(cur_tick - _last_owned_check_tick) >= 10 or _last_owned_check_tick < 0:
+		_last_owned_check_tick = cur_tick
+		_refresh_cached_owned_structures()
+
+	var queue_counts_by_id: Dictionary = {}
+	for q_raw in queues:
+		if typeof(q_raw) != TYPE_DICTIONARY:
+			continue
+		var q: Dictionary = q_raw
+		var q_hash := int(q.get("prototype_hash_id", 0))
+		if q_hash != 0 and _proto_hash_to_id.has(q_hash):
+			var eid := str(_proto_hash_to_id[q_hash])
+			queue_counts_by_id[eid] = int(queue_counts_by_id.get(eid, 0)) + maxi(1, int(q.get("queued_count", 1)))
+
+	var active_fc := _active_faction_code()
+	var locked_str := _tr_ui("locked")
+	var low_pwr_str := _tr_ui("insufficient_power")
+
+	# Update only buttons in the currently active tab to stay ultra-lightweight
+	var active_grid := _drawer_tab_grids.get(_active_drawer_tab, null) as GridContainer
+	if active_grid == null or _active_drawer_tab == "commands":
+		return
+	for ch in active_grid.get_children():
+		var btn := ch as Button
+		if btn == null or not btn.has_meta("entity_id"):
+			continue
+		var eid := str(btn.get_meta("entity_id", ""))
+		if eid.is_empty():
+			continue
+		var ent := _catalog.get_entity(eid)
+		var cost := int(ent.get("cost_credits", ent.get("cost", 0)))
+		var power_delta := int(ent.get("power_delta", ent.get("power", 0)))
+		var q_cnt := int(queue_counts_by_id.get(eid, 0))
+
+		var prereq_unmet := false
+		var prereqs := _catalog.get_prereq_status(eid, _cached_owned_ids)
+		for p_raw in prereqs:
+			if typeof(p_raw) == TYPE_DICTIONARY and not bool((p_raw as Dictionary).get("met", true)):
+				prereq_unmet = true
+				break
+
+		# For trainable units, also check if any producer in produced_by is owned
+		if not prereq_unmet and str(ent.get("entity_kind", "")) == "unit":
+			var producers: Array = ent.get("produced_by", [])
+			if not producers.is_empty():
+				var has_producer := false
+				for prod_raw in producers:
+					if _cached_owned_ids.has(str(prod_raw)):
+						has_producer = true
+						break
+				if not has_producer:
+					prereq_unmet = true
+
+		var btn_state := "normal"
+		var badge_txt := ""
+		if prereq_unmet:
+			btn_state = "locked"
+			badge_txt = locked_str
+		elif cash < cost:
+			btn_state = "insufficient"
+		elif power_delta < 0 and (pwr_state >= 2 or (net_power + power_delta) < 0):
+			btn_state = "insufficient"
+			badge_txt = low_pwr_str
+
+		IronHorizonUiTheme.update_entity_button_state(btn, active_fc, btn_state, q_cnt, badge_txt)
+
+func _refresh_cached_owned_structures() -> void:
+	_cached_owned_ids = PackedStringArray()
+	if sim_bridge == null or _catalog == null:
+		return
+	var fc := _active_faction_code()
+	var struct_ids := _catalog.list_ids("structure", fc)
+	for sid in struct_ids:
+		var eid := int(sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, sid))
+		if eid > 0:
+			_cached_owned_ids.append(sid)
 
 func _upload_minimap_texture_sensor_rate() -> void:
 	if sim_bridge == null or _minimap_rect == null:
@@ -436,7 +639,10 @@ func _upload_minimap_texture_sensor_rate() -> void:
 
 func set_language_rtl(arabic_rtl: bool) -> void:
 	is_arabic_rtl = arabic_rtl
+	_rebuild_drawer_for_active_faction(false)
 	_apply_language_and_handedness()
+	if _info_card != null:
+		_info_card.set_language_rtl(arabic_rtl)
 
 func set_left_handed(left_handed: bool) -> void:
 	is_left_handed = left_handed
@@ -452,7 +658,9 @@ func set_competitive_clarity_mode(enabled: bool) -> void:
 
 func _update_clarity_button_visual() -> void:
 	if _btn_clarity != null:
-		_btn_clarity.modulate = Color(0.32, 0.96, 0.88, 1.0) if is_competitive_clarity_mode else Color(1.0, 1.0, 1.0, 1.0)
+		var fc := _active_faction_code()
+		_btn_clarity.text = _tr_ui("clarity")
+		IronHorizonUiTheme.apply_button(_btn_clarity, fc, "active" if is_competitive_clarity_mode else "normal")
 
 func set_drawer_expanded(expanded: bool) -> void:
 	drawer_expanded = expanded
@@ -460,7 +668,70 @@ func set_drawer_expanded(expanded: bool) -> void:
 		_context_drawer.visible = expanded
 	_apply_language_and_handedness()
 
-## Returns exact fraction of viewport area covered by visible HUD panels (MUST be <= 0.28 -> >= 72% open viewport!).
+func select_drawer_tab(tab_id: String) -> void:
+	if not DRAWER_TABS.has(tab_id):
+		return
+	_active_drawer_tab = tab_id
+	var fc := _active_faction_code()
+	for tid in DRAWER_TABS:
+		var grid := _drawer_tab_grids.get(tid, null) as Control
+		if grid != null:
+			grid.visible = (tid == _active_drawer_tab)
+		var tbtn := _drawer_tab_buttons.get(tid, null) as Button
+		if tbtn != null:
+			_apply_compact_tab_style(tbtn, fc, tid == _active_drawer_tab)
+	if _drawer_scroll != null:
+		_drawer_scroll.scroll_vertical = 0
+	if sim_bridge != null and not latest_telemetry.is_empty():
+		var cash := int(latest_telemetry.get("cash", 0))
+		var pwr_prod := int(latest_telemetry.get("power_produced", 0))
+		var pwr_cons := int(latest_telemetry.get("power_consumed", 0))
+		var pwr_state := int(latest_telemetry.get("power_state", 0))
+		var queues: Array = latest_telemetry.get("production_queues", [])
+		_refresh_drawer_entity_states(cash, pwr_prod - pwr_cons, pwr_state, queues)
+
+func get_active_drawer_tab() -> String:
+	return _active_drawer_tab
+
+func get_drawer_tab_entity_ids(tab_id: String) -> PackedStringArray:
+	_ensure_catalog_loaded(false)
+	if _catalog == null or tab_id == "commands":
+		return PackedStringArray()
+	return _catalog.list_buildable(_active_faction_code(), tab_id)
+
+func open_settings_menu() -> void:
+	if _settings_popover == null:
+		return
+	_settings_popover.visible = true
+	_position_settings_popover()
+
+func close_settings_menu() -> void:
+	if _settings_popover != null:
+		_settings_popover.visible = false
+
+func is_settings_menu_open() -> bool:
+	return _settings_popover != null and _settings_popover.visible
+
+func show_entity_info(entity_id: String, anchor_rect: Rect2 = Rect2()) -> void:
+	if _info_card == null or entity_id.is_empty():
+		return
+	_ensure_catalog_loaded(false)
+	_info_card.set_catalog(_catalog)
+	_info_card.sync_layout_metrics(is_arabic_rtl, _ui_scale, _safe_insets_canvas)
+	_info_card.show_for(entity_id, anchor_rect, _build_info_context())
+
+func hide_entity_info() -> void:
+	if _info_card != null:
+		_info_card.hide_card()
+
+func get_info_card() -> IronHorizonEntityInfoCard:
+	return _info_card
+
+func get_entity_catalog() -> IronHorizonEntityCatalog:
+	_ensure_catalog_loaded(false)
+	return _catalog
+
+## Returns exact fraction of viewport area covered by visible steady-state HUD panels (MUST be <= 0.28 -> >= 72% open viewport!).
 func measure_hud_coverage_ratio() -> float:
 	var vp := get_viewport().get_visible_rect().size
 	var vp_area := maxf(1.0, vp.x * vp.y)
@@ -476,24 +747,48 @@ func measure_hud_coverage_ratio() -> float:
 	return covered / vp_area
 
 func open_mission_select() -> void:
+	close_settings_menu()
 	if _scenario_overlay != null:
 		_scenario_overlay.open_mission_select()
 
 func close_mission_select() -> void:
 	if _scenario_overlay != null:
 		_scenario_overlay.close_mission_select()
+	_clear_catalog_portrait_caches()
 
 func get_scenario_overlay() -> IronHorizonScenarioHudOverlay:
 	return _scenario_overlay
 
 func open_codex(initial_tab: String = "units") -> void:
+	close_settings_menu()
+	hide_entity_info()
 	if _codex_ctrl != null:
 		_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, _ui_scale, _safe_insets_canvas)
 		_codex_ctrl.open_codex(initial_tab)
 
+func open_codex_at(entity_id: String) -> void:
+	close_settings_menu()
+	hide_entity_info()
+	close_mission_select()
+	if _codex_ctrl == null:
+		return
+	_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, _ui_scale, _safe_insets_canvas)
+	if _codex_ctrl.has_method("open_codex_at"):
+		_codex_ctrl.call("open_codex_at", entity_id)
+	else:
+		var tab := "units"
+		if _catalog != null:
+			var ent := _catalog.get_entity(entity_id)
+			if str(ent.get("entity_kind", "")) == "structure":
+				tab = "structures"
+		_codex_ctrl.open_codex(tab)
+		if _codex_ctrl.has_method("select_entity"):
+			_codex_ctrl.call("select_entity", entity_id)
+
 func close_codex() -> void:
 	if _codex_ctrl != null:
 		_codex_ctrl.close_codex()
+	_clear_catalog_portrait_caches()
 
 func is_codex_open() -> bool:
 	return _codex_ctrl != null and _codex_ctrl.is_codex_open()
@@ -504,6 +799,15 @@ func get_codex_controller() -> IronHorizonCodexController:
 func get_i18n_dict(arabic_rtl: bool) -> Dictionary:
 	_ensure_i18n_loaded(false)
 	return _i18n_ar if arabic_rtl else _i18n_en
+
+func _ensure_catalog_loaded(prefer_bridge: bool) -> void:
+	if _catalog == null:
+		_catalog = IronHorizonEntityCatalog.get_shared(sim_bridge if prefer_bridge else null)
+	_catalog.ensure_loaded(sim_bridge if prefer_bridge else null)
+
+func _clear_catalog_portrait_caches() -> void:
+	if _catalog != null and _catalog.has_method("clear_portrait_caches"):
+		_catalog.call("clear_portrait_caches")
 
 func _ensure_i18n_loaded(prefer_bridge: bool) -> void:
 	if _i18n_loaded_from_bridge and not _i18n_en.is_empty() and not _i18n_ar.is_empty():
@@ -540,10 +844,16 @@ func _tr_ui(key: String) -> String:
 	var ui_tbl: Variant = loc.get("ui", null)
 	if typeof(ui_tbl) == TYPE_DICTIONARY and (ui_tbl as Dictionary).has(key):
 		return str((ui_tbl as Dictionary)[key])
+	if _catalog != null:
+		var cat_txt := _catalog.get_text(key, is_arabic_rtl)
+		if not cat_txt.is_empty() and cat_txt != key:
+			return cat_txt
 	var fb: Dictionary = LABELS_AR if is_arabic_rtl else LABELS_EN
 	return str(fb.get(key, key))
 
 func _tr_entity_name(proto_id: String) -> String:
+	if _catalog != null and _catalog.has_entity(proto_id):
+		return _catalog.get_name_for(proto_id, is_arabic_rtl)
 	var loc: Dictionary = _i18n_ar if is_arabic_rtl else _i18n_en
 	var ents: Variant = loc.get("entities", null)
 	if typeof(ents) == TYPE_DICTIONARY and (ents as Dictionary).has(proto_id):
@@ -566,13 +876,25 @@ func _tr_map_name(map_id: String) -> String:
 	return ""
 
 func get_hud_control_for_highlight(control_id: String) -> Control:
+	if _control_tab_by_id.has(control_id):
+		var target_tab := str(_control_tab_by_id[control_id])
+		if not drawer_expanded:
+			set_drawer_expanded(true)
+		if _active_drawer_tab != target_tab:
+			select_drawer_tab(target_tab)
+		var ctrl := _controls_by_id.get(control_id, null) as Control
+		if ctrl != null and _drawer_scroll != null:
+			_drawer_scroll.ensure_control_visible(ctrl)
+		return ctrl
+	if control_id == "btn_clarity" and _settings_popover != null and not _settings_popover.visible:
+		open_settings_menu()
 	if _controls_by_id.has(control_id):
 		return _controls_by_id[control_id] as Control
 	return null
 
 func _active_faction_code() -> String:
 	if sim_bridge != null and sim_bridge.has_method("active_player_faction"):
-		var f := str(sim_bridge.call("active_player_faction"))
+		var f := str(sim_bridge.call("active_player_faction")).to_lower()
 		if FACTION_PROTO_MAP.has(f):
 			return f
 	return "atc"
@@ -581,6 +903,15 @@ func _resolve_faction_proto(role: String) -> String:
 	var fc := _active_faction_code()
 	var table: Dictionary = FACTION_PROTO_MAP.get(fc, FACTION_PROTO_MAP["atc"])
 	return str(table.get(role, ""))
+
+func _build_info_context() -> Dictionary:
+	return {
+		"rtl": is_arabic_rtl,
+		"owned_ids": _cached_owned_ids,
+		"credits": int(latest_telemetry.get("cash", 0)),
+		"power": int(latest_telemetry.get("power_produced", 0)) - int(latest_telemetry.get("power_consumed", 0)),
+		"faction": _active_faction_code(),
+	}
 
 func get_p95_frame_ms() -> float:
 	return p95_frame_ms
@@ -626,30 +957,27 @@ func _update_p95_governor(dt_ms: float) -> void:
 			governor_fps_cap = 45
 
 func _build_hud_tree() -> void:
+	var fc := _active_faction_code()
 	_root_ctrl = Control.new()
 	_root_ctrl.name = "HudRoot"
 	_root_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root_ctrl)
 
-	_panel_style = StyleBoxFlat.new()
-	_panel_style.bg_color = Color(0.08, 0.11, 0.16, 0.88)
-	_panel_style.border_color = Color(0.24, 0.56, 0.82, 0.92)
-	_panel_style.set_border_width_all(2)
-	_panel_style.set_corner_radius_all(4)
-	_panel_style.set_content_margin_all(6)
+	_panel_style = IronHorizonUiTheme.panel_style("panel", fc)
 
 	_top_labels.clear()
 	_drawer_labels.clear()
 	_top_buttons.clear()
+	_settings_buttons.clear()
 	_pill_buttons.clear()
-	_drawer_buttons.clear()
-	_drawer_btn_keys.clear()
+	_cmd_buttons.clear()
+	_cmd_btn_keys.clear()
 
-	# 1. Top Slim Status Bar (`height = 56 px`, all buttons >= 48x48)
+	# 1. Top Slim Status Bar (Visually separated Telemetry Group + Navigation/Tools Group)
 	_top_bar = PanelContainer.new()
 	_top_bar.name = "TopStatusBar"
-	_top_bar.add_theme_stylebox_override("panel", _panel_style)
+	_top_bar.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("header", fc))
 	_top_bar.anchor_left = 0.0
 	_top_bar.anchor_right = 1.0
 	_top_bar.anchor_top = 0.0
@@ -658,18 +986,61 @@ func _build_hud_tree() -> void:
 	_root_ctrl.add_child(_top_bar)
 
 	_top_row = HBoxContainer.new()
-	_top_row.add_theme_constant_override("separation", 12)
+	_top_row.add_theme_constant_override("separation", 10)
 	_top_bar.add_child(_top_row)
 
-	_lbl_cash = _make_status_label("CREDITS: 5000", Color(0.96, 0.84, 0.28, 1.0))
-	_lbl_power = _make_status_label("POWER: 0/0", Color(0.32, 0.96, 0.56, 1.0))
-	_lbl_cap = _make_status_label("CAP: 0/200", Color(0.84, 0.92, 1.0, 1.0))
-	_lbl_xp = _make_status_label("XP: 0", Color(0.42, 0.82, 1.0, 1.0))
-	_lbl_sw = _make_status_label("", Color(1.0, 0.36, 0.28, 1.0))
+	# 1a. Telemetry Group
+	_telemetry_group = PanelContainer.new()
+	_telemetry_group.name = "TelemetryGroup"
+	_telemetry_group.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("chip", fc))
+	_telemetry_group.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_row.add_child(_telemetry_group)
+
+	_telemetry_row = HBoxContainer.new()
+	_telemetry_row.add_theme_constant_override("separation", 12)
+	_telemetry_group.add_child(_telemetry_row)
+
+	_lbl_cash = _make_status_label("CREDITS: 5000", IronHorizonUiTheme.COLOR_TEXT_COST)
+	_lbl_power = _make_status_label("POWER: 0/0", IronHorizonUiTheme.COLOR_SUCCESS)
+	_lbl_cap = _make_status_label("CAP: 0/200", IronHorizonUiTheme.COLOR_TEXT_PRIMARY)
+	_lbl_xp = _make_status_label("XP: 0", IronHorizonUiTheme.faction_color("atc"))
+	_lbl_sw = _make_status_label("", IronHorizonUiTheme.COLOR_DANGER)
 	_lbl_sw.visible = false
-	_lbl_fps = _make_status_label("60Hz", Color(0.68, 0.78, 0.88, 1.0))
-	for lbl in [_lbl_cash, _lbl_power, _lbl_cap, _lbl_xp, _lbl_sw]:
-		_top_row.add_child(lbl)
+	_lbl_fps = _make_status_label("60Hz", IronHorizonUiTheme.COLOR_TEXT_MUTED)
+
+	_telemetry_row.add_child(_lbl_cash)
+	_top_labels.append(_lbl_cash)
+
+	# Power meter sub-group (Label + bar + OK/LOW/OUT badge)
+	_power_meter_wrap = HBoxContainer.new()
+	_power_meter_wrap.name = "PowerMeterGroup"
+	_power_meter_wrap.add_theme_constant_override("separation", 6)
+	_telemetry_row.add_child(_power_meter_wrap)
+	_power_meter_wrap.add_child(_lbl_power)
+	_top_labels.append(_lbl_power)
+
+	_power_bar_bg = ColorRect.new()
+	_power_bar_bg.name = "PowerBarBg"
+	_power_bar_bg.color = Color(0.14, 0.18, 0.24, 0.95)
+	_power_bar_bg.custom_minimum_size = Vector2(36.0, 10.0)
+	_power_bar_bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_power_meter_wrap.add_child(_power_bar_bg)
+
+	_power_bar_fill = ColorRect.new()
+	_power_bar_fill.name = "PowerBarFill"
+	_power_bar_fill.color = IronHorizonUiTheme.COLOR_SUCCESS
+	_power_bar_fill.anchor_left = 0.0
+	_power_bar_fill.anchor_top = 0.0
+	_power_bar_fill.anchor_right = 1.0
+	_power_bar_fill.anchor_bottom = 1.0
+	_power_bar_bg.add_child(_power_bar_fill)
+
+	_lbl_power_state = _make_status_label("OK", IronHorizonUiTheme.COLOR_SUCCESS)
+	_power_meter_wrap.add_child(_lbl_power_state)
+	_top_labels.append(_lbl_power_state)
+
+	for lbl in [_lbl_cap, _lbl_xp, _lbl_sw]:
+		_telemetry_row.add_child(lbl)
 		_top_labels.append(lbl)
 	_top_labels.append(_lbl_fps)
 
@@ -678,41 +1049,78 @@ func _build_hud_tree() -> void:
 	_top_row.add_child(spacer)
 	_top_row.add_child(_lbl_fps)
 
+	# 1b. Navigation & Tools Group (Missions, Codex, Map, Settings, Drawer Toggle)
+	_nav_group = HBoxContainer.new()
+	_nav_group.name = "NavToolsGroup"
+	_nav_group.add_theme_constant_override("separation", 6)
+	_top_row.add_child(_nav_group)
+
 	_btn_missions = _make_touch_button("MSN", func():
 		open_mission_select()
-	)
+	, fc)
 	_btn_codex = _make_touch_button("CDX", func():
 		if is_codex_open():
 			close_codex()
 		else:
 			open_codex()
-	)
+	, fc)
 	_btn_map = _make_touch_button("MAP:SLICE", func():
 		var p := get_parent()
 		if p != null and p.has_method("cycle_next_map"):
 			p.call("cycle_next_map")
-	)
-	_btn_compass = _make_touch_button("N", func():
-		if camera_controller != null:
-			camera_controller.reset_north_up_compass()
-	)
-	_btn_clarity = _make_touch_button("CLR", func():
-		set_competitive_clarity_mode(!is_competitive_clarity_mode)
-	)
-	_btn_lang = _make_touch_button("EN", func():
-		set_language_rtl(!is_arabic_rtl)
-	)
-	_btn_hand = _make_touch_button("RH", func():
-		set_left_handed(!is_left_handed)
-	)
+	, fc)
+	_btn_settings = _make_touch_button("Settings", func():
+		if is_settings_menu_open():
+			close_settings_menu()
+		else:
+			open_settings_menu()
+	, fc)
 	_btn_drawer_toggle = _make_touch_button("HIDE", func():
 		set_drawer_expanded(!drawer_expanded)
-	)
-	for b in [_btn_missions, _btn_codex, _btn_map, _btn_compass, _btn_clarity, _btn_lang, _btn_hand, _btn_drawer_toggle]:
-		_top_row.add_child(b)
+	, fc)
+	for b in [_btn_missions, _btn_codex, _btn_map, _btn_settings, _btn_drawer_toggle]:
+		_nav_group.add_child(b)
 		_top_buttons.append(b)
-	_controls_by_id["btn_clarity"] = _btn_clarity
+
+	# 1c. Compact Settings Popover (folds Language, Handedness, Clarity, Compass; hidden by default)
+	_settings_popover = PanelContainer.new()
+	_settings_popover.name = "SettingsPopover"
+	_settings_popover.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("modal", fc))
+	_settings_popover.visible = false
+	_settings_popover.z_index = 20
+	_root_ctrl.add_child(_settings_popover)
+
+	_settings_vbox = VBoxContainer.new()
+	_settings_vbox.add_theme_constant_override("separation", 6)
+	_settings_popover.add_child(_settings_vbox)
+
+	_btn_lang = _make_touch_button("Language: EN", func():
+		set_language_rtl(!is_arabic_rtl)
+	, fc)
+	_btn_hand = _make_touch_button("Handedness: RH", func():
+		set_left_handed(!is_left_handed)
+	, fc)
+	_btn_clarity = _make_touch_button("Visual Clarity", func():
+		set_competitive_clarity_mode(!is_competitive_clarity_mode)
+	, fc)
+	_btn_compass = _make_touch_button("Compass: N", func():
+		if camera_controller != null:
+			camera_controller.reset_north_up_compass()
+	, fc)
+	for sb in [_btn_lang, _btn_hand, _btn_clarity, _btn_compass]:
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_settings_vbox.add_child(sb)
+		_settings_buttons.append(sb)
+
+	_controls_by_id["btn_missions"] = _btn_missions
 	_controls_by_id["btn_codex"] = _btn_codex
+	_controls_by_id["btn_map"] = _btn_map
+	_controls_by_id["btn_settings"] = _btn_settings
+	_controls_by_id["btn_clarity"] = _btn_clarity
+	_controls_by_id["btn_lang"] = _btn_lang
+	_controls_by_id["btn_hand"] = _btn_hand
+	_controls_by_id["btn_compass"] = _btn_compass
 
 	# 2. Alert / Stalemate / Outcome Banner (collapsed by default)
 	_banner_panel = PanelContainer.new()
@@ -727,7 +1135,7 @@ func _build_hud_tree() -> void:
 	_banner_panel.visible = false
 	_root_ctrl.add_child(_banner_panel)
 
-	_lbl_banner = _make_status_label("", Color(1.0, 0.82, 0.24, 1.0))
+	_lbl_banner = _make_status_label("", IronHorizonUiTheme.COLOR_WARNING)
 	_lbl_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_panel.add_child(_lbl_banner)
 	_top_labels.append(_lbl_banner)
@@ -772,10 +1180,10 @@ func _build_hud_tree() -> void:
 	_btn_lasso = _make_touch_button("LASSO", func():
 		if touch_fsm != null:
 			touch_fsm.set_lasso_pill_active(!touch_fsm.lasso_pill_active)
-	)
+	, fc)
 	_btn_form = _make_touch_button("FORM", func():
 		pass
-	)
+	, fc)
 	_btn_form.button_down.connect(func():
 		if touch_fsm != null:
 			touch_fsm.set_form_pill_held(true)
@@ -787,7 +1195,7 @@ func _build_hud_tree() -> void:
 	_btn_deselect = _make_touch_button("X", func():
 		if touch_fsm != null:
 			touch_fsm.clear_selection()
-	)
+	, fc)
 	for pb in [_btn_lasso, _btn_form, _btn_deselect]:
 		_pill_row.add_child(pb)
 		_pill_buttons.append(pb)
@@ -797,105 +1205,134 @@ func _build_hud_tree() -> void:
 		var b_btn := _make_touch_button("B%d" % (captured_idx + 1), func():
 			if touch_fsm != null:
 				touch_fsm.recall_battalion(captured_idx)
-		)
+		, fc)
 		_pill_row.add_child(b_btn)
 		_pill_buttons.append(b_btn)
 
-	# 5. Collapsible Context Command Drawer (`<= 396x212` compact 6x2 tactical drawer at 1.0x)
+	# 5. Collapsible Categorized Production & Command Drawer
 	_context_drawer = PanelContainer.new()
 	_context_drawer.name = "ContextCommandDrawer"
 	_context_drawer.add_theme_stylebox_override("panel", _panel_style)
-	_context_drawer.custom_minimum_size = Vector2(396.0, 212.0)
+	_context_drawer.custom_minimum_size = Vector2(488.0, 228.0)
 	_root_ctrl.add_child(_context_drawer)
 
 	_drawer_col = VBoxContainer.new()
-	_drawer_col.add_theme_constant_override("separation", 6)
+	_drawer_col.add_theme_constant_override("separation", 4)
 	_drawer_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_drawer_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_context_drawer.add_child(_drawer_col)
 
-	_lbl_selected = _make_status_label("SLICE", Color(0.88, 0.96, 1.0, 1.0))
+	# 5a. Selected-Entity Tappable Inspector Bar
+	_selected_panel_btn = Button.new()
+	_selected_panel_btn.name = "SelectedEntityPanel"
+	_selected_panel_btn.text = ""
+	_selected_panel_btn.custom_minimum_size = Vector2(120.0, 28.0)
+	_selected_panel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_selected_panel_btn.clip_contents = true
+	IronHorizonUiTheme.apply_button(_selected_panel_btn, fc, "normal")
+	_selected_panel_btn.pressed.connect(func():
+		if not _selected_entity_proto.is_empty():
+			show_entity_info(_selected_entity_proto, _selected_panel_btn.get_global_rect())
+	)
+	_drawer_col.add_child(_selected_panel_btn)
+
+	var sel_margin := MarginContainer.new()
+	sel_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sel_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sel_margin.add_theme_constant_override("margin_left", 6)
+	sel_margin.add_theme_constant_override("margin_right", 6)
+	sel_margin.add_theme_constant_override("margin_top", 2)
+	sel_margin.add_theme_constant_override("margin_bottom", 2)
+	_selected_panel_btn.add_child(sel_margin)
+
+	var sel_row := HBoxContainer.new()
+	sel_row.name = "SelectedEntityRow"
+	sel_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sel_row.add_theme_constant_override("separation", 6)
+	sel_margin.add_child(sel_row)
+
+	_lbl_selected = _make_status_label("SLICE", IronHorizonUiTheme.COLOR_TEXT_PRIMARY)
+	_lbl_selected.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_lbl_selected.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_queues = _make_status_label("Q:0", Color(0.46, 0.94, 0.72, 1.0))
+	_lbl_selected.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_selected.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sel_row.add_child(_lbl_selected)
+	_drawer_labels.append(_lbl_selected)
+
+	_selected_info_badge = _make_status_label("(i)", IronHorizonUiTheme.faction_color(fc).lerp(Color.WHITE, 0.35))
+	_selected_info_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_selected_info_badge.visible = false
+	sel_row.add_child(_selected_info_badge)
+	_drawer_labels.append(_selected_info_badge)
+
+	# Compact Queue + Pings status row
+	_drawer_meta_row = HBoxContainer.new()
+	_drawer_meta_row.add_theme_constant_override("separation", 8)
+	_drawer_col.add_child(_drawer_meta_row)
+
+	_lbl_queues = _make_status_label("Q:0", IronHorizonUiTheme.COLOR_SUCCESS)
+	_lbl_queues.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_lbl_queues.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_pings = _make_status_label("PINGS:0 | BLIPS:0", Color(0.92, 0.80, 0.42, 1.0))
-	_lbl_pings.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	for dl in [_lbl_selected, _lbl_queues, _lbl_pings]:
-		dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_drawer_col.add_child(dl)
-		_drawer_labels.append(dl)
+	_lbl_queues.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_meta_row.add_child(_lbl_queues)
+	_drawer_labels.append(_lbl_queues)
 
-	_cmd_grid = GridContainer.new()
-	_cmd_grid.columns = 6
-	_cmd_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cmd_grid.add_theme_constant_override("h_separation", 6)
-	_cmd_grid.add_theme_constant_override("v_separation", 6)
-	_drawer_col.add_child(_cmd_grid)
+	_lbl_pings = _make_status_label("PINGS:0 | BLIPS:0", IronHorizonUiTheme.COLOR_TEXT_COST)
+	_lbl_pings.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_drawer_meta_row.add_child(_lbl_pings)
+	_drawer_labels.append(_lbl_pings)
 
-	_add_drawer_cmd_button("build_pwr", "PWR", func():
-		if touch_fsm != null:
-			touch_fsm.enter_build_placement(_resolve_faction_proto("pwr"), Vector2i(2, 2))
-	, "btn_pwr")
-	_add_drawer_cmd_button("build_ref", "REF", func():
-		if touch_fsm != null:
-			touch_fsm.enter_build_placement(_resolve_faction_proto("ref"), Vector2i(3, 3))
-	, "btn_ref")
-	_add_drawer_cmd_button("build_bks", "BKS", func():
-		if touch_fsm != null:
-			touch_fsm.enter_build_placement(_resolve_faction_proto("bks"), Vector2i(2, 2))
-	, "btn_bks")
-	_add_drawer_cmd_button("build_fac", "FAC", func():
-		if touch_fsm != null:
-			touch_fsm.enter_build_placement(_resolve_faction_proto("fac"), Vector2i(3, 3))
-	, "btn_fac")
-	_add_drawer_cmd_button("build_tur", "TUR", func():
-		if touch_fsm != null:
-			touch_fsm.enter_build_placement(_resolve_faction_proto("tur"), Vector2i(1, 1))
-	, "btn_tur")
-	_add_drawer_cmd_button("ping", "PING", func():
-		if sim_bridge != null and camera_controller != null:
-			var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
-			var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
-			sim_bridge.call("submit_command", local_player_slot, 25, 0, 0, 0, fx, fy, 0, 0, PackedInt32Array())
-	, "btn_ping")
-	_add_drawer_cmd_button("train_inf", "INF", func():
-		_enqueue_from_owned_producer(_resolve_faction_proto("bks"), _resolve_faction_proto("inf"))
-	, "btn_inf")
-	_add_drawer_cmd_button("train_tank", "MBT", func():
-		_enqueue_from_owned_producer(_resolve_faction_proto("fac"), _resolve_faction_proto("mbt"))
-	, "btn_mbt")
-	_add_drawer_cmd_button("pause_q", "PAUSE", func():
-		if sim_bridge == null:
-			return
-		var bks_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
-		var wf_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
-		var prod_id := bks_id if bks_id > 0 else wf_id
-		if prod_id > 0:
-			sim_bridge.call("submit_command", local_player_slot, 28, 0, prod_id, 0, 0, 0, 0, 0, PackedInt32Array())
-	, "btn_pause")
-	_add_drawer_cmd_button("rally", "RALLY", func():
-		if sim_bridge != null and camera_controller != null:
-			var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
-			if prod_id <= 0:
-				prod_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
-			if prod_id > 0:
-				var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
-				var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
-				sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, fx, fy, 0, 0, PackedInt32Array())
-	, "btn_rally")
-	_add_drawer_cmd_button("mcr", "MCR", func():
-		if sim_bridge != null:
-			var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("mcr"))
-			if mcr_id <= 0:
-				mcr_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("hq"))
-			if mcr_id > 0:
-				sim_bridge.call("submit_command", local_player_slot, 15, 0, mcr_id, 0, 0, 0, 0, 0, PackedInt32Array([mcr_id]))
-	, "btn_mcr")
-	_add_drawer_cmd_button("atk_move", "A-MV", func():
-		if touch_fsm != null:
-			touch_fsm.toggle_attack_move_armed()
-	, "btn_amv")
+	# 5b. Category Tabs (Buildings / Defenses / Infantry / Vehicles / Air & Naval / Commands)
+	_drawer_tab_row = HBoxContainer.new()
+	_drawer_tab_row.name = "DrawerCategoryTabs"
+	_drawer_tab_row.add_theme_constant_override("separation", 3)
+	_drawer_tab_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_col.add_child(_drawer_tab_row)
+
+	_drawer_tab_buttons.clear()
+	for tid in DRAWER_TABS:
+		var captured_tid := tid
+		var tab_btn := Button.new()
+		tab_btn.name = "Tab_" + tid
+		tab_btn.text = _tr_ui(str(DRAWER_TAB_I18N_KEYS[tid]))
+		tab_btn.custom_minimum_size = Vector2(48.0, 48.0)
+		tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab_btn.clip_text = true
+		tab_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tab_btn.focus_mode = Control.FOCUS_NONE
+		_apply_compact_tab_style(tab_btn, fc, tid == _active_drawer_tab)
+		tab_btn.pressed.connect(func():
+			select_drawer_tab(captured_tid)
+		)
+		_drawer_tab_row.add_child(tab_btn)
+		_drawer_tab_buttons[tid] = tab_btn
+
+	# 5c. Scrollable Production / Command Grid Area
+	_drawer_scroll = ScrollContainer.new()
+	_drawer_scroll.name = "DrawerScroll"
+	_drawer_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_drawer_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_drawer_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_drawer_col.add_child(_drawer_scroll)
+
+	var scroll_stack := VBoxContainer.new()
+	scroll_stack.name = "DrawerTabStack"
+	scroll_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_drawer_scroll.add_child(scroll_stack)
+
+	_drawer_tab_grids.clear()
+	for tid in DRAWER_TABS:
+		var grid := GridContainer.new()
+		grid.name = "Grid_" + tid
+		grid.columns = 3 if tid == "commands" else 2
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 4)
+		grid.add_theme_constant_override("v_separation", 4)
+		grid.visible = (tid == _active_drawer_tab)
+		scroll_stack.add_child(grid)
+		_drawer_tab_grids[tid] = grid
 
 	_controls_by_id["pill_lasso"] = _btn_lasso
 	_controls_by_id["pill_form"] = _btn_form
@@ -914,7 +1351,14 @@ func _build_hud_tree() -> void:
 	_scenario_overlay.name = "ScenarioHudOverlay"
 	_root_ctrl.add_child(_scenario_overlay)
 
-	# 8. M09c Data-Driven 2D Tactical Codex (hidden by default so gameplay HUD <= 0.28)
+	# 8. Data-Driven Entity Info Card (hidden by default; sits above HUD & Mission Select)
+	_info_card = IronHorizonEntityInfoCard.new()
+	_info_card.name = "EntityInfoCard"
+	_info_card.set_catalog(_catalog)
+	_info_card.view_in_codex_requested.connect(_on_info_card_view_in_codex)
+	_root_ctrl.add_child(_info_card)
+
+	# 9. M09c Data-Driven 2D Tactical Codex (hidden by default so gameplay HUD <= 0.28)
 	var codex_scene := load("res://scenes/codex_2d.tscn") as PackedScene
 	if codex_scene != null:
 		_codex_ctrl = codex_scene.instantiate() as IronHorizonCodexController
@@ -922,6 +1366,215 @@ func _build_hud_tree() -> void:
 			_codex_ctrl.name = "Codex2D"
 			_codex_ctrl.visible = false
 			_root_ctrl.add_child(_codex_ctrl)
+
+	# Build initial drawer entries for the active faction
+	_rebuild_drawer_for_active_faction(true)
+
+func _rebuild_drawer_for_active_faction(force: bool = false) -> void:
+	if _drawer_tab_grids.is_empty():
+		return
+	var fc := _active_faction_code()
+	if not force and fc == _built_drawer_faction and is_arabic_rtl == _built_drawer_rtl:
+		return
+	var faction_changed := (fc != _built_drawer_faction)
+	_built_drawer_faction = fc
+	_built_drawer_rtl = is_arabic_rtl
+
+	_ensure_catalog_loaded(sim_bridge != null)
+	_entity_buttons_by_id.clear()
+	_entity_tab_by_id.clear()
+	_control_tab_by_id.clear()
+	_proto_hash_to_id.clear()
+	_cmd_buttons.clear()
+	_cmd_btn_keys.clear()
+
+	# Clear existing grid children (free immediately so old faction portrait TextureRects drop refs)
+	for tid in DRAWER_TABS:
+		var grid := _drawer_tab_grids.get(tid, null) as GridContainer
+		if grid != null:
+			for ch in grid.get_children():
+				grid.remove_child(ch)
+				ch.free()
+
+	if faction_changed:
+		_clear_catalog_portrait_caches()
+
+	var btn_min := Vector2(
+		roundf(180.0 * lerpf(1.0, _ui_scale, 0.48)),
+		roundf(52.0 * lerpf(1.0, _ui_scale, 0.50))
+	)
+	var ctx_provider := Callable(self, "_build_info_context")
+
+	# Populate the 5 data-driven production tabs from IronHorizonEntityCatalog
+	for tid_raw in ["buildings", "defenses", "infantry", "vehicles", "air_naval"]:
+		var tid := str(tid_raw)
+		var grid := _drawer_tab_grids.get(tid, null) as GridContainer
+		if grid == null or _catalog == null:
+			continue
+		var ids := _catalog.list_buildable(fc, tid)
+		for eid in ids:
+			var captured_eid: String = str(eid)
+			var captured_tid: String = tid
+			if sim_bridge != null and sim_bridge.has_method("lookup_prototype_hash"):
+				var ph := int(sim_bridge.call("lookup_prototype_hash", eid))
+				if ph != 0:
+					_proto_hash_to_id[ph] = eid
+			var opts := {
+				"faction": fc,
+				"state": "normal",
+				"queue_count": 0,
+				"show_info_button": true,
+				"compact": true,
+				"ui_scale": _ui_scale,
+				"min_size": btn_min,
+				"on_pressed": func():
+					_on_entity_production_pressed(captured_eid, captured_tid),
+			}
+			var btn := IronHorizonUiTheme.make_entity_button(eid, _catalog, is_arabic_rtl, opts)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var info_btn := btn.get_meta("info_button", null) as Button
+			if info_btn != null:
+				info_btn.pressed.connect(func():
+					show_entity_info(captured_eid, btn.get_global_rect())
+				)
+			if _info_card != null:
+				_info_card.attach_hover_info(btn, captured_eid, ctx_provider)
+				_info_card.attach_long_press_info(btn, captured_eid, 0.45, ctx_provider)
+			grid.add_child(btn)
+			_entity_buttons_by_id[eid] = btn
+			_entity_tab_by_id[eid] = tid
+
+	# Map legacy tutorial/scenario highlight IDs dynamically to the active faction's entity buttons
+	for legacy_id in LEGACY_ROLE_BY_CONTROL_ID.keys():
+		var role := str(LEGACY_ROLE_BY_CONTROL_ID[legacy_id])
+		var proto_id := _resolve_faction_proto(role)
+		if _entity_buttons_by_id.has(proto_id):
+			_controls_by_id[legacy_id] = _entity_buttons_by_id[proto_id]
+			_control_tab_by_id[legacy_id] = str(_entity_tab_by_id.get(proto_id, "buildings"))
+
+	# Populate the Commands & Powers tab (preserving btn_mcr, btn_amv, btn_pause, btn_rally, btn_ping)
+	var cmd_grid := _drawer_tab_grids.get("commands", null) as GridContainer
+	if cmd_grid != null:
+		_add_command_tab_button(cmd_grid, "mcr", _tr_ui("mcr"), func():
+			if sim_bridge != null:
+				var mcr_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("mcr"))
+				if mcr_id <= 0:
+					mcr_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("hq"))
+				if mcr_id > 0:
+					sim_bridge.call("submit_command", local_player_slot, 15, 0, mcr_id, 0, 0, 0, 0, 0, PackedInt32Array([mcr_id]))
+		, "btn_mcr", fc)
+
+		_add_command_tab_button(cmd_grid, "atk_move", _tr_ui("atk_move"), func():
+			if touch_fsm != null:
+				touch_fsm.toggle_attack_move_armed()
+		, "btn_amv", fc)
+
+		_add_command_tab_button(cmd_grid, "pause_q", _tr_ui("pause_q"), func():
+			if sim_bridge == null:
+				return
+			var bks_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
+			var wf_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
+			var prod_id := bks_id if bks_id > 0 else wf_id
+			if prod_id > 0:
+				sim_bridge.call("submit_command", local_player_slot, 28, 0, prod_id, 0, 0, 0, 0, 0, PackedInt32Array())
+		, "btn_pause", fc)
+
+		_add_command_tab_button(cmd_grid, "rally", _tr_ui("rally"), func():
+			if sim_bridge != null and camera_controller != null:
+				var prod_id: int = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("fac"))
+				if prod_id <= 0:
+					prod_id = sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, _resolve_faction_proto("bks"))
+				if prod_id > 0:
+					var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
+					var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
+					sim_bridge.call("submit_command", local_player_slot, 20, 0, prod_id, 0, fx, fy, 0, 0, PackedInt32Array())
+		, "btn_rally", fc)
+
+		_add_command_tab_button(cmd_grid, "ping", _tr_ui("ping"), func():
+			if sim_bridge != null and camera_controller != null:
+				var fx := int(round(camera_controller.focus_ground_m.x * 100.0))
+				var fy := int(round(camera_controller.focus_ground_m.z * 100.0))
+				sim_bridge.call("submit_command", local_player_slot, 25, 0, 0, 0, fx, fy, 0, 0, PackedInt32Array())
+		, "btn_ping", fc)
+
+	select_drawer_tab(_active_drawer_tab)
+
+func _add_command_tab_button(
+	grid: GridContainer,
+	label_key: String,
+	label_text: String,
+	on_pressed: Callable,
+	control_id: String,
+	faction: String
+) -> void:
+	var c_btn := _make_touch_button(label_text, on_pressed, faction)
+	c_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(c_btn)
+	_cmd_buttons.append(c_btn)
+	_cmd_btn_keys.append(label_key)
+	if not control_id.is_empty():
+		_controls_by_id[control_id] = c_btn
+		_control_tab_by_id[control_id] = "commands"
+
+func _on_entity_production_pressed(entity_id: String, category_id: String) -> void:
+	if _catalog == null:
+		return
+	var ent := _catalog.get_entity(entity_id)
+	if category_id == "buildings" or category_id == "defenses":
+		if touch_fsm != null:
+			var fp_x := int(ent.get("footprint_w_tiles", 2))
+			var fp_y := int(ent.get("footprint_h_tiles", 2))
+			if ent.has("footprint_tiles") and typeof(ent["footprint_tiles"]) == TYPE_ARRAY:
+				var arr: Array = ent["footprint_tiles"]
+				if arr.size() >= 2:
+					fp_x = int(arr[0])
+					fp_y = int(arr[1])
+			touch_fsm.enter_build_placement(entity_id, Vector2i(maxi(1, fp_x), maxi(1, fp_y)))
+	else:
+		if sim_bridge == null:
+			return
+		var producers: Array = ent.get("produced_by", [])
+		for prod_raw in producers:
+			var prod_proto := str(prod_raw)
+			var prod_id := int(sim_bridge.call("get_owned_entity_id_by_prototype", local_player_slot, prod_proto))
+			if prod_id > 0:
+				_enqueue_from_owned_producer(prod_proto, entity_id)
+				return
+		# Fallback to first listed producer if any
+		if not producers.is_empty():
+			_enqueue_from_owned_producer(str(producers[0]), entity_id)
+
+func _on_info_card_view_in_codex(entity_id: String) -> void:
+	open_codex_at(entity_id)
+
+func _apply_faction_theme(fc: String) -> void:
+	_panel_style = IronHorizonUiTheme.panel_style("panel", fc)
+	if _top_bar != null:
+		_top_bar.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("header", fc))
+	if _telemetry_group != null:
+		_telemetry_group.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("chip", fc))
+	if _settings_popover != null:
+		_settings_popover.add_theme_stylebox_override("panel", IronHorizonUiTheme.panel_style("modal", fc))
+	for p in [_banner_panel, _minimap_panel, _left_pill_bar, _context_drawer]:
+		if p != null:
+			p.add_theme_stylebox_override("panel", _panel_style)
+	if _selected_panel_btn != null:
+		IronHorizonUiTheme.apply_button(_selected_panel_btn, fc, "normal")
+	if _selected_info_badge != null:
+		_selected_info_badge.modulate = IronHorizonUiTheme.faction_color(fc).lerp(Color.WHITE, 0.35)
+	for tb in _top_buttons:
+		IronHorizonUiTheme.apply_button(tb, fc, "normal")
+	for sb in _settings_buttons:
+		IronHorizonUiTheme.apply_button(sb, fc, "normal")
+	_update_clarity_button_visual()
+	for pb in _pill_buttons:
+		IronHorizonUiTheme.apply_button(pb, fc, "normal")
+	for cb in _cmd_buttons:
+		IronHorizonUiTheme.apply_button(cb, fc, "normal")
+	for tid in DRAWER_TABS:
+		var tbtn := _drawer_tab_buttons.get(tid, null) as Button
+		if tbtn != null:
+			_apply_compact_tab_style(tbtn, fc, tid == _active_drawer_tab)
 
 func _on_viewport_size_changed() -> void:
 	_apply_language_and_handedness()
@@ -1012,14 +1665,14 @@ func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r:
 			roundf(60.0 * lerpf(1.0, ui_s, 0.55)),
 			roundf(48.0 * lerpf(1.0, ui_s, 0.65)) + pad_px * 2.0 + 4.0
 		)
-		var est_mm := roundf(216.0 * lerpf(1.0, ui_s, 0.50)) + pad_px * 2.0
-		var est_pill_w := roundf(386.0 * lerpf(1.0, ui_s, 0.85))
+		var est_mm := roundf(212.0 * lerpf(1.0, ui_s, 0.48)) + pad_px * 2.0
+		var est_pill_w := roundf(386.0 * lerpf(1.0, ui_s, 0.80))
 		var est_pill_h := maxf(
-			roundf(60.0 * lerpf(1.0, ui_s, 0.72)),
-			roundf(48.0 * lerpf(1.0, ui_s, 0.75)) + pad_px * 2.0 + 4.0
+			roundf(60.0 * lerpf(1.0, ui_s, 0.70)),
+			roundf(48.0 * lerpf(1.0, ui_s, 0.72)) + pad_px * 2.0 + 4.0
 		)
-		var est_drw_w := roundf(400.0 * lerpf(1.0, ui_s, 0.78))
-		var est_drw_h := roundf(216.0 * lerpf(1.0, ui_s, 0.68))
+		var est_drw_w := roundf(488.0 * lerpf(1.0, ui_s, 0.62))
+		var est_drw_h := roundf(228.0 * lerpf(1.0, ui_s, 0.52))
 		var est_banner := (0.36 * vp_sz.x) * roundf(38.0 * lerpf(1.0, ui_s, 0.52))
 		var est_scen := 0.0
 		if scen_active:
@@ -1034,48 +1687,63 @@ func _compute_responsive_ui_scale(vp_sz: Vector2, inset_l: float = 0.0, inset_r:
 
 func _apply_scaled_theme_metrics(ui_s: float, top_sep_scale: float = 1.0) -> void:
 	var top_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.92)))
-	var drawer_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.80)))
-	var btn_font_px := int(round(15.0 * lerpf(1.0, ui_s, 0.88)))
-	var top_btn_sz := roundf(48.0 * lerpf(1.0, ui_s, 0.65))
-	var pill_btn_sz := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.85)), roundf(48.0 * lerpf(1.0, ui_s, 0.75)))
-	var drawer_btn_min := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.75)), roundf(48.0 * lerpf(1.0, ui_s, 0.68)))
+	var drawer_font_px := int(round(13.0 * lerpf(1.0, ui_s, 0.62)))
+	var btn_font_px := int(round(14.0 * lerpf(1.0, ui_s, 0.78)))
+	var tab_font_px := int(round(11.0 * lerpf(1.0, ui_s, 0.50)))
+	var top_btn_sz := roundf(48.0 * lerpf(1.0, ui_s, 0.62))
+	var pill_btn_sz := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.80)), roundf(48.0 * lerpf(1.0, ui_s, 0.72)))
+	var tab_btn_h := roundf(48.0 * lerpf(1.0, ui_s, 0.36))
+	var cmd_btn_min := Vector2(roundf(48.0 * lerpf(1.0, ui_s, 0.70)), roundf(48.0 * lerpf(1.0, ui_s, 0.58)))
+	var ent_btn_min := Vector2(roundf(180.0 * lerpf(1.0, ui_s, 0.48)), roundf(52.0 * lerpf(1.0, ui_s, 0.50)))
 	var pad_px := int(round(6.0 * lerpf(1.0, ui_s, 0.50)))
 
 	if _panel_style != null:
 		_panel_style.set_content_margin_all(pad_px)
 	if _top_row != null:
-		_top_row.add_theme_constant_override("separation", maxi(4, int(round(12.0 * lerpf(1.0, ui_s, 0.60) * top_sep_scale))))
+		_top_row.add_theme_constant_override("separation", maxi(4, int(round(10.0 * lerpf(1.0, ui_s, 0.55) * top_sep_scale))))
+	if _telemetry_row != null:
+		_telemetry_row.add_theme_constant_override("separation", maxi(6, int(round(12.0 * lerpf(1.0, ui_s, 0.55) * top_sep_scale))))
 	if _pill_row != null:
 		_pill_row.add_theme_constant_override("separation", int(round(6.0 * lerpf(1.0, ui_s, 0.55))))
 	if _drawer_col != null:
-		_drawer_col.add_theme_constant_override("separation", int(round(6.0 * lerpf(1.0, ui_s, 0.50))))
-	if _cmd_grid != null:
-		var g_sep := int(round(6.0 * lerpf(1.0, ui_s, 0.55)))
-		_cmd_grid.add_theme_constant_override("h_separation", g_sep)
-		_cmd_grid.add_theme_constant_override("v_separation", g_sep)
+		_drawer_col.add_theme_constant_override("separation", int(round(4.0 * lerpf(1.0, ui_s, 0.45))))
 
 	for lbl in _top_labels:
 		lbl.add_theme_font_size_override("font_size", top_font_px)
+	if _lbl_power_state != null:
+		_lbl_power_state.add_theme_font_size_override("font_size", maxi(11, top_font_px - 3))
 	for dl in _drawer_labels:
 		dl.add_theme_font_size_override("font_size", drawer_font_px)
 	for tb in _top_buttons:
 		tb.custom_minimum_size = Vector2(top_btn_sz, top_btn_sz)
 		tb.add_theme_font_size_override("font_size", btn_font_px)
+	for sb in _settings_buttons:
+		sb.custom_minimum_size = Vector2(roundf(180.0 * lerpf(1.0, ui_s, 0.50)), top_btn_sz)
+		sb.add_theme_font_size_override("font_size", btn_font_px)
 	for pb in _pill_buttons:
 		pb.custom_minimum_size = pill_btn_sz
 		pb.add_theme_font_size_override("font_size", btn_font_px)
-	for db in _drawer_buttons:
-		db.custom_minimum_size = drawer_btn_min
-		db.add_theme_font_size_override("font_size", btn_font_px)
+	for tid in DRAWER_TABS:
+		var tbtn := _drawer_tab_buttons.get(tid, null) as Button
+		if tbtn != null:
+			tbtn.custom_minimum_size = Vector2(48.0, tab_btn_h)
+			tbtn.add_theme_font_size_override("font_size", tab_font_px)
+	for cb in _cmd_buttons:
+		cb.custom_minimum_size = cmd_btn_min
+		cb.add_theme_font_size_override("font_size", btn_font_px)
+	for eid in _entity_buttons_by_id.keys():
+		var ebtn := _entity_buttons_by_id[eid] as Button
+		if ebtn != null:
+			ebtn.custom_minimum_size = ent_btn_min
 
-	var mm_inner := roundf(216.0 * lerpf(1.0, ui_s, 0.50))
+	var mm_inner := roundf(212.0 * lerpf(1.0, ui_s, 0.48))
 	var mm_outer := mm_inner + float(pad_px * 2)
 	if _minimap_wrap != null:
 		_minimap_wrap.custom_minimum_size = Vector2(mm_inner, mm_inner)
 	_minimap_panel.custom_minimum_size = Vector2(mm_outer, mm_outer)
 
-	var target_drawer_w := roundf(396.0 * lerpf(1.0, ui_s, 0.78))
-	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
+	var target_drawer_w := roundf(488.0 * lerpf(1.0, ui_s, 0.62))
+	var target_drawer_h := roundf(228.0 * lerpf(1.0, ui_s, 0.52))
 	_context_drawer.custom_minimum_size = Vector2(target_drawer_w, target_drawer_h)
 
 func _apply_language_and_handedness() -> void:
@@ -1099,45 +1767,74 @@ func _apply_language_and_handedness() -> void:
 	_ui_scale = ui_s
 
 	# Keep outer anchored PanelContainers strictly LTR so Godot never mirrors anchors/cutout insets on RTL;
-	# apply RTL solely to the inner layout containers so reading order flips without breaking LH/RH or cutouts!
+	# apply RTL solely to inner layout containers (with HORIZONTAL_ALIGNMENT_LEFT on labels/buttons to avoid double-flip).
 	var dir := Control.LAYOUT_DIRECTION_RTL if is_arabic_rtl else Control.LAYOUT_DIRECTION_LTR
 	_top_bar.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	_banner_panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	_minimap_panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	_left_pill_bar.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	_context_drawer.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	if _settings_popover != null:
+		_settings_popover.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	if _top_row != null:
 		_top_row.layout_direction = dir
+	if _telemetry_row != null:
+		_telemetry_row.layout_direction = dir
+	if _nav_group != null:
+		_nav_group.layout_direction = dir
+	if _settings_vbox != null:
+		_settings_vbox.layout_direction = dir
 	if _pill_row != null:
 		_pill_row.layout_direction = dir
 	if _drawer_col != null:
 		_drawer_col.layout_direction = dir
-	if _cmd_grid != null:
-		_cmd_grid.layout_direction = dir
+	if _drawer_meta_row != null:
+		_drawer_meta_row.layout_direction = dir
+	if _drawer_tab_row != null:
+		_drawer_tab_row.layout_direction = dir
+	for tid in DRAWER_TABS:
+		var grid := _drawer_tab_grids.get(tid, null) as Control
+		if grid != null:
+			grid.layout_direction = dir
 	if _lbl_banner != null:
 		_lbl_banner.layout_direction = dir
 
-	_btn_lang.text = "AR" if is_arabic_rtl else "EN"
-	_btn_hand.text = "LH" if is_left_handed else "RH"
-	_btn_drawer_toggle.text = _tr_ui("drawer_close") if drawer_expanded else _tr_ui("drawer_open")
+	# Update localized button texts
 	if _btn_missions != null:
 		_btn_missions.text = _tr_ui("missions")
 	if _btn_codex != null:
 		_btn_codex.text = _tr_ui("codex")
 	if _btn_map != null:
 		_btn_map.text = "%s:%s" % [_tr_ui("map"), _resolve_current_map_badge()]
+	if _btn_settings != null:
+		_btn_settings.text = _tr_ui("menu_settings")
+	if _btn_drawer_toggle != null:
+		_btn_drawer_toggle.text = _tr_ui("drawer_close") if drawer_expanded else _tr_ui("drawer_open")
+
+	if _btn_lang != null:
+		_btn_lang.text = "%s: %s" % [_tr_ui("menu_language"), "AR" if is_arabic_rtl else "EN"]
+	if _btn_hand != null:
+		_btn_hand.text = "%s: %s" % [_tr_ui("menu_handedness"), "LH" if is_left_handed else "RH"]
 	if _btn_clarity != null:
 		_btn_clarity.text = _tr_ui("clarity")
 		_update_clarity_button_visual()
+	if _btn_compass != null:
+		const COMPASS_LABELS := ["N", "E", "S", "W"]
+		_btn_compass.text = "%s: %s" % [_tr_ui("menu_compass"), COMPASS_LABELS[_compass_snap_index & 3]]
+
 	if _btn_lasso != null:
 		_btn_lasso.text = _tr_ui("lasso")
 	if _btn_form != null:
 		_btn_form.text = _tr_ui("form")
 	if _btn_deselect != null:
 		_btn_deselect.text = _tr_ui("deselect")
-	for i in range(mini(_drawer_buttons.size(), _drawer_btn_keys.size())):
-		var k: String = _drawer_btn_keys[i]
-		_drawer_buttons[i].text = _tr_ui(k)
+
+	for tid in DRAWER_TABS:
+		var tbtn := _drawer_tab_buttons.get(tid, null) as Button
+		if tbtn != null:
+			tbtn.text = _tr_ui(str(DRAWER_TAB_I18N_KEYS[tid]))
+	for i in range(mini(_cmd_buttons.size(), _cmd_btn_keys.size())):
+		_cmd_buttons[i].text = _tr_ui(_cmd_btn_keys[i])
 
 	_apply_scaled_theme_metrics(ui_s)
 	var available_top_w := maxf(320.0, vp_sz.x - inset_l - inset_r)
@@ -1150,10 +1847,10 @@ func _apply_language_and_handedness() -> void:
 			_ui_scale = ui_s
 
 	var pad_px := int(round(6.0 * lerpf(1.0, ui_s, 0.50)))
-	var mm_inner := roundf(216.0 * lerpf(1.0, ui_s, 0.50))
+	var mm_inner := roundf(212.0 * lerpf(1.0, ui_s, 0.48))
 	var mm_outer := mm_inner + float(pad_px * 2)
-	var target_drawer_w := roundf(396.0 * lerpf(1.0, ui_s, 0.78))
-	var target_drawer_h := roundf(212.0 * lerpf(1.0, ui_s, 0.68))
+	var target_drawer_w := roundf(488.0 * lerpf(1.0, ui_s, 0.62))
+	var target_drawer_h := roundf(228.0 * lerpf(1.0, ui_s, 0.52))
 
 	var top_bar_h := maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.55)), _top_bar.get_combined_minimum_size().y)
 	_top_bar.offset_left = inset_l
@@ -1175,13 +1872,13 @@ func _apply_language_and_handedness() -> void:
 	)
 	var pill_min := _left_pill_bar.get_combined_minimum_size()
 	var pill_sz := Vector2(
-		maxf(roundf(386.0 * lerpf(1.0, ui_s, 0.85)), pill_min.x),
-		maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.72)), pill_min.y)
+		maxf(roundf(386.0 * lerpf(1.0, ui_s, 0.80)), pill_min.x),
+		maxf(roundf(60.0 * lerpf(1.0, ui_s, 0.70)), pill_min.y)
 	)
 	var drawer_min := _context_drawer.get_combined_minimum_size()
 	var drawer_sz := Vector2(
-		maxf(target_drawer_w + 4.0, drawer_min.x),
-		maxf(target_drawer_h + 4.0, drawer_min.y)
+		maxf(target_drawer_w, drawer_min.x),
+		maxf(target_drawer_h, minf(drawer_min.y, target_drawer_h + 12.0))
 	)
 
 	var top_anchor_y := inset_t + top_bar_h + margin_top
@@ -1242,14 +1939,41 @@ func _apply_language_and_handedness() -> void:
 		_context_drawer.offset_right = margin_x + inset_l + drawer_sz.x
 		_context_drawer.offset_bottom = -margin_bottom - inset_b
 
+	if _settings_popover != null and _settings_popover.visible:
+		_position_settings_popover()
 	if _minimap_frustum_overlay != null:
 		_minimap_frustum_overlay.queue_redraw()
 	if _scenario_overlay != null:
 		_scenario_overlay.sync_layout_metrics(is_arabic_rtl, is_left_handed, ui_s, _safe_insets_canvas, top_bar_h)
+	if _info_card != null:
+		_info_card.sync_layout_metrics(is_arabic_rtl, ui_s, _safe_insets_canvas)
 	if _codex_ctrl != null:
 		_codex_ctrl.sync_layout_metrics(is_arabic_rtl, is_left_handed, ui_s, _safe_insets_canvas)
 	if sim_bridge != null:
 		_refresh_telemetry_and_ui(false)
+
+func _position_settings_popover() -> void:
+	if _settings_popover == null or _btn_settings == null:
+		return
+	var vp_sz := get_viewport().get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return
+	var pop_sz := _settings_popover.get_combined_minimum_size()
+	var btn_rect := _btn_settings.get_global_rect()
+	var x0 := clampf(
+		btn_rect.end.x - pop_sz.x if not is_arabic_rtl else btn_rect.position.x,
+		_safe_insets_canvas.x + 8.0,
+		maxf(_safe_insets_canvas.x + 8.0, vp_sz.x - _safe_insets_canvas.z - pop_sz.x - 8.0)
+	)
+	var y0 := maxf(_top_bar.offset_bottom + 6.0, btn_rect.end.y + 6.0)
+	_settings_popover.anchor_left = 0.0
+	_settings_popover.anchor_top = 0.0
+	_settings_popover.anchor_right = 0.0
+	_settings_popover.anchor_bottom = 0.0
+	_settings_popover.offset_left = x0
+	_settings_popover.offset_top = y0
+	_settings_popover.offset_right = x0 + pop_sz.x
+	_settings_popover.offset_bottom = y0 + pop_sz.y
 
 func _enqueue_from_owned_producer(producer_proto: String, unit_proto: String) -> void:
 	if sim_bridge == null:
@@ -1301,15 +2025,17 @@ func _on_lasso_rect_updated(active: bool, rect_px: Rect2) -> void:
 		_radial_overlay.queue_redraw()
 
 func _on_mode_pills_changed(lasso_active: bool, form_held: bool, _attack_move: bool) -> void:
+	var fc := _active_faction_code()
 	if _btn_lasso != null:
-		_btn_lasso.modulate = Color(0.32, 0.96, 0.62, 1.0) if lasso_active else Color(1.0, 1.0, 1.0, 1.0)
+		IronHorizonUiTheme.apply_button(_btn_lasso, fc, "active" if lasso_active else "normal")
 	if _btn_form != null:
-		_btn_form.modulate = Color(0.28, 0.88, 1.0, 1.0) if form_held else Color(1.0, 1.0, 1.0, 1.0)
+		IronHorizonUiTheme.apply_button(_btn_form, fc, "active" if form_held else "normal")
 
 func _on_camera_snap_changed(snap_index: int, _az_cdeg: int) -> void:
+	_compass_snap_index = snap_index & 3
 	if _btn_compass != null:
 		const COMPASS_LABELS := ["N", "E", "S", "W"]
-		_btn_compass.text = COMPASS_LABELS[snap_index & 3]
+		_btn_compass.text = "%s: %s" % [_tr_ui("menu_compass"), COMPASS_LABELS[_compass_snap_index]]
 
 func _resolve_current_map_badge() -> String:
 	var p := get_parent()
@@ -1328,16 +2054,6 @@ func _resolve_current_map_badge() -> String:
 			return "مضيق" if is_arabic_rtl else "STRAIT"
 	return "شريحة" if is_arabic_rtl else "SLICE"
 
-func _add_drawer_cmd_button(label_key: String, label_text: String, on_pressed: Callable, control_id: String = "") -> void:
-	var c_btn := _make_touch_button(label_text, on_pressed)
-	c_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	c_btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cmd_grid.add_child(c_btn)
-	_drawer_buttons.append(c_btn)
-	_drawer_btn_keys.append(label_key)
-	if not control_id.is_empty():
-		_controls_by_id[control_id] = c_btn
-
 static func _make_status_label(text: String, col: Color) -> Label:
 	var lbl := Label.new()
 	lbl.text = text
@@ -1345,11 +2061,24 @@ static func _make_status_label(text: String, col: Color) -> Label:
 	lbl.add_theme_font_size_override("font_size", 15)
 	return lbl
 
-static func _make_touch_button(text: String, on_pressed: Callable) -> Button:
+static func _apply_compact_tab_style(btn: Button, faction: String, is_active: bool) -> void:
+	IronHorizonUiTheme.apply_button(btn, faction, "active" if is_active else "normal")
+	for st_name in ["normal", "hover", "pressed"]:
+		var sb := btn.get_theme_stylebox(st_name)
+		if sb is StyleBoxFlat:
+			var dup := (sb as StyleBoxFlat).duplicate() as StyleBoxFlat
+			dup.content_margin_left = 3
+			dup.content_margin_right = 3
+			dup.content_margin_top = 4
+			dup.content_margin_bottom = 4
+			btn.add_theme_stylebox_override(st_name, dup)
+
+static func _make_touch_button(text: String, on_pressed: Callable, faction: String = "atc") -> Button:
 	var btn := Button.new()
 	btn.text = text
 	btn.custom_minimum_size = Vector2(48.0, 48.0) # Strict >= 48dp minimum touch target
 	btn.focus_mode = Control.FOCUS_NONE
+	IronHorizonUiTheme.apply_button(btn, faction, "normal")
 	btn.pressed.connect(on_pressed)
 	return btn
 
